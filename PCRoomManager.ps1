@@ -321,13 +321,16 @@ function Import-PcList {
             if ($usedNames -contains $pcName) { throw "PC名が重複しています: $pcName" }
             $usedNames += $pcName
             $ipText = ([string]$ipProperty.Value).Trim()
-            $parsedIP = $null
-            if ($ipText -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or
-                -not [System.Net.IPAddress]::TryParse($ipText, [ref]$parsedIP) -or
-                $parsedIP.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
-                throw "IPv4アドレスが不正です: $ipText"
+            if ($ipText -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { throw "IPv4アドレスが不正です: $ipText" }
+            $ipOctets = @()
+            foreach ($part in $ipText.Split('.')) {
+                $octet = 0
+                if (-not [int]::TryParse($part, [ref]$octet) -or $octet -lt 0 -or $octet -gt 255) {
+                    throw "IPv4アドレスの各値は0～255で指定してください: $ipText"
+                }
+                $ipOctets += $octet
             }
-            $pcIP = $parsedIP.ToString()
+            $pcIP = $ipOctets -join '.'
             if ($usedIPs -contains $pcIP) { throw "IPアドレスが重複しています: $pcIP" }
             $usedIPs += $pcIP
             $pcMAC = if ($null -ne $macProperty) { ([string]$macProperty.Value).Trim() } else { '' }
@@ -405,17 +408,22 @@ function Save-PcListLayout {
                 return [PSCustomObject]@{ Status = 'Cancelled'; PcListSaved = $false; ConfigSaved = $false; Error = $null }
             }
         }
-        $posMap = @{}
-        $dupList = @()
-        foreach ($btn in $Script:SeatButtons) {
-            $key = "$($btn.Location.X),$($btn.Location.Y)"
-            if ($posMap.ContainsKey($key)) { $dupList += "$($btn.Tag.Name) と $($posMap[$key])" }
-            else { $posMap[$key] = $btn.Tag.Name }
+        $overlapList = @()
+        for ($i = 0; $i -lt $Script:SeatButtons.Count; $i++) {
+            $a = $Script:SeatButtons[$i]
+            for ($j = $i + 1; $j -lt $Script:SeatButtons.Count; $j++) {
+                $b = $Script:SeatButtons[$j]
+                $intersects = $a.Left -lt ($b.Left + $b.Width) -and
+                    ($a.Left + $a.Width) -gt $b.Left -and
+                    $a.Top -lt ($b.Top + $b.Height) -and
+                    ($a.Top + $a.Height) -gt $b.Top
+                if ($intersects) { $overlapList += "$($a.Tag.Name) と $($b.Tag.Name)" }
+            }
         }
-        if ($dupList.Count -gt 0) {
+        if ($overlapList.Count -gt 0) {
             [System.Windows.Forms.MessageBox]::Show(
-                "座標が重複しているPCがあります:" + [Environment]::NewLine + ($dupList -join [Environment]::NewLine) + [Environment]::NewLine + "保存は続行します。",
-                "座標重複の警告",
+                "座席ボタンが重なっている組み合わせがあります:" + [Environment]::NewLine + ($overlapList -join [Environment]::NewLine) + [Environment]::NewLine + "保存は続行します。",
+                "座席重複の警告",
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         }
@@ -1891,15 +1899,22 @@ $Script:AddPcButton.Add_Click({
             [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
-    $parsedIP = $null
-    if ($newIP -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or
-        -not [System.Net.IPAddress]::TryParse($newIP, [ref]$parsedIP) -or
-        $parsedIP.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+    if ($newIP -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
         [System.Windows.Forms.MessageBox]::Show("IPアドレスには正しいIPv4アドレスを入力してください。", "入力エラー",
             [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
-    $newIP = $parsedIP.ToString()
+    $ipOctets = @()
+    foreach ($part in $newIP.Split('.')) {
+        $octet = 0
+        if (-not [int]::TryParse($part, [ref]$octet) -or $octet -lt 0 -or $octet -gt 255) {
+            [System.Windows.Forms.MessageBox]::Show("IPv4アドレスの各値は0～255で指定してください。", "入力エラー",
+                [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $ipOctets += $octet
+    }
+    $newIP = $ipOctets -join '.'
     if ($newMAC -and (($newMAC -replace '[-:]', '') -ne '000000000000')) {
         if ($newMAC -notmatch '^(?:[0-9A-Fa-f]{2}(-[0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})$') {
             [System.Windows.Forms.MessageBox]::Show("MACアドレスは AA-BB-CC-DD-EE-FF または AA:BB:CC:DD:EE:FF の形式で入力してください。",
