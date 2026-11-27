@@ -164,7 +164,19 @@ function Write-Log {
     if ($Level -eq "DEBUG" -and $VerbosePreference -ne "Continue") { return }
     $ts   = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
     $line = "[$ts][$Level] $Message"
-    try { Add-Content -Path $Script:LogPath -Value $line -Encoding UTF8 } catch {}
+    $mutex = $null
+    $locked = $false
+    try {
+        $mutex = [System.Threading.Mutex]::new($false, "Local\PCRoomManager.Log")
+        try { $locked = $mutex.WaitOne(3000) }
+        catch [System.Threading.AbandonedMutexException] { $locked = $true }
+        if ($locked) { Add-Content -Path $Script:LogPath -Value $line -Encoding UTF8 }
+    }
+    catch {}
+    finally {
+        if ($locked -and $mutex) { try { $mutex.ReleaseMutex() } catch {} }
+        if ($mutex) { $mutex.Dispose() }
+    }
 }
 
 # =====================================================================
@@ -623,7 +635,19 @@ function Update-PingStatus {
         function Write-RsLog {
             param([string]$Msg, [string]$Level = "INFO")
             $ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-            try { Add-Content -Path $LogPath -Value "[$ts][$Level] $Msg" -Encoding UTF8 } catch {}
+            $mutex = $null
+            $locked = $false
+            try {
+                $mutex = [System.Threading.Mutex]::new($false, "Local\PCRoomManager.Log")
+                try { $locked = $mutex.WaitOne(3000) }
+                catch [System.Threading.AbandonedMutexException] { $locked = $true }
+                if ($locked) { Add-Content -Path $LogPath -Value "[$ts][$Level] $Msg" -Encoding UTF8 }
+            }
+            catch {}
+            finally {
+                if ($locked -and $mutex) { try { $mutex.ReleaseMutex() } catch {} }
+                if ($mutex) { $mutex.Dispose() }
+            }
         }
 
         # --- Ping を並列発行 ---
