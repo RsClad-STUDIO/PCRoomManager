@@ -4,9 +4,9 @@ Windows PC教室の端末を座席レイアウトで管理し、オンライン�
 
 ## 最新版
 
-現在の正式なアプリケーション本体は **`PCRoomManager (1).ps1`** です。
+現在の正式なアプリケーション本体は **`PCRoomManager.ps1`** です。
 
-`PCRoomManager.ps1` と `PCRoomManager (35).ps1` は過去の版としてリポジトリから削除し、今後の更新対象にはしません。
+旧版ファイルはリポジトリの現行ブランチから整理済みです。現在の `PCRoomManager.ps1` は、従来の `(1)` 版の内容をそのまま正式名称に変更したものです。過去に存在した別内容の `PCRoomManager.ps1` とは別のコードであり、混在・統合していません。
 
 ## 主な機能
 
@@ -42,7 +42,7 @@ Windows PC教室の端末を座席レイアウトで管理し、オンライン�
 
 ~~~text
 PCRoomManager/
-├── PCRoomManager (1).ps1  # アプリケーション本体（最新版）
+├── PCRoomManager.ps1  # アプリケーション本体（最新版）
 ├── pc_list.json           # 管理対象PC一覧（必須）
 ├── config.json            # 設定（初回起動時に自動生成）
 ├── classroom.png          # 背景画像（任意。jpg/jpegにも対応）
@@ -59,20 +59,20 @@ PCRoomManager/
 ## セットアップ・起動
 
 1. リポジトリをダウンロードまたはクローンします。
-2. `PCRoomManager (1).ps1` と同じフォルダーに `pc_list.json` を用意します。
+2. `PCRoomManager.ps1` と同じフォルダーに `pc_list.json` を用意します。
 3. 管理対象PCの名前、IPアドレス、MACアドレスを設定します。
 4. 必要に応じて `config.json` を編集し、背景画像を配置します。
 5. Windows PowerShell 5.1 以上で起動します。
 
 ~~~powershell
 Set-Location "PCRoomManager のフォルダー"
-& ".\PCRoomManager (1).ps1"
+& ".\PCRoomManager.ps1"
 ~~~
 
 実行ポリシーによって起動がブロックされる場合は、組織のポリシーに従ってください。許可された環境で一時的に実行する場合は、次のようにプロセス単位で指定できます。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\PCRoomManager (1).ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\PCRoomManager.ps1"
 ~~~
 
 ## PC一覧の設定
@@ -185,9 +185,9 @@ Pingに応答するだけでは、すべてのリモート操作が利用でき�
 
 ## 実装状況
 
-このREADMEは、リポジトリの正式最新版 `PCRoomManager (1).ps1` のソースコードを確認して作成しています。記載内容はコード上の実装を示すものであり、すべてのWindows構成・ネットワーク環境での実機動作を保証するものではありません。
+このREADMEは、リポジトリの正式最新版 `PCRoomManager.ps1` のソースコードを確認して作成しています。記載内容はコード上の実装を示すものであり、すべてのWindows構成・ネットワーク環境での実機動作を保証するものではありません。
 
-- 正式最新版：`PCRoomManager (1).ps1`
+- 正式最新版：`PCRoomManager.ps1`
 - PC一覧：`pc_list.json`
 - 設定：`config.json`
 - ログ：アプリケーションフォルダーの1階層上の `Logs/PCRoomManager.log`
