@@ -47,7 +47,7 @@ PCRoomManager/
 ├── config.json            # 設定（初回起動時に自動生成）
 ├── classroom.png          # 背景画像（任意。jpg/jpegにも対応）
 └── ...
-Logs/                      # アプリケーションフォルダーの1階層上に作成
+../Logs/                   # アプリケーションフォルダーの1階層上に作成
 └── PCRoomManager.log      # 実行ログ
 ~~~
 
@@ -66,7 +66,7 @@ Logs/                      # アプリケーションフォルダーの1階層�
 
 ~~~powershell
 Set-Location "PCRoomManager のフォルダー"
-.\PCRoomManager (1).ps1
+& ".\PCRoomManager (1).ps1"
 ~~~
 
 実行ポリシーによって起動がブロックされる場合は、組織のポリシーに従ってください。許可された環境で一時的に実行する場合は、次のようにプロセス単位で指定できます。
