@@ -709,6 +709,7 @@ function Update-PingStatus {
         return
     }
 
+    $wt = $null
     try {
     $wt = New-Object System.Windows.Forms.Timer
     $wt.Interval = 100
