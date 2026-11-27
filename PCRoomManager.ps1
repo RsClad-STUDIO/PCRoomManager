@@ -94,7 +94,9 @@ $Script:SeatButtons    = @()
 $Script:PingRunning    = $false
 $Script:ActiveModeEnd  = [datetime]::MinValue
 $Script:ActionRunning  = $false
-$Script:TeacherPCs     = @()   # TeacherPC name list (set by Import-Config)
+$Script:TeacherPCs     = @()   # config.jsonで管理する先生用PC一覧
+$Script:SelfTeacherPCs = @()   # 自PCとして常時保護するPC一覧
+$Script:ProtectEnabled = $true # 設定された先生用PCの保護フラグ
 $Script:EditMode       = $false   # レイアウト編集モード
 
 # ドラッグ状態
@@ -182,6 +184,7 @@ function Reset-ActionState {
 # =====================================================================
 function Import-Config {
     $protect = $true
+    $Script:ProtectEnabled = $true
     if (-not (Test-Path -LiteralPath $Script:ConfigPath)) {
         $defaultConfig = [ordered]@{
             ProtectEnabled = $true
@@ -209,17 +212,17 @@ function Import-Config {
             if ($protectProperty.Value -isnot [bool]) { throw "ProtectEnabled はJSON Booleanで指定してください。" }
             $protect = $protectProperty.Value
         }
-        if ($protect) {
-            $teacherProperty = $parsed.PSObject.Properties['TeacherPCs']
-            if ($null -ne $teacherProperty -and $null -ne $teacherProperty.Value) {
-                if ($teacherProperty.Value -isnot [System.Array]) { throw "TeacherPCs はJSON配列で指定してください。" }
-                foreach ($item in $teacherProperty.Value) {
-                    $name = ([string]$item).Trim()
-                    if ($name -and -not ($Script:TeacherPCs -contains $name)) { $Script:TeacherPCs += $name }
-                }
+        $Script:ProtectEnabled = $protect
+        $teacherProperty = $parsed.PSObject.Properties['TeacherPCs']
+        if ($null -ne $teacherProperty -and $null -ne $teacherProperty.Value) {
+            if ($teacherProperty.Value -isnot [System.Array]) { throw "TeacherPCs はJSON配列で指定してください。" }
+            foreach ($item in $teacherProperty.Value) {
+                $name = ([string]$item).Trim()
+                if ($name -and -not ($Script:TeacherPCs -contains $name)) { $Script:TeacherPCs += $name }
             }
-        } else {
-            Write-Log "config.json: ProtectEnabled=false のため設定PCの保護を無効にしました" -Level WARN
+        }
+        if (-not $protect) {
+            Write-Log "config.json: ProtectEnabled=false のため設定PCの保護を無効にしました。TeacherPCsの設定値は保持します。" -Level WARN
         }
         foreach ($dimension in @(
             @{ Name = 'WindowWidth'; Min = 640; Max = 7680 },
@@ -252,6 +255,7 @@ function Import-Config {
         if ($matched) {
             $matchedName = ([string]$matched.Name).Trim()
             if ($matchedName -and -not ($Script:TeacherPCs -contains $matchedName)) { $Script:TeacherPCs += $matchedName }
+            if ($matchedName -and -not ($Script:SelfTeacherPCs -contains $matchedName)) { $Script:SelfTeacherPCs += $matchedName }
             Write-Log "自PC保護: PC名一致 ($matchedName)"
             $selfMatched = $true
         }
@@ -368,7 +372,7 @@ function Import-PcList {
                 if (-not $found) { throw "空き座席を割り当てられませんでした: $pcName" }
             }
             $usedPositions += [PSCustomObject]@{ X = $px; Y = $py }
-            [void]$list.Add(@{ Name = $pcName; IP = $pcIP; MAC = $pcMAC; X = $px; Y = $py; Online = $false; IsTeacher = ($Script:TeacherPCs -contains $pcName) })
+            [void]$list.Add(@{ Name = $pcName; IP = $pcIP; MAC = $pcMAC; X = $px; Y = $py; Online = $false; IsTeacher = (($Script:TeacherPCs -contains $pcName) -or ($Script:SelfTeacherPCs -contains $pcName)) })
         }
         Write-Log "PC一覧読み込み完了: $($list.Count) 台"
         return ,$list
@@ -1023,7 +1027,10 @@ function Invoke-SeatAction {
     # 先生用PCが含まれる場合は確認ダイアログを表示
     $protectedActions = @("WOL", "Shutdown", "Restart", "SignOut")
     if ($protectedActions -contains $Action) {
-        $teacherSelected = @($Script:SelectedSeats | Where-Object { $_.Tag.IsTeacher })
+        $teacherSelected = @($Script:SelectedSeats | Where-Object {
+            ($Script:ProtectEnabled -and ($Script:TeacherPCs -contains $_.Tag.Name)) -or
+            ($Script:SelfTeacherPCs -contains $_.Tag.Name)
+        })
         if ($teacherSelected.Count -gt 0) {
             $teacherNames = ($teacherSelected | ForEach-Object { $_.Tag.Name }) -join ", "
             $ans = [System.Windows.Forms.MessageBox]::Show(
@@ -1847,10 +1854,9 @@ function Invoke-Undo {
             $form.Controls.Add($entry.Button)
             $Script:SeatButtons += $entry.Button
             # 先生用PCだった場合は復元
-            if ($entry.WasTeacher -and -not ($Script:TeacherPCs -contains $entry.Button.Tag.Name)) {
-                $Script:TeacherPCs += $entry.Button.Tag.Name
-                $entry.Button.Tag.IsTeacher = $true
-            }
+            if ($entry.WasTeacher -and -not ($Script:TeacherPCs -contains $entry.Button.Tag.Name)) { $Script:TeacherPCs += $entry.Button.Tag.Name }
+            if ($entry.WasSelf -and -not ($Script:SelfTeacherPCs -contains $entry.Button.Tag.Name)) { $Script:SelfTeacherPCs += $entry.Button.Tag.Name }
+            $entry.Button.Tag.IsTeacher = ($Script:TeacherPCs -contains $entry.Button.Tag.Name) -or ($Script:SelfTeacherPCs -contains $entry.Button.Tag.Name)
             # 編集モード中なのでドラッグハンドラを再登録
             $entry.Button.BackColor = $Script:COLOR.EDIT_MODE
             $entry.Button.Remove_MouseDown($Script:SeatDragStart)
@@ -1954,7 +1960,10 @@ $Script:AddPcButton.Add_Click({
         $isSelf = ($localIPs -contains $newIP)
     }
     $isTeacher = $isSelf -or ($Script:TeacherPCs -contains $newName)
-    if ($isSelf -and -not ($Script:TeacherPCs -contains $newName)) { $Script:TeacherPCs += $newName }
+    if ($isSelf) {
+        if (-not ($Script:TeacherPCs -contains $newName)) { $Script:TeacherPCs += $newName }
+        if (-not ($Script:SelfTeacherPCs -contains $newName)) { $Script:SelfTeacherPCs += $newName }
+    }
 
     $seatX = 0; $seatY = 0; $foundPosition = $false
     for ($row = 0; $row -lt 1000 -and -not $foundPosition; $row++) {
@@ -2058,20 +2067,26 @@ function New-SeatButton {
         $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
         # 先生用PC設定 / 解除
-        $isTeacher        = $Script:TeacherPCs -contains $sender.Tag.Name
+        $isTeacher        = ($Script:TeacherPCs -contains $sender.Tag.Name) -or ($Script:SelfTeacherPCs -contains $sender.Tag.Name)
         $teacherItem      = New-Object System.Windows.Forms.ToolStripMenuItem
         $teacherItem.Text = if ($isTeacher) { "先生用PCから解除" } else { "先生用PCに設定" }
         $teacherItem.Add_Click({
             $btn  = $Script:RightClickedBtn
             if ($null -eq $btn) { return }
             $name = [string]$btn.Tag.Name
+            if ($Script:SelfTeacherPCs -contains $name) {
+                [System.Windows.Forms.MessageBox]::Show("自PCの保護はこのメニューから解除できません。", "自PC保護",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                return
+            }
             if ($Script:TeacherPCs -contains $name) {
-                $Script:TeacherPCs     = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
-                $btn.Tag.IsTeacher     = $false
+                $Script:TeacherPCs = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
+                $btn.Tag.IsTeacher = $false
                 Write-Log "先生用PCから解除: $name"
             } else {
-                $Script:TeacherPCs    += $name
-                $btn.Tag.IsTeacher     = $true
+                $Script:TeacherPCs += $name
+                $btn.Tag.IsTeacher = $true
                 Write-Log "先生用PCに設定: $name"
             }
             $btn.BackColor = $Script:COLOR.EDIT_MODE
@@ -2103,7 +2118,9 @@ function New-SeatButton {
             }
             # WasTeacherはTeacherPCs除去前に評価する
             $wasTeacher = ($Script:TeacherPCs -contains $name)
-            $Script:TeacherPCs  = @($Script:TeacherPCs  | Where-Object { $_ -ne $name })
+            $wasSelf = ($Script:SelfTeacherPCs -contains $name)
+            $Script:TeacherPCs = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
+            $Script:SelfTeacherPCs = @($Script:SelfTeacherPCs | Where-Object { $_ -ne $name })
             $Script:SeatButtons = @($Script:SeatButtons | Where-Object { $_ -ne $btn })
             $form.Controls.Remove($btn)
             # Dispose せずUndoスタックに積む(編集モード終了時にDispose)
@@ -2111,6 +2128,7 @@ function New-SeatButton {
                 Action      = 'Delete'
                 Button      = $btn
                 WasTeacher  = $wasTeacher
+                WasSelf     = $wasSelf
             })
             $Script:RightClickedBtn = $null
             Write-Log "PCを削除: $name"
