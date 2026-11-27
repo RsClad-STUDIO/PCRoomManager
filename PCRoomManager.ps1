@@ -1555,7 +1555,9 @@ $Script:SeatDragEnd = {
 # =====================================================================
 # PC一覧読み込み
 # =====================================================================
-Rotate-Logs     # 起動時に1回のみログローテーションを実施
+try { Rotate-Logs } catch {
+    Write-Log "ログローテーションに失敗しました。アプリケーションは起動を継続します: $_" -Level WARN
+}
 Import-Config   # config.json を読み込んで先生用PCリストを設定
 $pcList = Import-PcList
 Write-Log "=== ツール起動 (PC数: $($pcList.Count)) ==="
@@ -2072,6 +2074,10 @@ function New-SeatButton {
         })
         [void]$menu.Items.Add($deleteItem)
 
+        $menu.Add_Closed({
+            param($menuSender, $menuEventArgs)
+            $menuSender.Dispose()
+        })
         $menu.Show($sender, $e.Location)
     })
 
