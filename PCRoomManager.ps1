@@ -1175,7 +1175,7 @@ function Invoke-SeatAction {
             $line = "[$ts][$Level] $Msg"
 
             $createdNew = $false
-            $mtx = New-Object System.Threading.Mutex($false, "PCRoomManagerLog", [ref]$createdNew)
+            $mtx = New-Object System.Threading.Mutex($false, "Local\PCRoomManager.Log", [ref]$createdNew)
             try {
                 $acquired = $false
                 for ($i = 0; $i -lt 3; $i++) {
@@ -1218,7 +1218,7 @@ function Invoke-SeatAction {
                 $ts  = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
                 $line = "[$ts][$Level] $Msg"
                 $createdNew = $false
-                $mtx = New-Object System.Threading.Mutex($false, "PCRoomManagerLog", [ref]$createdNew)
+                $mtx = New-Object System.Threading.Mutex($false, "Local\PCRoomManager.Log", [ref]$createdNew)
                 try {
                     $acquired = $false
                     for ($i = 0; $i -lt 3; $i++) {
@@ -1376,7 +1376,7 @@ function Invoke-SeatAction {
         # 並列数を 1以上・ターゲット数以下に丸める(誤った定数を指定しても安全)
         $parallel = [Math]::Max(1, [Math]::Min($MaxParallel, @($Targets).Count))
         $pool = [RunspaceFactory]::CreateRunspacePool(1, $parallel)
-        $logMutex = New-Object System.Threading.Mutex($false, "PCRoomManagerLog")
+        $logMutex = New-Object System.Threading.Mutex($false, "Local\PCRoomManager.Log")
         try {
             $pool.Open()
             # 全PCのジョブを投入
