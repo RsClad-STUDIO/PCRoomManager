@@ -693,17 +693,17 @@ function Update-PingStatus {
         return
     }
 
-    $ps = [powershell]::Create()
-    $ps.Runspace = $rs
-    [void]$ps.AddScript($rsScript)
-    [void]$ps.AddArgument($workArgs)
-    [void]$ps.AddArgument($Script:LogPath)
-
+    $ps = $null
     try {
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+        [void]$ps.AddScript($rsScript)
+        [void]$ps.AddArgument($workArgs)
+        [void]$ps.AddArgument($Script:LogPath)
         $handle = $ps.BeginInvoke()
     } catch {
-        Write-Log "Update-PingStatus: BeginInvoke失敗: $_" -Level ERROR
-        try { $ps.Dispose() } catch {}
+        Write-Log "Update-PingStatus: PowerShell初期化またはBeginInvoke失敗: $_" -Level ERROR
+        if ($ps) { try { $ps.Stop() } catch {}; try { $ps.Dispose() } catch {} }
         try { $rs.Close(); $rs.Dispose() } catch {}
         $Script:PingRunning = $false
         return
