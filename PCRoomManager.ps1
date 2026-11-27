@@ -182,6 +182,25 @@ function Reset-ActionState {
 # =====================================================================
 function Import-Config {
     $protect = $true
+    if (-not (Test-Path -LiteralPath $Script:ConfigPath)) {
+        $defaultConfig = [ordered]@{
+            ProtectEnabled = $true
+            TeacherPCs = @()
+            WindowWidth = $Script:CONST.WINDOW_WIDTH
+            WindowHeight = $Script:CONST.WINDOW_HEIGHT
+        }
+        $defaultTmpPath = $Script:ConfigPath + "." + [guid]::NewGuid().ToString('N') + ".tmp"
+        try {
+            $defaultJson = ConvertTo-Json -InputObject $defaultConfig -Depth 2
+            [System.IO.File]::WriteAllText($defaultTmpPath, $defaultJson, (New-Object System.Text.UTF8Encoding($true)))
+            Move-Item -LiteralPath $defaultTmpPath -Destination $Script:ConfigPath -Force
+            Write-Log "config.json を自動生成しました: $Script:ConfigPath"
+        }
+        catch { Write-Log "config.json の自動生成に失敗しました: $_" -Level WARN }
+        finally {
+            if (Test-Path -LiteralPath $defaultTmpPath) { Remove-Item -LiteralPath $defaultTmpPath -Force -ErrorAction SilentlyContinue }
+        }
+    }
     try {
         $parsed = ConvertFrom-Json -InputObject (Get-Content -Path $Script:ConfigPath -Encoding UTF8 -Raw)
         $protectProperty = $parsed.PSObject.Properties['ProtectEnabled']
