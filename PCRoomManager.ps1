@@ -267,6 +267,7 @@ function Import-Config {
             if ($matched) {
                 $matchedName = ([string]$matched.Name).Trim()
                 if ($matchedName -and -not ($Script:TeacherPCs -contains $matchedName)) { $Script:TeacherPCs += $matchedName }
+                if ($matchedName -and -not ($Script:SelfTeacherPCs -contains $matchedName)) { $Script:SelfTeacherPCs += $matchedName }
                 Write-Log "自PC保護: IP一致 ($([string]$matched.IP) → $matchedName)"
                 $selfMatched = $true
             }
