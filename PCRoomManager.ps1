@@ -1514,8 +1514,7 @@ function Set-EditMode {
     }
     $Script:UndoButton.Visible = $false
     $Script:AddPcButton.Visible = $false
-    if ($saveResult.Status -eq 'Partial') { $Script:StatusLabel.Text = "PC一覧は保存しましたが、設定ファイルの保存に失敗しました。" }
-    else { $Script:StatusLabel.Text = "レイアウトと設定を保存しました" }
+    $Script:StatusLabel.Text = "レイアウトと設定を保存しました"
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
     while ($Script:UndoStack.Count -gt 0) {
         $entry = $Script:UndoStack.Pop()
@@ -2203,6 +2202,15 @@ $form.Add_Shown({
 
 $form.Add_FormClosing({
     param($sender, $e)
+    if ($Script:PingRunning -or $Script:ActionRunning) {
+        [System.Windows.Forms.MessageBox]::Show(
+            "Ping監視またはリモート操作が実行中です。処理が完了してから終了してください。",
+            "処理中",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        $e.Cancel = $true
+        return
+    }
     if ($Script:EditMode) {
         $saveResult = Save-PcListLayout
         if ($saveResult.Status -eq 'Cancelled' -or $saveResult.Status -eq 'Failed') {
