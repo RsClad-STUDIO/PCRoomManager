@@ -127,10 +127,10 @@ XまたはYが未設定の場合、またはYが110未満の場合は、既存�
 | --- | --- |
 | ProtectEnabled | 設定した先生用PCの保護を有効／無効にする |
 | TeacherPCs | 先生用PCとして扱うPC名の配列。ProtectEnabled=falseでも設定値は保持されます。 |
-
-`ProtectEnabled=false` の場合、設定済みのTeacherPCsは保護対象から外れますが、設定リスト自体は保持されます。自PCはProtectEnabledの値に関係なく保護対象です。
 | WindowWidth | ウィンドウの初期幅 |
 | WindowHeight | ウィンドウの初期高さ |
+
+`ProtectEnabled=false` の場合、設定済みのTeacherPCsは保護対象から外れますが、設定リスト自体は保持されます。自PCはProtectEnabledの値に関係なく保護対象です。
 
 起動PC自身は、`pc_list.json` 内のPC名またはIPv4アドレスとの照合により保護対象へ追加されます。構成編集モードで座席を右クリックすると、先生用PCへの設定・解除ができます。
 
