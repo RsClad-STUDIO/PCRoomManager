@@ -709,6 +709,7 @@ function Update-PingStatus {
         return
     }
 
+    try {
     $wt = New-Object System.Windows.Forms.Timer
     $wt.Interval = 100
 
@@ -778,6 +779,15 @@ function Update-PingStatus {
     # GetNewClosure() で上記スクリプトブロック内の変数値を確実に固定してから登録する
     $wt.Add_Tick($tickHandler.GetNewClosure())
     $wt.Start()
+    }
+    catch {
+        Write-Log "Update-PingStatus: Timer初期化失敗: $_" -Level ERROR
+        if ($wt) { try { $wt.Stop(); $wt.Dispose() } catch {} }
+        if ($ps) { try { $ps.Stop() } catch {}; try { $ps.Dispose() } catch {} }
+        if ($rs) { try { $rs.Close(); $rs.Dispose() } catch {} }
+        $Script:PingRunning = $false
+        return
+    }
 }
 
 function Set-SeatOnlineState {
