@@ -193,7 +193,7 @@ function Import-Config {
         try {
             $defaultJson = ConvertTo-Json -InputObject $defaultConfig -Depth 2
             [System.IO.File]::WriteAllText($defaultTmpPath, $defaultJson, (New-Object System.Text.UTF8Encoding($true)))
-            Move-Item -LiteralPath $defaultTmpPath -Destination $Script:ConfigPath -Force
+            Move-Item -LiteralPath $defaultTmpPath -Destination $Script:ConfigPath -Force | Out-Null
             Write-Log "config.json を自動生成しました: $Script:ConfigPath"
         }
         catch { Write-Log "config.json の自動生成に失敗しました: $_" -Level WARN }
@@ -423,7 +423,7 @@ function Save-PcListLayout {
         try {
             $jsonText = ConvertTo-Json -InputObject $saveList -Depth 3
             [System.IO.File]::WriteAllText($tmpPath, $jsonText, (New-Object System.Text.UTF8Encoding($true)))
-            Move-Item -LiteralPath $tmpPath -Destination $Script:PcListPath -Force
+            Move-Item -LiteralPath $tmpPath -Destination $Script:PcListPath -Force | Out-Null
             $pcListSaved = $true
             Write-Log "PC一覧を保存: $Script:PcListPath"
         }
@@ -457,7 +457,7 @@ function Save-PcListLayout {
         try {
             $configJson = ConvertTo-Json -InputObject $cfg -Depth 2
             [System.IO.File]::WriteAllText($configTmpPath, $configJson, (New-Object System.Text.UTF8Encoding($true)))
-            Move-Item -LiteralPath $configTmpPath -Destination $Script:ConfigPath -Force
+            Move-Item -LiteralPath $configTmpPath -Destination $Script:ConfigPath -Force | Out-Null
             $configSaved = $true
             Write-Log "設定を保存: ウィンドウ $($w)x$($h) / 先生PC: $($Script:TeacherPCs -join ', ')"
         }
@@ -1487,8 +1487,9 @@ function Set-EditMode {
         if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { return $false }
     }
     $saveResult = Save-PcListLayout
-    if ($saveResult.Status -eq 'Cancelled' -or $saveResult.Status -eq 'Failed') {
-        $Script:StatusLabel.Text = "保存されていません。編集を継続できます。"
+    if ($saveResult.Status -ne 'Success') {
+        if ($saveResult.Status -eq 'Partial') { $Script:StatusLabel.Text = "PC一覧は保存済みですが、設定の保存に失敗しました。修正後に再試行してください。" }
+        else { $Script:StatusLabel.Text = "保存されていません。編集を継続できます。" }
         return $false
     }
     $Script:EditMode = $false
@@ -2188,6 +2189,17 @@ $form.Add_FormClosing({
         if ($saveResult.Status -eq 'Cancelled' -or $saveResult.Status -eq 'Failed') {
             $e.Cancel = $true
             return
+        }
+        if ($saveResult.Status -eq 'Partial') {
+            $answer = [System.Windows.Forms.MessageBox]::Show(
+                "PC一覧は保存されましたが、設定ファイルは保存されていません。未保存の設定変更は失われます。終了しますか？",
+                "一部保存エラー",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) {
+                $e.Cancel = $true
+                return
+            }
         }
         # UndoStack内の削除済みボタンをDispose
         while ($Script:UndoStack.Count -gt 0) {
