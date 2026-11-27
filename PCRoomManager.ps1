@@ -879,7 +879,11 @@ function Start-AsyncWork {
         [string]$TagName = "AsyncWork"
     )
 
-    $rs = [runspacefactory]::CreateRunspace()
+    $rs = $null
+    $ps = $null
+    $wt = $null
+    try {
+        $rs = [runspacefactory]::CreateRunspace()
     $rs.ApartmentState = "STA"
     $rs.ThreadOptions  = "ReuseThread"
     $rs.Open()
@@ -937,6 +941,20 @@ function Start-AsyncWork {
     }
     $wt.Add_Tick($tickHandler.GetNewClosure())
     $wt.Start()
+    }
+    catch {
+        if ($wt) { try { $wt.Stop(); $wt.Dispose() } catch {} }
+        if ($ps) { try { $ps.Stop() } catch {}; try { $ps.Dispose() } catch {} }
+        if ($rs) { try { $rs.Close(); $rs.Dispose() } catch {} }
+        if ($TagName -eq "SeatAction") {
+            Reset-ActionState
+            if ($pingTimer -and -not $pingTimer.IsDisposed) { $pingTimer.Start() }
+            if ($Script:StatusLabel -and -not $Script:StatusLabel.IsDisposed) {
+                try { $Script:StatusLabel.Text = "準備完了" } catch {}
+            }
+        }
+        throw
+    }
 }
 
 function Start-AsyncAction {
