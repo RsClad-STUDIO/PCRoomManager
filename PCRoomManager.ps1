@@ -323,6 +323,21 @@ function Import-PcList {
         $usedNames = @()
         $usedIPs = @()
         $usedPositions = @()
+        # 自動配置より後ろにあるPCの明示座標も先に予約し、入力順による重なりを防ぐ。
+        $reservedPositions = @()
+        foreach ($reservedEntry in $raw) {
+            if ($null -eq $reservedEntry -or $reservedEntry -isnot [System.Management.Automation.PSCustomObject]) { continue }
+            $reservedXProperty = $reservedEntry.PSObject.Properties['X']
+            $reservedYProperty = $reservedEntry.PSObject.Properties['Y']
+            if ($null -eq $reservedXProperty -or $null -eq $reservedYProperty) { continue }
+            $reservedX = 0; $reservedY = 0
+            if ([int]::TryParse([string]$reservedXProperty.Value, [ref]$reservedX) -and
+                [int]::TryParse([string]$reservedYProperty.Value, [ref]$reservedY) -and
+                $reservedX -ge 0 -and $reservedY -ge $Script:CONST.GRID_START_Y -and
+                $reservedX -le 32767 -and $reservedY -le 32767) {
+                $reservedPositions += [PSCustomObject]@{ X = $reservedX; Y = $reservedY }
+            }
+        }
         foreach ($entry in $raw) {
             if ($null -eq $entry -or $entry -isnot [System.Management.Automation.PSCustomObject]) {
                 throw "pc_list.json にオブジェクト以外の要素があります。"
@@ -375,7 +390,8 @@ function Import-PcList {
                     for ($col = 0; $col -lt $Script:CONST.GRID_COLS; $col++) {
                         $candidateX = $Script:CONST.GRID_START_X + $col * ($Script:CONST.BTN_WIDTH + $Script:CONST.SPACE_X)
                         $candidateY = $Script:CONST.GRID_START_Y + $row * ($Script:CONST.BTN_HEIGHT + $Script:CONST.SPACE_Y)
-                        $overlap = @($usedPositions | Where-Object {
+                        $occupiedPositions = @($usedPositions + $reservedPositions)
+                        $overlap = @($occupiedPositions | Where-Object {
                             $candidateX -lt ($_.X + $Script:CONST.BTN_WIDTH) -and
                             ($candidateX + $Script:CONST.BTN_WIDTH) -gt $_.X -and
                             $candidateY -lt ($_.Y + $Script:CONST.BTN_HEIGHT) -and
