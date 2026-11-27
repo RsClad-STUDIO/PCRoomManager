@@ -1651,6 +1651,20 @@ $Script:SeatDragEnd = {
 # =====================================================================
 # PC一覧読み込み
 # =====================================================================
+# 同一Windowsセッション内での多重起動・同時保存を防止する。
+$Script:InstanceMutex = [System.Threading.Mutex]::new($false, "Local\PCRoomManager.Instance")
+$Script:InstanceMutexOwned = $false
+try { $Script:InstanceMutexOwned = $Script:InstanceMutex.WaitOne(0, $false) }
+catch [System.Threading.AbandonedMutexException] { $Script:InstanceMutexOwned = $true }
+if (-not $Script:InstanceMutexOwned) {
+    [System.Windows.Forms.MessageBox]::Show(
+        "PCRoomManagerは既に起動しています。既存のウィンドウをご利用ください。",
+        "多重起動",
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    $Script:InstanceMutex.Dispose()
+    return
+}
 try { Rotate-Logs } catch {
     Write-Log "ログローテーションに失敗しました。アプリケーションは起動を継続します: $_" -Level WARN
 }
@@ -2336,6 +2350,7 @@ $form.Add_FormClosing({
     }
     $pingTimer.Stop()
     $pingTimer.Dispose()
+    if ($Script:ToolTip) { try { $Script:ToolTip.Dispose() } catch {} }
     # 背景画像のリソース解放
     if ($form.BackgroundImage) {
         try { $form.BackgroundImage.Dispose() } catch {}
@@ -2346,4 +2361,12 @@ $form.Add_FormClosing({
 # =====================================================================
 # メインループ
 # =====================================================================
+$form.Add_FormClosed({
+    if ($Script:InstanceMutexOwned -and $Script:InstanceMutex) {
+        try { $Script:InstanceMutex.ReleaseMutex() } catch {}
+        $Script:InstanceMutex.Dispose()
+        $Script:InstanceMutexOwned = $false
+    }
+})
+
 [void]$form.ShowDialog()
