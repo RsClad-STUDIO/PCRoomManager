@@ -1193,7 +1193,7 @@ function Invoke-SeatAction {
 
                     # --- Shutdown ---
                     "Shutdown" {
-                        $argList = '/s /m \\{0} /f /t 0 /c "Remote shutdown ({1})"' -f $pc.IP, $pc.Name
+                        $argList = '/s /m \\{0} /f /t 0 /c "Remote shutdown"' -f $pc.IP
                         $shutdownExe = Join-Path $env:SystemRoot 'System32\shutdown.exe'
                         $proc = Start-Process -FilePath $shutdownExe -ArgumentList $argList -WindowStyle Hidden -PassThru -Wait
                         if ($proc.ExitCode -ne 0) { throw "shutdown.exe 終了コード $($proc.ExitCode)" }
@@ -1202,7 +1202,7 @@ function Invoke-SeatAction {
 
                     # --- Restart ---
                     "Restart" {
-                        $argList = '/r /m \\{0} /f /t 0 /c "Remote restart ({1})"' -f $pc.IP, $pc.Name
+                        $argList = '/r /m \\{0} /f /t 0 /c "Remote restart"' -f $pc.IP
                         $shutdownExe = Join-Path $env:SystemRoot 'System32\shutdown.exe'
                         $proc = Start-Process -FilePath $shutdownExe -ArgumentList $argList -WindowStyle Hidden -PassThru -Wait
                         if ($proc.ExitCode -ne 0) { throw "shutdown.exe 終了コード $($proc.ExitCode)" }
@@ -1222,7 +1222,10 @@ function Invoke-SeatAction {
 
                     # --- SignOut ---
                     "SignOut" {
-                        $qOut = & (Join-Path $env:SystemRoot 'System32\query.exe') session /server:$($pc.IP) 2>&1
+                        $queryExe = Join-Path $env:SystemRoot 'System32\query.exe'
+                        $qOut = & $queryExe session /server:$($pc.IP) 2>&1
+                        $queryExitCode = $LASTEXITCODE
+                        if ($queryExitCode -ne 0) { throw "query.exe 終了コード $queryExitCode : $($qOut -join ' ')" }
                         $sessionIds = @($qOut | Where-Object {
                             $_ -notmatch 'SESSIONNAME' -and
                             $_ -match '^\s*>?\S+\s+(\S+)\s+(\d+)\s+'
@@ -1235,15 +1238,20 @@ function Invoke-SeatAction {
                             $result.SkipReason = "$($pc.Name) (セッションなし)"
                             return $result
                         }
+                        $successfulSessionIds = @()
+                        $failedSessionResults = @()
                         foreach ($sid in $sessionIds) {
-                            $proc = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\logoff.exe') 
-                                        -ArgumentList "$sid /server:$($pc.IP)" `
-                                        -WindowStyle Hidden -PassThru -Wait
-                            if ($proc.ExitCode -ne 0) {
-                                throw "logoff.exe セッション $sid 終了コード $($proc.ExitCode)"
+                            try {
+                                $proc = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\logoff.exe') -ArgumentList "$sid /server:$($pc.IP)" -WindowStyle Hidden -PassThru -Wait
+                                if ($proc.ExitCode -eq 0) { $successfulSessionIds += $sid }
+                                else { $failedSessionResults += "$sid (終了コード $($proc.ExitCode))" }
                             }
+                            catch { $failedSessionResults += "$sid ($($_.Exception.Message))" }
                         }
-                        Write-RsLog "[SignOut] $($pc.Name) ($($pc.IP)) セッション $($sessionIds -join ',')"
+                        if ($failedSessionResults.Count -gt 0) {
+                            throw "サインアウトに失敗したセッション: $($failedSessionResults -join ', '); 成功済み: $($successfulSessionIds -join ', ')"
+                        }
+                        Write-RsLog "[SignOut] $($pc.Name) ($($pc.IP)) セッション $($successfulSessionIds -join ',')"
                     }
 
                 }
