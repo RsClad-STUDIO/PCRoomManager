@@ -1818,105 +1818,408 @@ $Script:AddPcButton = New-CtrlButton -Text "[+PC] PC追加" `
     -Width 219 -BackColor ([System.Drawing.Color]::DarkSlateBlue)
 $Script:AddPcButton.Visible = $false
 $Script:AddPcButton.Add_Click({
-    # Name / IP / MAC を入力
-    $dlg    = New-Object System.Windows.Forms.Form
-    $dlg.Text            = "PC追加"
-    $dlg.Size            = New-Object System.Drawing.Size(320, 220)
-    $dlg.StartPosition   = "CenterParent"
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "PC追加"
+    $dlg.Size = New-Object System.Drawing.Size(320, 220)
+    $dlg.StartPosition = "CenterParent"
     $dlg.FormBorderStyle = "FixedDialog"
-    $dlg.MaximizeBox     = $false
-    $dlg.MinimizeBox     = $false
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
 
     $labels = @("PC名 (Name):", "IPアドレス:", "MACアドレス:")
-    $texts  = @()
+    $texts = @()
     for ($i = 0; $i -lt 3; $i++) {
         $lbl = New-Object System.Windows.Forms.Label
-        $lbl.Text     = $labels[$i]
+        $lbl.Text = $labels[$i]
         $lbl.Location = New-Object System.Drawing.Point(10, (15 + $i * 45))
-        $lbl.Size     = New-Object System.Drawing.Size(100, 20)
+        $lbl.Size = New-Object System.Drawing.Size(100, 20)
         $dlg.Controls.Add($lbl)
-
         $txt = New-Object System.Windows.Forms.TextBox
         $txt.Location = New-Object System.Drawing.Point(115, (12 + $i * 45))
-        $txt.Size     = New-Object System.Drawing.Size(175, 20)
+        $txt.Size = New-Object System.Drawing.Size(175, 20)
         $dlg.Controls.Add($txt)
         $texts += $txt
     }
     $texts[2].Text = "00-00-00-00-00-00"
 
     $btnOk = New-Object System.Windows.Forms.Button
-    $btnOk.Text     = "追加"
+    $btnOk.Text = "追加"
     $btnOk.Location = New-Object System.Drawing.Point(115, 150)
-    $btnOk.Size     = New-Object System.Drawing.Size(80, 28)
+    $btnOk.Size = New-Object System.Drawing.Size(80, 28)
     $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
     $dlg.AcceptButton = $btnOk
     $dlg.Controls.Add($btnOk)
-
     $btnCancel = New-Object System.Windows.Forms.Button
-    $btnCancel.Text     = "キャンセル"
+    $btnCancel.Text = "キャンセル"
     $btnCancel.Location = New-Object System.Drawing.Point(205, 150)
-    $btnCancel.Size     = New-Object System.Drawing.Size(85, 28)
+    $btnCancel.Size = New-Object System.Drawing.Size(85, 28)
     $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $dlg.CancelButton = $btnCancel
     $dlg.Controls.Add($btnCancel)
 
     $res = $dlg.ShowDialog($form)
-    $newName = $texts[0].Text.Trim()
-    $newIP   = $texts[1].Text.Trim()
-    $newMAC  = $texts[2].Text.Trim()
+    $newName = ([string]$texts[0].Text).Trim()
+    $newIP = ([string]$texts[1].Text).Trim()
+    $newMAC = ([string]$texts[2].Text).Trim()
     $dlg.Dispose()
-
     if ($res -ne [System.Windows.Forms.DialogResult]::OK) { return }
-    if ($newName -eq "" -or $newIP -eq "") {
+
+    if (-not $newName -or $newName.Length -gt 64 -or $newName -match '[\x00-\x1F\x7F]') {
         [System.Windows.Forms.MessageBox]::Show(
-            "PC名とIPアドレスは必須です。",
+            "PC名は1～64文字で、制御文字を含めないでください。",
             "入力エラー",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
 
-    # MAC未入力または初期値の場合は警告
-    if ($newMAC -eq "" -or $newMAC -eq "00-00-00-00-00-00") {
+    $parsedIP = $null
+    if (-not [System.Net.IPAddress]::TryParse($newIP, [ref]$parsedIP) -or
+        $parsedIP.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
         [System.Windows.Forms.MessageBox]::Show(
-            "MACアドレスが未設定です。`nWake on LAN は使用できません。",
+            "IPアドレスには正しいIPv4アドレスを入力してください。",
+            "入力エラー",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        return
+    }
+    $newIP = $parsedIP.ToString()
+
+    $emptyMac = (-not $newMAC -or $newMAC -eq '00-00-00-00-00-00')
+    if (-not $emptyMac) {
+        if ($newMAC -notmatch '^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}
+
+# -----------------------------------------------------------------
+# 右グループボタンを ClientSize 基準で再配置するヘルパー
+# フォーム構築直後・ウィンドウリサイズ時に呼び出す
+# -----------------------------------------------------------------
+function Update-RightButtons {
+    $cw     = $form.ClientSize.Width
+    $margin = 10
+    $gap    = 8
+
+    # 1行目右グループ(各幅110、間隔8、右余白10)
+    $btnPing.Left      = $cw - $margin - 110
+    $btnClearAll.Left  = $cw - $margin - 110 - $gap - 110
+    $btnSelectAll.Left = $cw - $margin - 110 - $gap - 110 - $gap - 110
+
+    # 2行目右グループ: [構成編集]を全選択左端に揃える(幅はAnchorで自動追従)
+    $Script:BtnToEdit.Left  = $btnSelectAll.Left
+}
+
+# -----------------------------------------------------------------
+# ステータスバー
+# -----------------------------------------------------------------
+$statusStrip           = New-Object System.Windows.Forms.StatusStrip
+$statusStrip.SizingGrip = $false
+$Script:StatusLabel    = New-Object System.Windows.Forms.ToolStripStatusLabel
+$Script:StatusLabel.Text = "準備完了"
+$statusStrip.Items.Add($Script:StatusLabel) | Out-Null
+$form.Controls.Add($statusStrip)
+
+# =====================================================================
+# 座席ボタン生成(追加・削除でも再利用できるよう関数化)
+# =====================================================================
+function New-SeatButton {
+    param([hashtable]$Pc)
+
+    $seat           = New-Object System.Windows.Forms.Button
+    $seat.Location  = New-Object System.Drawing.Point($Pc.X, $Pc.Y)
+    $seat.Size      = New-Object System.Drawing.Size($Script:CONST.BTN_WIDTH, $Script:CONST.BTN_HEIGHT)
+    $seat.Font      = New-Object System.Drawing.Font("Segoe UI", 8)
+    $seat.BackColor = $Script:COLOR.ONLINE
+    $seat.ForeColor = $Script:COLOR.TEXT_NORMAL
+    $seat.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $seat.FlatAppearance.BorderSize  = 1
+    $seat.FlatAppearance.BorderColor = [System.Drawing.Color]::Silver
+    $seat.Tag       = $Pc
+    $seat.Text      = Get-SeatButtonText -Button $seat -Selected $false -Online $false
+
+    # 左クリック: 選択 / 解除(編集モード中は無視)
+    $seat.Add_Click({
+        param($sender, $e)
+        if ($Script:EditMode) { return }
+        if ($Script:SelectedSeats.Contains($sender)) {
+            [void]$Script:SelectedSeats.Remove($sender)
+            Reset-SeatButton -Button $sender
+        } else {
+            $Script:SelectedSeats.Add($sender)
+            $sender.BackColor = $Script:COLOR.SELECTED
+            $sender.ForeColor = $Script:COLOR.TEXT_NORMAL
+            $sender.Text = Get-SeatButtonText -Button $sender -Selected $true -Online $sender.Tag.Online
+        }
+    })
+
+    # 右クリック: 編集モード中のみコンテキストメニューを表示(MouseDownで検出)
+    $seat.Add_MouseDown({
+        param($sender, $e)
+        if (-not $Script:EditMode) { return }
+        if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Right) { return }
+
+        # クリックされたボタンをスクリプトスコープに保存
+        $Script:RightClickedBtn = $sender
+
+        $menu = New-Object System.Windows.Forms.ContextMenuStrip
+
+        # 先生用PC設定 / 解除
+        $isTeacher        = $Script:TeacherPCs -contains $sender.Tag.Name
+        $teacherItem      = New-Object System.Windows.Forms.ToolStripMenuItem
+        $teacherItem.Text = if ($isTeacher) { "先生用PCから解除" } else { "先生用PCに設定" }
+        $teacherItem.Add_Click({
+            $btn  = $Script:RightClickedBtn
+            if ($null -eq $btn) { return }
+            $name = [string]$btn.Tag.Name
+            if ($Script:TeacherPCs -contains $name) {
+                $Script:TeacherPCs     = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
+                $btn.Tag.IsTeacher     = $false
+                Write-Log "先生用PCから解除: $name"
+            } else {
+                $Script:TeacherPCs    += $name
+                $btn.Tag.IsTeacher     = $true
+                Write-Log "先生用PCに設定: $name"
+            }
+            $btn.BackColor = $Script:COLOR.EDIT_MODE
+            $btn.Text      = Get-SeatButtonText -Button $btn -Selected $false -Online $btn.Tag.Online
+            $Script:ToolTip.SetToolTip($btn, (Get-SeatTooltip -Button $btn))
+        })
+        [void]$menu.Items.Add($teacherItem)
+
+        # 区切り線
+        [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+
+        # 削除
+        $deleteItem           = New-Object System.Windows.Forms.ToolStripMenuItem
+        $deleteItem.Text      = "このPCを削除"
+        $deleteItem.ForeColor = [System.Drawing.Color]::Red
+        $deleteItem.Add_Click({
+            $btn  = $Script:RightClickedBtn
+            if ($null -eq $btn) { return }
+            $name = [string]$btn.Tag.Name
+            $ans  = [System.Windows.Forms.MessageBox]::Show(
+                "「$name」を削除しますか？`nこの操作は編集モード終了時に保存されます。",
+                "PC削除の確認",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+
+            if ($Script:SelectedSeats.Contains($btn)) {
+                [void]$Script:SelectedSeats.Remove($btn)
+            }
+            # WasTeacherはTeacherPCs除去前に評価する
+            $wasTeacher = ($Script:TeacherPCs -contains $name)
+            $Script:TeacherPCs  = @($Script:TeacherPCs  | Where-Object { $_ -ne $name })
+            $Script:SeatButtons = @($Script:SeatButtons | Where-Object { $_ -ne $btn })
+            $form.Controls.Remove($btn)
+            # Dispose せずUndoスタックに積む(編集モード終了時にDispose)
+            $Script:UndoStack.Push([PSCustomObject]@{
+                Action      = 'Delete'
+                Button      = $btn
+                WasTeacher  = $wasTeacher
+            })
+            $Script:RightClickedBtn = $null
+            Write-Log "PCを削除: $name"
+        })
+        [void]$menu.Items.Add($deleteItem)
+
+        $menu.Show($sender, $e.Location)
+    })
+
+    $Script:ToolTip.SetToolTip($seat, (Get-SeatTooltip -Button $seat))
+    return $seat
+}
+
+# =====================================================================
+# 座席ボタン生成(X/Y 座標を pc_list.json から取得、未設定はグリッド自動配置)
+# =====================================================================
+foreach ($pc in $pcList) {
+    $seat = New-SeatButton -Pc $pc
+    $form.Controls.Add($seat)
+    $Script:SeatButtons += $seat
+}
+
+# =====================================================================
+# Ping タイマー
+# =====================================================================
+$pingTimer          = New-Object System.Windows.Forms.Timer
+$pingTimer.Interval = $Script:CONST.PING_INTERVAL_NORMAL
+
+$pingTimer.Add_Tick({
+    try {
+        $now = [datetime]::Now
+        if ($now -lt $Script:ActiveModeEnd) {
+            if ($pingTimer.Interval -ne $Script:CONST.PING_INTERVAL_ACTIVE) {
+                $pingTimer.Interval = $Script:CONST.PING_INTERVAL_ACTIVE
+                Write-Log "高頻度Pingモードへ切替 (更新間隔: 5秒)"
+            }
+        } else {
+            if ($pingTimer.Interval -ne $Script:CONST.PING_INTERVAL_NORMAL) {
+                $pingTimer.Interval = $Script:CONST.PING_INTERVAL_NORMAL
+                Write-Log "通常Pingモードへ復帰 (更新間隔: 30秒)"
+            }
+        }
+
+        $Script:StatusLabel.Text = "Ping確認中... $(Get-Date -Format 'HH:mm:ss')"
+        if ($Script:SeatButtons.Count -eq 0) {
+            Write-Log "Ping スキップ: SeatButtons が空です" -Level WARN
+            return
+        }
+        Write-Log "自動Ping実行 ($($Script:SeatButtons.Count) 台)"
+        # ステータス集計は Ping 完了後(OnFinished コールバック)で行う。
+        # Update-PingStatus は非同期のため、呼び出し直後に集計すると
+        # まだ反映されていない古い Online 状態を表示してしまうため。
+        Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
+            $allBtns    = @($Script:SeatButtons)
+            $onlineBtns = @($allBtns | Where-Object { $_.Tag.Online -eq $true })
+            $online     = $onlineBtns.Count
+            $offline    = $allBtns.Count - $online
+            $Script:StatusLabel.Text = "Online: $online / Offline: $offline | 最終確認: $(Get-Date -Format 'HH:mm:ss')"
+        }
+    }
+    catch {
+        Write-Log "Ping update failed: $_" -Level ERROR
+    }
+})
+
+# =====================================================================
+# フォームイベント
+# =====================================================================
+$form.KeyPreview = $true
+$form.Add_KeyDown({
+    param($sender, $e)
+    if ($Script:EditMode -and
+        $e.Control -and
+        $e.KeyCode -eq [System.Windows.Forms.Keys]::Z) {
+        $e.Handled = $true
+        Invoke-Undo
+    }
+})
+
+$form.Add_Resize({
+    Update-RightButtons
+})
+
+$form.Add_Shown({
+    Update-RightButtons
+    Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
+        $allBtns    = @($Script:SeatButtons)
+        $onlineBtns = @($allBtns | Where-Object { $_.Tag.Online -eq $true })
+        $online     = $onlineBtns.Count
+        $offline    = $allBtns.Count - $online
+        $Script:StatusLabel.Text = "Online: $online / Offline: $offline | 最終確認: $(Get-Date -Format 'HH:mm:ss')"
+    }
+    $pingTimer.Start()
+})
+
+$form.Add_FormClosing({
+    param($sender, $e)
+    if ($Script:EditMode) {
+        $saveResult = Save-PcListLayout
+        if ($saveResult.Status -eq 'Cancelled' -or $saveResult.Status -eq 'Failed') {
+            $e.Cancel = $true
+            return
+        }
+        # UndoStack内の削除済みボタンをDispose
+        while ($Script:UndoStack.Count -gt 0) {
+            $entry = $Script:UndoStack.Pop()
+            if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch {} }
+        }
+    }
+    $pingTimer.Stop()
+    $pingTimer.Dispose()
+    # 背景画像のリソース解放
+    if ($form.BackgroundImage) {
+        try { $form.BackgroundImage.Dispose() } catch {}
+    }
+    Write-Log "=== ツール終了 ==="
+})
+
+# =====================================================================
+# メインループ
+# =====================================================================
+[void]$form.ShowDialog()
+) {
+            [System.Windows.Forms.MessageBox]::Show(
+                "MACアドレスは AA-BB-CC-DD-EE-FF または AA:BB:CC:DD:EE:FF の形式で入力してください。",
+                "入力エラー",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            return
+        }
+        $newMAC = ($newMAC -replace ':', '-').ToUpperInvariant()
+    } else {
+        $newMAC = "00-00-00-00-00-00"
+        [System.Windows.Forms.MessageBox]::Show(
+            "MACアドレスが未設定です。Wake on LAN は使用できません。",
             "MACアドレス未設定",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
     }
 
-    # 既存PC名・IPの重複チェック
-    $dupName = $Script:SeatButtons | Where-Object { $_.Tag.Name -eq $newName }
-    $dupIP   = $Script:SeatButtons | Where-Object { $_.Tag.IP   -eq $newIP   }
-    if ($dupName) {
+    $duplicateInSeats = @($Script:SeatButtons | Where-Object {
+        $_.Tag.Name -eq $newName -or $_.Tag.IP -eq $newIP
+    })
+    $duplicateInUndo = @($Script:UndoStack.ToArray() | Where-Object {
+        $_.Action -eq 'Delete' -and ($_.Button.Tag.Name -eq $newName -or $_.Button.Tag.IP -eq $newIP)
+    })
+    if ($duplicateInSeats.Count -gt 0 -or $duplicateInUndo.Count -gt 0) {
         [System.Windows.Forms.MessageBox]::Show(
-            "PC名「$newName」は既に存在します。",
-            "重複エラー",
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
-        return
-    }
-    if ($dupIP) {
-        [System.Windows.Forms.MessageBox]::Show(
-            "IPアドレス「$newIP」は既に存在します。",
+            "同じPC名またはIPアドレスが既に登録済み、もしくはUndoで復元可能な状態です。",
             "重複エラー",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         return
     }
 
-    # 新規PCデータ生成・ボタン追加
+    $isSelf = ($newName -ieq ([string]$env:COMPUTERNAME))
+    if (-not $isSelf) {
+        $localIPs = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty IPAddress)
+        $isSelf = ($localIPs -contains $newIP)
+    }
+    $isTeacher = $isSelf -or ($Script:TeacherPCs -contains $newName)
+    if ($isSelf -and -not ($Script:TeacherPCs -contains $newName)) {
+        $Script:TeacherPCs += $newName
+    }
+
+    # 既存座席と矩形が重ならない最初のグリッド位置を探す。
+    $seatX = $Script:CONST.GRID_START_X
+    $seatY = $Script:CONST.GRID_START_Y
+    $foundPosition = $false
+    for ($row = 0; $row -lt 1000 -and -not $foundPosition; $row++) {
+        for ($col = 0; $col -lt $Script:CONST.GRID_COLS; $col++) {
+            $candidateX = $Script:CONST.GRID_START_X + $col * ($Script:CONST.BTN_WIDTH + $Script:CONST.SPACE_X)
+            $candidateY = $Script:CONST.GRID_START_Y + $row * ($Script:CONST.BTN_HEIGHT + $Script:CONST.SPACE_Y)
+            $overlap = @($Script:SeatButtons | Where-Object {
+                $candidateX -lt ($_.Left + $_.Width) -and
+                ($candidateX + $Script:CONST.BTN_WIDTH) -gt $_.Left -and
+                $candidateY -lt ($_.Top + $_.Height) -and
+                ($candidateY + $Script:CONST.BTN_HEIGHT) -gt $_.Top
+            })
+            if ($overlap.Count -eq 0) {
+                $seatX = $candidateX
+                $seatY = $candidateY
+                $foundPosition = $true
+                break
+            }
+        }
+    }
+    if (-not $foundPosition) {
+        [System.Windows.Forms.MessageBox]::Show("空き座席を確保できませんでした。既存の座席を整理してください。", "追加エラー",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        return
+    }
+
     $newPc = @{
-        Name      = $newName
-        IP        = $newIP
-        MAC       = $newMAC
-        X         = 20
-        Y         = $Script:CONST.GRID_START_Y
-        Online    = $false
-        IsTeacher = $false
+        Name = $newName
+        IP = $newIP
+        MAC = $newMAC
+        X = $seatX
+        Y = $seatY
+        Online = $false
+        IsTeacher = $isTeacher
     }
     $newSeat = New-SeatButton -Pc $newPc
-    # 編集モード中なのでドラッグハンドラを即時登録
     $newSeat.BackColor = $Script:COLOR.EDIT_MODE
     $newSeat.Add_MouseDown($Script:SeatDragStart)
     $newSeat.Add_MouseMove($Script:SeatDragMove)
