@@ -1045,6 +1045,18 @@ function Invoke-SeatAction {
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     }
 
+    if ($Action -eq "Shutdown" -or $Action -eq "Restart") {
+        $targetNames = ($Script:SelectedSeats | ForEach-Object { $_.Tag.Name }) -join ", "
+        $operationName = if ($Action -eq "Shutdown") { "シャットダウン" } else { "再起動" }
+        $answer = [System.Windows.Forms.MessageBox]::Show(
+            "$operationName を実行します。対象PCは即時強制終了され、未保存の作業は失われる可能性があります。" +
+            [Environment]::NewLine + [Environment]::NewLine + "対象: $targetNames",
+            "$operationName の確認",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    }
+
     # PCスナップショット(Runspace に渡す: ランタイム状態は除外)
     $targets = @($Script:SelectedSeats | ForEach-Object {
         @{ Name = $_.Tag.Name; IP = $_.Tag.IP; MAC = $_.Tag.MAC
@@ -1239,12 +1251,10 @@ function Invoke-SeatAction {
                         $qOut = & $queryExe session /server:$($pc.IP) 2>&1
                         $queryExitCode = $LASTEXITCODE
                         if ($queryExitCode -ne 0) { throw "query.exe 終了コード $queryExitCode : $($qOut -join ' ')" }
-                        $sessionIds = @($qOut | Where-Object {
-                            $_ -notmatch 'SESSIONNAME' -and
-                            $_ -match '^\s*>?\S+\s+(\S+)\s+(\d+)\s+'
-                        } | ForEach-Object {
-                            if ($_ -match '^\s*>?\S+\s+\S+\s+(\d+)\s+') { $Matches[1] }
-                        } | Where-Object { $_ })
+                        $sessionIds = @($qOut | ForEach-Object {
+                            $line = [string]$_
+                            if ($line -match '^\s*>?\S+\s+.*\s+(\d+)\s+\S+\s*$') { $Matches[1] }
+                        } | Where-Object { $_ -and $_ -ne '0' } | Sort-Object -Unique)
                         if (@($sessionIds).Count -eq 0) {
                             Write-RsLog "[SignOut] $($pc.Name) ログオン中のユーザーセッションなし" "WARN"
                             $result.Skipped    = $true
@@ -2212,6 +2222,24 @@ $form.Add_FormClosing({
         return
     }
     if ($Script:EditMode) {
+        $outOfBounds = @($Script:SeatButtons | Where-Object {
+            $_.Location.X -lt 0 -or $_.Location.Y -lt $Script:CONST.GRID_START_Y -or
+            ($_.Location.X + $_.Width) -gt $form.ClientSize.Width -or
+            ($_.Location.Y + $_.Height) -gt $form.ClientSize.Height
+        })
+        if ($outOfBounds.Count -gt 0) {
+            $names = ($outOfBounds | ForEach-Object { $_.Tag.Name }) -join ", "
+            $answer = [System.Windows.Forms.MessageBox]::Show(
+                "以下のPCがウィンドウ外にはみ出しています:" + [Environment]::NewLine + $names +
+                [Environment]::NewLine + "この状態で終了して保存しますか？",
+                "レイアウト範囲外の警告",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) {
+                $e.Cancel = $true
+                return
+            }
+        }
         $saveResult = Save-PcListLayout
         if ($saveResult.Status -eq 'Cancelled' -or $saveResult.Status -eq 'Failed') {
             $e.Cancel = $true
