@@ -229,7 +229,8 @@ function Import-Config {
         if ($null -ne $teacherProperty -and $null -ne $teacherProperty.Value) {
             if ($teacherProperty.Value -isnot [System.Array]) { throw "TeacherPCs はJSON配列で指定してください。" }
             foreach ($item in $teacherProperty.Value) {
-                $name = ([string]$item).Trim()
+                if ($item -isnot [string]) { throw "TeacherPCsの各要素は文字列で指定してください。" }
+                $name = $item.Trim()
                 if ($name -and -not ($Script:TeacherPCs -contains $name)) { $Script:TeacherPCs += $name }
             }
         }
@@ -243,7 +244,8 @@ function Import-Config {
             $property = $parsed.PSObject.Properties[$dimension.Name]
             if ($null -eq $property) { continue }
             $value = 0
-            if (-not [int]::TryParse([string]$property.Value, [ref]$value) -or
+            if (($property.Value -isnot [int] -and $property.Value -isnot [long] -and $property.Value -isnot [double]) -or
+                -not [int]::TryParse([string]$property.Value, [ref]$value) -or
                 $value -lt $dimension.Min -or $value -gt $dimension.Max) {
                 Write-Log "config.json: $($dimension.Name) の値が範囲外または不正なため既定値を使用します" -Level WARN
                 continue
@@ -472,6 +474,18 @@ function Save-PcListLayout {
         $protectEnabled = $true
         if (Test-Path -LiteralPath $Script:ConfigPath) {
             $existing = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $Script:ConfigPath -Raw -Encoding UTF8)
+            if ($null -eq $existing -or $existing -isnot [System.Management.Automation.PSCustomObject]) {
+                throw "既存config.jsonの最上位要素がJSONオブジェクトではありません。元ファイルを維持します。"
+            }
+            $existingTeacherProperty = $existing.PSObject.Properties['TeacherPCs']
+            if ($null -ne $existingTeacherProperty -and $null -ne $existingTeacherProperty.Value) {
+                if ($existingTeacherProperty.Value -isnot [System.Array]) {
+                    throw "既存config.jsonのTeacherPCsが配列ではありません。元ファイルを維持します。"
+                }
+                foreach ($teacherName in $existingTeacherProperty.Value) {
+                    if ($teacherName -isnot [string]) { throw "既存config.jsonのTeacherPCsに文字列以外があります。元ファイルを維持します。" }
+                }
+            }
             $protectProperty = $existing.PSObject.Properties['ProtectEnabled']
             if ($null -ne $protectProperty) {
                 if ($protectProperty.Value -isnot [bool]) { throw "既存config.jsonのProtectEnabledがBooleanではありません。元ファイルを維持します。" }
