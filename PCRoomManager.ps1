@@ -300,8 +300,8 @@ function Import-PcList {
         }
         $raw = @(ConvertFrom-Json -InputObject $json)
         $list = New-Object System.Collections.ArrayList
-        $usedNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-        $usedIPs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        $usedNames = @()
+        $usedIPs = @()
         $usedPositions = @()
         foreach ($entry in $raw) {
             if ($null -eq $entry -or $entry -isnot [System.Management.Automation.PSCustomObject]) {
@@ -317,7 +317,8 @@ function Import-PcList {
             if (-not $pcName -or $pcName.Length -gt 64 -or $pcName -match '[\x00-\x1F\x7F]') {
                 throw "PC名が空、64文字超過、または制御文字を含んでいます。"
             }
-            if (-not $usedNames.Add($pcName)) { throw "PC名が重複しています: $pcName" }
+            if ($usedNames -contains $pcName) { throw "PC名が重複しています: $pcName" }
+            $usedNames += $pcName
             $ipText = ([string]$ipProperty.Value).Trim()
             $parsedIP = $null
             if (-not [System.Net.IPAddress]::TryParse($ipText, [ref]$parsedIP) -or
@@ -325,7 +326,8 @@ function Import-PcList {
                 throw "IPv4アドレスが不正です: $ipText"
             }
             $pcIP = $parsedIP.ToString()
-            if (-not $usedIPs.Add($pcIP)) { throw "IPアドレスが重複しています: $pcIP" }
+            if ($usedIPs -contains $pcIP) { throw "IPアドレスが重複しています: $pcIP" }
+            $usedIPs += $pcIP
             $pcMAC = ([string]$macProperty.Value).Trim()
             if ($pcMAC -and $pcMAC -ne '00-00-00-00-00-00') {
                 if ($pcMAC -notmatch '^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$') { throw "MACアドレスが不正です: $pcName ($pcMAC)" }
