@@ -181,119 +181,79 @@ function Reset-ActionState {
 # config.json を読み込む
 # =====================================================================
 function Import-Config {
-    <#
-    .SYNOPSIS
-        config.json を読み込み、先生用PC保護設定をスクリプト変数に反映する。
-        ファイルが存在しない場合や読み込み失敗時は警告をログに記録し、保護なしで継続する。
-        起動PC自身は ProtectEnabled の値に関わらず常に保護対象に追加する。
-    #>
-
-    # -------------------------------------------------------
-    # 自PC保護: ProtectEnabled に関わらず常に実行
-    # 第一候補: PC名(大文字小文字無視)、第二候補: IPv4アドレス
-    # pc_list.json はこの時点ではまだ読み込まれていないため
-    # ファイルを直接参照して照合する
-    # -------------------------------------------------------
+    $protect = $true
     try {
-        $selfMatched = $false
-
-        if (Test-Path $Script:PcListPath) {
-            $pcJson   = Get-Content -Path $Script:PcListPath -Encoding UTF8 -Raw
-            $pcParsed = @(ConvertFrom-Json -InputObject $pcJson)
-            # PS5.1ではConvertFrom-Jsonが配列を返す場合@()で包むと配列の配列になるため
-            # パイプライン展開を使って要素を取り出す
-            $pcList   = @($pcParsed | ForEach-Object { $_ })
-
-            # 第一候補: PC名照合
-            $myName = $env:COMPUTERNAME.Trim()
-            $matched = $pcList | Where-Object { ([string]$_.Name).Trim() -ieq $myName } | Select-Object -First 1
-            if ($matched) {
-                if (-not ($Script:TeacherPCs -contains [string]$matched.Name)) {
-                    $Script:TeacherPCs += [string]$matched.Name
+        $parsed = ConvertFrom-Json -InputObject (Get-Content -Path $Script:ConfigPath -Encoding UTF8 -Raw)
+        $protectProperty = $parsed.PSObject.Properties['ProtectEnabled']
+        if ($null -ne $protectProperty) {
+            if ($protectProperty.Value -isnot [bool]) { throw "ProtectEnabled はJSON Booleanで指定してください。" }
+            $protect = $protectProperty.Value
+        }
+        if ($protect) {
+            $teacherProperty = $parsed.PSObject.Properties['TeacherPCs']
+            if ($null -ne $teacherProperty -and $null -ne $teacherProperty.Value) {
+                if ($teacherProperty.Value -isnot [System.Array]) { throw "TeacherPCs はJSON配列で指定してください。" }
+                foreach ($item in $teacherProperty.Value) {
+                    $name = ([string]$item).Trim()
+                    if ($name -and -not ($Script:TeacherPCs -contains $name)) { $Script:TeacherPCs += $name }
                 }
-                Write-Log "自PC保護: PC名一致 ($([string]$matched.Name))"
-                $selfMatched = $true
-            }
-
-            # 第二候補: IPアドレス照合
-            if (-not $selfMatched) {
-                $myIPs = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-                           Where-Object { $_.PrefixOrigin -ne 'WellKnown' } |
-                           Select-Object -ExpandProperty IPAddress)
-                $matched = $pcList | Where-Object { $myIPs -contains ([string]$_.IP).Trim() } | Select-Object -First 1
-                if ($matched) {
-                    if (-not ($Script:TeacherPCs -contains [string]$matched.Name)) {
-                        $Script:TeacherPCs += [string]$matched.Name
-                    }
-                    Write-Log "自PC保護: IP一致 ($([string]$matched.IP) → $([string]$matched.Name))"
-                    $selfMatched = $true
-                }
-            }
-
-            if (-not $selfMatched) {
-                Write-Log "自PC保護: pc_list.json に一致するPCが見つかりませんでした" -Level WARN
             }
         } else {
-            Write-Log "自PC保護: pc_list.json が存在しないためスキップしました" -Level WARN
+            Write-Log "config.json: ProtectEnabled=false のため設定PCの保護を無効にしました" -Level WARN
         }
-    }
-    catch {
-        Write-Log "自PC保護の照合中にエラーが発生しました: $_" -Level WARN
-    }
-
-    if (-not (Test-Path $Script:ConfigPath)) {
-        # config.json が存在しない場合はデフォルト値で自動生成する
-        try {
-            $defaultConfig = [ordered]@{
-                ProtectEnabled = $true
-                TeacherPCs     = @()
-                WindowWidth    = $Script:CONST.WINDOW_WIDTH
-                WindowHeight   = $Script:CONST.WINDOW_HEIGHT
+        foreach ($dimension in @(
+            @{ Name = 'WindowWidth'; Min = 640; Max = 7680 },
+            @{ Name = 'WindowHeight'; Min = 480; Max = 4320 }
+        )) {
+            $property = $parsed.PSObject.Properties[$dimension.Name]
+            if ($null -eq $property) { continue }
+            $value = 0
+            if (-not [int]::TryParse([string]$property.Value, [ref]$value) -or
+                $value -lt $dimension.Min -or $value -gt $dimension.Max) {
+                Write-Log "config.json: $($dimension.Name) の値が範囲外または不正なため既定値を使用します" -Level WARN
+                continue
             }
-            $defaultConfig | ConvertTo-Json -Depth 2 |
-                Out-File -FilePath $Script:ConfigPath -Encoding UTF8
-            Write-Log "config.json を自動生成しました: $Script:ConfigPath"
-        } catch {
-            Write-Log "config.json の自動生成に失敗しました: $_" -Level WARN
+            if ($dimension.Name -eq 'WindowWidth') { $Script:WindowWidth = $value }
+            else { $Script:WindowHeight = $value }
         }
-        Write-Log "先生用PC保護を無効で動作します(TeacherPCs 未設定)" -Level WARN
-        return
     }
-    try {
-        $json   = Get-Content -Path $Script:ConfigPath -Encoding UTF8 -Raw
-        $parsed = ConvertFrom-Json -InputObject $json
+    catch { Write-Log "config.json の読み込みに失敗しました。既定値で継続します: $_" -Level WARN }
 
-        $protect = if ($null -ne $parsed.ProtectEnabled) { [bool]$parsed.ProtectEnabled } else { $true }
-        if (-not $protect) {
-            Write-Log "config.json: ProtectEnabled=false のため先生用PC保護を無効にしました" -Level WARN
+    # 自PC保護はProtectEnabledに関係なく常に実行する。
+    try {
+        if (-not (Test-Path $Script:PcListPath)) {
+            Write-Log "自PC保護: pc_list.json が存在しないためスキップしました" -Level WARN
             return
         }
-
-        if ($parsed.TeacherPCs) {
-            $fromConfig = @($parsed.TeacherPCs | ForEach-Object { [string]$_ })
-            foreach ($name in $fromConfig) {
-                if (-not ($Script:TeacherPCs -contains $name)) {
-                    $Script:TeacherPCs += $name
-                }
+        $pcList = @(ConvertFrom-Json -InputObject (Get-Content -Path $Script:PcListPath -Encoding UTF8 -Raw))
+        $selfMatched = $false
+        $myName = ([string]$env:COMPUTERNAME).Trim()
+        $matched = $pcList | Where-Object { ([string]$_.Name).Trim() -ieq $myName } | Select-Object -First 1
+        if ($matched) {
+            $matchedName = ([string]$matched.Name).Trim()
+            if ($matchedName -and -not ($Script:TeacherPCs -contains $matchedName)) { $Script:TeacherPCs += $matchedName }
+            Write-Log "自PC保護: PC名一致 ($matchedName)"
+            $selfMatched = $true
+        }
+        if (-not $selfMatched) {
+            $myIPs = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Where-Object { $_.PrefixOrigin -ne 'WellKnown' } |
+                Select-Object -ExpandProperty IPAddress)
+            $matched = $pcList | Where-Object { $myIPs -contains ([string]$_.IP).Trim() } | Select-Object -First 1
+            if ($matched) {
+                $matchedName = ([string]$matched.Name).Trim()
+                if ($matchedName -and -not ($Script:TeacherPCs -contains $matchedName)) { $Script:TeacherPCs += $matchedName }
+                Write-Log "自PC保護: IP一致 ($([string]$matched.IP) → $matchedName)"
+                $selfMatched = $true
             }
-            Write-Log "先生用PC: $($Script:TeacherPCs -join ', ')"
-        } else {
-            Write-Log "config.json: TeacherPCs が未定義です" -Level WARN
         }
-
-        # ウィンドウサイズ
-        if ($parsed.WindowWidth  -and [int]$parsed.WindowWidth  -gt 0) {
-            $Script:WindowWidth  = [int]$parsed.WindowWidth
-        }
-        if ($parsed.WindowHeight -and [int]$parsed.WindowHeight -gt 0) {
-            $Script:WindowHeight = [int]$parsed.WindowHeight
-        }
+        if (-not $selfMatched) { Write-Log "自PC保護: pc_list.json に一致するPCが見つかりませんでした" -Level WARN }
     }
-    catch {
-        Write-Log "config.json の読み込みに失敗しました。先生用PC保護を無効で継続します: $_" -Level WARN
-    }
+    catch { Write-Log "自PC保護の照合中にエラーが発生しました: $_" -Level WARN }
 }
 
+# =====================================================================
+# JSON からPC一覧を読み込む
 # =====================================================================
 # JSON からPC一覧を読み込む
 # =====================================================================
@@ -387,98 +347,98 @@ function Import-PcList {
 function Save-PcListLayout {
     <#
     .SYNOPSIS
-        各ボタンの現在位置を pc_list.json へ書き戻す。
-        座標重複チェックを行い、重複時は警告を表示する(保存は続行)。
+        PC一覧と設定を保存し、保存状態を Success / Partial / Cancelled / Failed で返す。
     #>
+    $pcListSaved = $false
+    $configSaved = $false
+    $errorMessage = $null
     try {
-        # 件数チェック: 0件の場合は確認ダイアログ
         if ($Script:SeatButtons.Count -eq 0) {
             $ans = [System.Windows.Forms.MessageBox]::Show(
-                "PCが1台も登録されていません。`nこのまま保存すると pc_list.json が空になります。`n`n保存しますか？",
+                "PCが1台も登録されていません。このまま空のJSON配列として保存しますか？",
                 "保存確認",
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
                 [System.Windows.Forms.MessageBoxIcon]::Warning)
-            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) {
+                return [PSCustomObject]@{ Status = 'Cancelled'; PcListSaved = $false; ConfigSaved = $false; Error = $null }
+            }
         }
-
-        # 座標重複チェック
         $posMap = @{}
         $dupList = @()
         foreach ($btn in $Script:SeatButtons) {
             $key = "$($btn.Location.X),$($btn.Location.Y)"
-            if ($posMap.ContainsKey($key)) {
-                $dupList += "$($btn.Tag.Name) と $($posMap[$key])"
-            } else {
-                $posMap[$key] = $btn.Tag.Name
-            }
+            if ($posMap.ContainsKey($key)) { $dupList += "$($btn.Tag.Name) と $($posMap[$key])" }
+            else { $posMap[$key] = $btn.Tag.Name }
         }
-        if (@($dupList).Count -gt 0) {
+        if ($dupList.Count -gt 0) {
             [System.Windows.Forms.MessageBox]::Show(
-                "座標が重複しているPCがあります:`n" + ($dupList -join "`n") + "`n`n保存は続行しますが、レイアウトを確認してください。",
+                "座標が重複しているPCがあります:" + [Environment]::NewLine + ($dupList -join [Environment]::NewLine) + [Environment]::NewLine + "保存は続行します。",
                 "座標重複の警告",
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         }
-
-        # JSON 構築(ランタイム状態プロパティは除外)
         $saveList = @($Script:SeatButtons | ForEach-Object {
-            @{
-                Name = $_.Tag.Name
-                IP   = $_.Tag.IP
-                MAC  = $_.Tag.MAC
-                X    = $_.Location.X
-                Y    = $_.Location.Y
-            }
+            [ordered]@{ Name = [string]$_.Tag.Name; IP = [string]$_.Tag.IP; MAC = [string]$_.Tag.MAC; X = [int]$_.Location.X; Y = [int]$_.Location.Y }
         })
-
-        $tmpPath = $Script:PcListPath + ".tmp"
+        $tmpPath = $Script:PcListPath + "." + [guid]::NewGuid().ToString('N') + ".tmp"
         try {
-            $saveList | ConvertTo-Json -Depth 3 | Out-File -FilePath $tmpPath -Encoding UTF8
-            Move-Item -Path $tmpPath -Destination $Script:PcListPath -Force
-            Write-Log "レイアウトを保存: $Script:PcListPath"
-        } finally {
-            # Move-Item 成功時はファイルが既に移動済みのため Test-Path で確認してから削除
-            if (Test-Path $tmpPath) {
-                Remove-Item $tmpPath -Force -ErrorAction SilentlyContinue
-            }
+            $jsonText = ConvertTo-Json -InputObject $saveList -Depth 3
+            [System.IO.File]::WriteAllText($tmpPath, $jsonText, (New-Object System.Text.UTF8Encoding($true)))
+            Move-Item -LiteralPath $tmpPath -Destination $Script:PcListPath -Force
+            $pcListSaved = $true
+            Write-Log "PC一覧を保存: $Script:PcListPath"
         }
-
-        # ウィンドウサイズ・先生PC設定を config.json に保存
-        try {
-            # 既存 config.json の ProtectEnabled を引き継ぐ
-            $protectEnabled = $true
-            if (Test-Path $Script:ConfigPath) {
-                try {
-                    $existing = ConvertFrom-Json (Get-Content $Script:ConfigPath -Raw -Encoding UTF8)
-                    if ($null -ne $existing.ProtectEnabled) { $protectEnabled = [bool]$existing.ProtectEnabled }
-                } catch {}
-            }
-            $w = if ($form.IsDisposed) { $Script:WindowWidth  } else { $form.ClientSize.Width  }
-            $h = if ($form.IsDisposed) { $Script:WindowHeight } else { $form.ClientSize.Height }
-            $cfg = [ordered]@{
-                ProtectEnabled = $protectEnabled
-                TeacherPCs     = @($Script:TeacherPCs)
-                WindowWidth    = $w
-                WindowHeight   = $h
-            }
-            $cfg | ConvertTo-Json -Depth 2 |
-                Out-File -FilePath $Script:ConfigPath -Encoding UTF8
-            Write-Log "設定を保存: ウィンドウ ${w}x${h} / 先生PC: $($Script:TeacherPCs -join ', ')"
-        } catch {
-            Write-Log "config.json の保存に失敗: $_" -Level WARN
+        finally {
+            if (Test-Path -LiteralPath $tmpPath) { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue }
         }
     }
     catch {
-        Write-Log "レイアウト保存に失敗: $_" -Level ERROR
-        [System.Windows.Forms.MessageBox]::Show(
-            "レイアウトの保存に失敗しました。`n$_",
-            "保存エラー",
+        $errorMessage = "PC一覧の保存に失敗しました: $_"
+        Write-Log $errorMessage -Level ERROR
+        [System.Windows.Forms.MessageBox]::Show($errorMessage, "保存エラー",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        return [PSCustomObject]@{ Status = 'Failed'; PcListSaved = $false; ConfigSaved = $false; Error = $errorMessage }
     }
+
+    try {
+        $protectEnabled = $true
+        if (Test-Path -LiteralPath $Script:ConfigPath) {
+            $existing = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $Script:ConfigPath -Raw -Encoding UTF8)
+            $protectProperty = $existing.PSObject.Properties['ProtectEnabled']
+            if ($null -ne $protectProperty) {
+                if ($protectProperty.Value -isnot [bool]) { throw "既存config.jsonのProtectEnabledがBooleanではありません。元ファイルを維持します。" }
+                $protectEnabled = $protectProperty.Value
+            }
+        }
+        $w = if ($null -ne $form -and -not $form.IsDisposed) { $form.ClientSize.Width } else { $Script:WindowWidth }
+        $h = if ($null -ne $form -and -not $form.IsDisposed) { $form.ClientSize.Height } else { $Script:WindowHeight }
+        $cfg = [ordered]@{ ProtectEnabled = $protectEnabled; TeacherPCs = @($Script:TeacherPCs); WindowWidth = [int]$w; WindowHeight = [int]$h }
+        $configTmpPath = $Script:ConfigPath + "." + [guid]::NewGuid().ToString('N') + ".tmp"
+        try {
+            $configJson = ConvertTo-Json -InputObject $cfg -Depth 2
+            [System.IO.File]::WriteAllText($configTmpPath, $configJson, (New-Object System.Text.UTF8Encoding($true)))
+            Move-Item -LiteralPath $configTmpPath -Destination $Script:ConfigPath -Force
+            $configSaved = $true
+            Write-Log "設定を保存: ウィンドウ $($w)x$($h) / 先生PC: $($Script:TeacherPCs -join ', ')"
+        }
+        finally {
+            if (Test-Path -LiteralPath $configTmpPath) { Remove-Item -LiteralPath $configTmpPath -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    catch {
+        $errorMessage = "config.json の保存に失敗しました。既存ファイルは可能な限り維持します: $_"
+        Write-Log $errorMessage -Level ERROR
+        [System.Windows.Forms.MessageBox]::Show($errorMessage, "設定保存エラー",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+    $status = if ($pcListSaved -and $configSaved) { 'Success' } elseif ($pcListSaved) { 'Partial' } else { 'Failed' }
+    return [PSCustomObject]@{ Status = $status; PcListSaved = $pcListSaved; ConfigSaved = $configSaved; Error = $errorMessage }
 }
 
-
+# =====================================================================
+# ボタン表示テキスト生成
 # =====================================================================
 # ボタン表示テキスト生成
 # =====================================================================
@@ -1443,78 +1403,67 @@ function Show-InputDialog {
 # =====================================================================
 function Set-EditMode {
     param([bool]$Enable)
-    $Script:EditMode = $Enable
-
-    # 編集モード終了時: SelectedSeats が残っていると表示と内部状態が不一致になるため先に解除する
-    if (-not $Enable) { Clear-Selection }
-
-    foreach ($btn in $Script:SeatButtons) {
-        if ($Enable) {
+    if ($Enable) {
+        $Script:EditMode = $true
+        foreach ($btn in $Script:SeatButtons) {
             $btn.BackColor = $Script:COLOR.EDIT_MODE
             $btn.ForeColor = $Script:COLOR.TEXT_NORMAL
-            # 冪等化: 重複登録防止のため先に解除してから追加
             $btn.Remove_MouseDown($Script:SeatDragStart)
             $btn.Remove_MouseMove($Script:SeatDragMove)
             $btn.Remove_MouseUp($Script:SeatDragEnd)
             $btn.Add_MouseDown($Script:SeatDragStart)
             $btn.Add_MouseMove($Script:SeatDragMove)
             $btn.Add_MouseUp($Script:SeatDragEnd)
-        } else {
-            $btn.BackColor = if ($btn.Tag.Online) { $Script:COLOR.ONLINE } else { $Script:COLOR.OFFLINE }
-            $btn.ForeColor = if ($btn.Tag.Online) { $Script:COLOR.TEXT_NORMAL } else { $Script:COLOR.TEXT_OFFLINE }
-            $btn.Remove_MouseDown($Script:SeatDragStart)
-            $btn.Remove_MouseMove($Script:SeatDragMove)
-            $btn.Remove_MouseUp($Script:SeatDragEnd)
         }
-    }
-
-    if ($Enable) {
-        $Script:UndoButton.Visible       = $true
-        $Script:AddPcButton.Visible      = $true
-        $Script:StatusLabel.Text         = "構成編集モード: ボタンをドラッグして移動 | Ctrl+Z で元に戻す | 終了ボタンで自動保存"
-        # 編集モード中はウィンドウサイズ変更を許可
+        $Script:UndoButton.Visible = $true
+        $Script:AddPcButton.Visible = $true
+        $Script:StatusLabel.Text = "構成編集モード: ボタンをドラッグして移動 | Ctrl+Z で元に戻す | 終了ボタンで自動保存"
         $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::Sizable
-    } else {
-        # はみ出しチェック
-        $outOfBounds = @($Script:SeatButtons | Where-Object {
-            $_.Tag.X -lt 0 -or
-            $_.Tag.Y -lt $Script:CONST.GRID_START_Y -or
-            ($_.Tag.X + $_.Width)  -gt $form.ClientSize.Width -or
-            ($_.Tag.Y + $_.Height) -gt $form.ClientSize.Height
-        })
-        if ($outOfBounds.Count -gt 0) {
-            $names = ($outOfBounds | ForEach-Object { $_.Tag.Name }) -join ", "
-            $ans = [System.Windows.Forms.MessageBox]::Show(
-                "以下のPCがウィンドウ外にはみ出ています。`n`n  $names`n`nレイアウトを修正しますか？",
-                "はみ出し警告",
-                [System.Windows.Forms.MessageBoxButtons]::YesNo,
-                [System.Windows.Forms.MessageBoxIcon]::Warning)
-            if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-                # 編集モードを継続(パネル表示状態も維持)
-                $Script:EditMode = $true
-                $editPanel.Visible      = $true
-                $operationPanel.Visible = $false
-                return
-            }
-        }
-        $Script:UndoButton.Visible   = $false
-        $Script:AddPcButton.Visible  = $false
-        # 保存
-        Save-PcListLayout
-        $Script:StatusLabel.Text = "レイアウトを保存しました"
-        # ウィンドウサイズ固定に戻す
-        $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
-        # UndoStackクリア(Deleteエントリのボタンは破棄)
-        while ($Script:UndoStack.Count -gt 0) {
-            $entry = $Script:UndoStack.Pop()
-            if ($entry.Action -eq 'Delete') {
-                try { $entry.Button.Dispose() } catch {}
-            }
-        }
-        $Script:UndoStack.Clear()
+        return $true
     }
+    $outOfBounds = @($Script:SeatButtons | Where-Object {
+        $_.Location.X -lt 0 -or $_.Location.Y -lt $Script:CONST.GRID_START_Y -or
+        ($_.Location.X + $_.Width) -gt $form.ClientSize.Width -or
+        ($_.Location.Y + $_.Height) -gt $form.ClientSize.Height
+    })
+    if ($outOfBounds.Count -gt 0) {
+        $names = ($outOfBounds | ForEach-Object { $_.Tag.Name }) -join ", "
+        $ans = [System.Windows.Forms.MessageBox]::Show(
+            "以下のPCがウィンドウ外にはみ出ています:" + [Environment]::NewLine + $names + [Environment]::NewLine + "編集モードに戻って修正しますか？",
+            "はみ出し警告",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { return $false }
+    }
+    $saveResult = Save-PcListLayout
+    if ($saveResult.Status -eq 'Cancelled' -or $saveResult.Status -eq 'Failed') {
+        $Script:StatusLabel.Text = "保存されていません。編集を継続できます。"
+        return $false
+    }
+    $Script:EditMode = $false
+    Clear-Selection
+    foreach ($btn in $Script:SeatButtons) {
+        $btn.BackColor = if ($btn.Tag.Online) { $Script:COLOR.ONLINE } else { $Script:COLOR.OFFLINE }
+        $btn.ForeColor = if ($btn.Tag.Online) { $Script:COLOR.TEXT_NORMAL } else { $Script:COLOR.TEXT_OFFLINE }
+        $btn.Remove_MouseDown($Script:SeatDragStart)
+        $btn.Remove_MouseMove($Script:SeatDragMove)
+        $btn.Remove_MouseUp($Script:SeatDragEnd)
+    }
+    $Script:UndoButton.Visible = $false
+    $Script:AddPcButton.Visible = $false
+    if ($saveResult.Status -eq 'Partial') { $Script:StatusLabel.Text = "PC一覧は保存しましたが、設定ファイルの保存に失敗しました。" }
+    else { $Script:StatusLabel.Text = "レイアウトと設定を保存しました" }
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
+    while ($Script:UndoStack.Count -gt 0) {
+        $entry = $Script:UndoStack.Pop()
+        if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch {} }
+    }
+    $Script:UndoStack.Clear()
+    return $true
 }
 
+# =====================================================================
+# ドラッグ&ドロップ ハンドラー(スクリプトブロック変数)
 # =====================================================================
 # ドラッグ&ドロップ ハンドラー(スクリプトブロック変数)
 # =====================================================================
@@ -1774,12 +1723,13 @@ $Script:EditModeButton = New-CtrlButton -Text "[構成編集] 終了" `
     -X 10 -Y $Script:CONST.CTRL_ROW1_Y -Width 446 `
     -BackColor ([System.Drawing.Color]::OrangeRed)
 $Script:EditModeButton.Add_Click({
-    Set-EditMode -Enable $false
-    $editPanel.Visible      = $false
-    $operationPanel.Visible = $true
-    $btnSelectAll.Visible   = $true
-    $btnClearAll.Visible    = $true
-    $btnPing.Visible        = $true
+    if (Set-EditMode -Enable $false) {
+        $editPanel.Visible = $false
+        $operationPanel.Visible = $true
+        $btnSelectAll.Visible = $true
+        $btnClearAll.Visible = $true
+        $btnPing.Visible = $true
+    }
 })
 $editPanel.Controls.Add($Script:EditModeButton)
 
@@ -2180,18 +2130,21 @@ $form.Add_Shown({
 })
 
 $form.Add_FormClosing({
-    $pingTimer.Stop()
-    $pingTimer.Dispose()
+    param($sender, $e)
     if ($Script:EditMode) {
-        try { Save-PcListLayout } catch { Write-Log "終了時保存失敗: $_" -Level WARN }
+        $saveResult = Save-PcListLayout
+        if ($saveResult.Status -eq 'Cancelled' -or $saveResult.Status -eq 'Failed') {
+            $e.Cancel = $true
+            return
+        }
         # UndoStack内の削除済みボタンをDispose
         while ($Script:UndoStack.Count -gt 0) {
             $entry = $Script:UndoStack.Pop()
-            if ($entry.Action -eq 'Delete') {
-                try { $entry.Button.Dispose() } catch {}
-            }
+            if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch {} }
         }
     }
+    $pingTimer.Stop()
+    $pingTimer.Dispose()
     # 背景画像のリソース解放
     if ($form.BackgroundImage) {
         try { $form.BackgroundImage.Dispose() } catch {}
