@@ -1193,32 +1193,36 @@ function Invoke-SeatAction {
 
                     # --- Shutdown ---
                     "Shutdown" {
-                        $argList = "/s /m \\$($pc.IP) /f /t 0 /c `"Remote shutdown ($($pc.Name))`""
-                        Start-Process "shutdown.exe" -ArgumentList $argList -WindowStyle Hidden
-                        Write-RsLog "[Shutdown] $($pc.Name) ($($pc.IP)) 送信"
+                        $argList = '/s /m \\{0} /f /t 0 /c "Remote shutdown ({1})"' -f $pc.IP, $pc.Name
+                        $shutdownExe = Join-Path $env:SystemRoot 'System32\shutdown.exe'
+                        $proc = Start-Process -FilePath $shutdownExe -ArgumentList $argList -WindowStyle Hidden -PassThru -Wait
+                        if ($proc.ExitCode -ne 0) { throw "shutdown.exe 終了コード $($proc.ExitCode)" }
+                        Write-RsLog "[Shutdown] $($pc.Name) ($($pc.IP)) 要求送信 (終了コード 0)"
                     }
 
                     # --- Restart ---
                     "Restart" {
-                        $argList = "/r /m \\$($pc.IP) /f /t 0 /c `"Remote restart ($($pc.Name))`""
-                        Start-Process "shutdown.exe" -ArgumentList $argList -WindowStyle Hidden
-                        Write-RsLog "[Restart] $($pc.Name) ($($pc.IP)) 送信"
+                        $argList = '/r /m \\{0} /f /t 0 /c "Remote restart ({1})"' -f $pc.IP, $pc.Name
+                        $shutdownExe = Join-Path $env:SystemRoot 'System32\shutdown.exe'
+                        $proc = Start-Process -FilePath $shutdownExe -ArgumentList $argList -WindowStyle Hidden -PassThru -Wait
+                        if ($proc.ExitCode -ne 0) { throw "shutdown.exe 終了コード $($proc.ExitCode)" }
+                        Write-RsLog "[Restart] $($pc.Name) ($($pc.IP)) 要求送信 (終了コード 0)"
                     }
 
                     # --- Message ---
                     "Message" {
-                        $argList = "/server:$($pc.IP) * `"$MsgText`""
-                        $proc = Start-Process "msg.exe" -ArgumentList $argList `
-                                    -WindowStyle Hidden -PassThru -Wait
-                        if ($proc.ExitCode -ne 0) {
-                            throw "msg.exe 終了コード $($proc.ExitCode)"
-                        }
-                        Write-RsLog "[Message] $($pc.Name) 送信: $MsgText"
+                        # Windowsの引数解析に合わせ、本文中のバックスラッシュと引用符をエスケープする。
+                        $escapedMessage = $MsgText.Replace('\', '\\').Replace('"', '\"')
+                        $argList = '/server:{0} * "{1}"' -f $pc.IP, $escapedMessage
+                        $msgExe = Join-Path $env:SystemRoot 'System32\msg.exe'
+                        $proc = Start-Process -FilePath $msgExe -ArgumentList $argList -WindowStyle Hidden -PassThru -Wait
+                        if ($proc.ExitCode -ne 0) { throw "msg.exe 終了コード $($proc.ExitCode)" }
+                        Write-RsLog "[Message] $($pc.Name) 送信 (本文 $($MsgText.Length) 文字)"
                     }
 
                     # --- SignOut ---
                     "SignOut" {
-                        $qOut = & query.exe session /server:$($pc.IP) 2>&1
+                        $qOut = & (Join-Path $env:SystemRoot 'System32\query.exe') session /server:$($pc.IP) 2>&1
                         $sessionIds = @($qOut | Where-Object {
                             $_ -notmatch 'SESSIONNAME' -and
                             $_ -match '^\s*>?\S+\s+(\S+)\s+(\d+)\s+'
@@ -1232,7 +1236,7 @@ function Invoke-SeatAction {
                             return $result
                         }
                         foreach ($sid in $sessionIds) {
-                            $proc = Start-Process "logoff.exe" `
+                            $proc = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\logoff.exe') 
                                         -ArgumentList "$sid /server:$($pc.IP)" `
                                         -WindowStyle Hidden -PassThru -Wait
                             if ($proc.ExitCode -ne 0) {
