@@ -1507,6 +1507,8 @@ function Invoke-SeatAction {
                         $successCount++
                     } elseif ($item.Error) {
                         [void]$errors.Add($item.Error)
+                    } else {
+                        [void]$errors.Add("結果不明: 対象PCから成功・スキップ・失敗のいずれの結果も返されませんでした")
                     }
                 } catch {
                     [void]$errors.Add("集計エラー: $_")
@@ -1523,6 +1525,7 @@ function Invoke-SeatAction {
 
         return @{
             Action       = $Action
+            TargetCount  = @($Targets).Count
             SuccessCount = $successCount
             Errors       = @($errors)
             Skipped      = @($skipped)
@@ -1562,14 +1565,24 @@ function Invoke-SeatAction {
 
             $errors  = @($data.Errors)
             $skipped = @($data.Skipped)
-            $msg = "$label コマンドを $($data.SuccessCount) 台に送信しました。"
+            $completionMeaning = switch ($data.Action) {
+                "WOL"      { "マジックパケットの送信処理が正常終了しました。対象PCの起動は確認していません。" }
+                "Shutdown" { "shutdown.exe が終了コード 0 で終了し、シャットダウン要求処理が正常終了しました。対象PCの電源OFFは確認していません。" }
+                "Restart"  { "shutdown.exe が終了コード 0 で終了し、再起動要求処理が正常終了しました。対象PCの再起動完了は確認していません。" }
+                "Message"  { "msg.exe が終了コード 0 で終了しました。メッセージの表示・閲覧までは確認していません。" }
+                "SignOut"  { "query.exe と対象セッションの logoff.exe が正常終了しました。セッション一覧の再取得による終了確認は行っていません。" }
+                default    { "コマンド処理が終了しました。" }
+            }
+            $msg = "$label の処理結果" + [Environment]::NewLine +
+                "成功: $($data.SuccessCount) / 対象: $($data.TargetCount) 台" +
+                [Environment]::NewLine + $completionMeaning
 
             if ($skipped.Count -gt 0) {
                 $msg += "`n`n以下のPCはオフライン / 対象外のためスキップしました:`n"
                 $msg += ($skipped | ForEach-Object { "  $_" }) -join "`n"
             }
 
-            [System.Windows.Forms.MessageBox]::Show($msg, "実行完了",
+            [System.Windows.Forms.MessageBox]::Show($msg, "コマンド処理結果",
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
 
