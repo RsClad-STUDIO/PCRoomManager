@@ -130,7 +130,7 @@ function Rotate-Logs {
 
     # 1. Logs\ ディレクトリが存在しなければ作成
     if (-not (Test-Path $Script:LogDir)) {
-        New-Item -ItemType Directory -Path $Script:LogDir -Force | Out-Null
+        New-Item -ItemType Directory -Path $Script:LogDir -Force -ErrorAction Stop | Out-Null
     }
 
     # 2. 旧 log.txt の移行：Logs\PCRoomManager.log が存在しない場合のみ
@@ -141,18 +141,18 @@ function Rotate-Logs {
 
     # 3. PCRoomManager.log が存在し、かつ 5MB 以上の場合のみローテーション実施
     if (-not (Test-Path $Script:LogPath)) { return }
-    $size = (Get-Item $Script:LogPath).Length
+    $size = (Get-Item -LiteralPath $Script:LogPath -ErrorAction Stop).Length
     if ($size -lt 5MB) { return }
 
     # _5 削除 → _4→_5 → ... → current→_1
     $base = Join-Path $Script:LogDir 'PCRoomManager'
-    if (Test-Path "${base}_5.log") { Remove-Item "${base}_5.log" -Force }
+    if (Test-Path "${base}_5.log") { Remove-Item "${base}_5.log" -Force -ErrorAction Stop }
     4..1 | ForEach-Object {
         $src = "${base}_${_}.log"
         $dst = "${base}_$(${_} + 1).log"
-        if (Test-Path $src) { Move-Item -Path $src -Destination $dst -Force }
+        if (Test-Path $src) { Move-Item -Path $src -Destination $dst -Force -ErrorAction Stop }
     }
-    Move-Item -Path $Script:LogPath -Destination "${base}_1.log" -Force
+    Move-Item -Path $Script:LogPath -Destination "${base}_1.log" -Force -ErrorAction Stop
 }
 
 # =====================================================================
@@ -240,7 +240,7 @@ function Import-Config {
         try {
             $defaultJson = ConvertTo-Json -InputObject $defaultConfig -Depth 2
             [System.IO.File]::WriteAllText($defaultTmpPath, $defaultJson, (New-Object System.Text.UTF8Encoding($true)))
-            Move-Item -LiteralPath $defaultTmpPath -Destination $Script:ConfigPath -Force | Out-Null
+            Move-Item -LiteralPath $defaultTmpPath -Destination $Script:ConfigPath -Force -ErrorAction Stop | Out-Null
             Write-Log "config.json を自動生成しました: $Script:ConfigPath"
         }
         catch { Write-Log "config.json の自動生成に失敗しました: $_" -Level WARN }
@@ -512,7 +512,7 @@ function Save-PcListLayout {
         try {
             $jsonText = ConvertTo-Json -InputObject $saveList -Depth 3
             [System.IO.File]::WriteAllText($tmpPath, $jsonText, (New-Object System.Text.UTF8Encoding($true)))
-            Move-Item -LiteralPath $tmpPath -Destination $Script:PcListPath -Force | Out-Null
+            Move-Item -LiteralPath $tmpPath -Destination $Script:PcListPath -Force -ErrorAction Stop | Out-Null
             $pcListSaved = $true
             Write-Log "PC一覧を保存: $Script:PcListPath"
         }
@@ -558,7 +558,7 @@ function Save-PcListLayout {
         try {
             $configJson = ConvertTo-Json -InputObject $cfg -Depth 2
             [System.IO.File]::WriteAllText($configTmpPath, $configJson, (New-Object System.Text.UTF8Encoding($true)))
-            Move-Item -LiteralPath $configTmpPath -Destination $Script:ConfigPath -Force | Out-Null
+            Move-Item -LiteralPath $configTmpPath -Destination $Script:ConfigPath -Force -ErrorAction Stop | Out-Null
             $configSaved = $true
             Write-Log "設定を保存: ウィンドウ $($w)x$($h) / 先生PC: $($Script:TeacherPCs -join ', ')"
         }
