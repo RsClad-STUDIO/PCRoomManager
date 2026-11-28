@@ -2210,7 +2210,10 @@ $btnSelectAll = New-CtrlButton -Text "[+] 全選択" -X ($Script:CONST.WINDOW_WI
     -Width 110 -BackColor ([System.Drawing.Color]::SteelBlue)
 $btnSelectAll.Add_Click({
     foreach ($btn in $Script:SeatButtons) {
-        if ($btn.Tag.IsTeacher) { continue }   # 先生用PCは全選択から除外
+        $pcName = [string]$btn.Tag.Name
+        # 自PCは常に全選択から除外。他の先生用PCは保護有効時のみ除外する。
+        if ($Script:SelfTeacherPCs -contains $pcName) { continue }
+        if ($Script:ProtectEnabled -and ($Script:TeacherPCs -contains $pcName)) { continue }
         if (-not $Script:SelectedSeats.Contains($btn)) {
             $Script:SelectedSeats.Add($btn)
             $btn.BackColor = $Script:COLOR.SELECTED
