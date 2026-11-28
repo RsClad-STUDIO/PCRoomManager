@@ -1237,7 +1237,7 @@ function Invoke-SeatAction {
     }
 
     # 先生用PCが含まれる場合は確認ダイアログを表示
-    $protectedActions = @("WOL", "Shutdown", "Restart", "SignOut")
+    $protectedActions = @("WOL", "Shutdown", "Restart", "Message", "SignOut")
     if ($protectedActions -contains $Action) {
         $teacherSelected = @($Script:SelectedSeats | Where-Object {
             ($Script:ProtectEnabled -and ($Script:TeacherPCs -contains $_.Tag.Name)) -or
