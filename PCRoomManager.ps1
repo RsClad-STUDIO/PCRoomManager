@@ -1361,7 +1361,6 @@ function Invoke-SeatAction {
                     $stderrTask = $process.StandardError.ReadToEndAsync()
                     if (-not $process.WaitForExit($TimeoutMilliseconds)) {
                         try { $process.Kill() } catch {}
-                        try { [void]$process.WaitForExit(5000) } catch {}
                         throw [System.TimeoutException]::new(
                             "$([System.IO.Path]::GetFileName($FilePath)) が $([int]($TimeoutMilliseconds / 1000)) 秒以内に終了しませんでした。管理元PC側のプロセス終了を試みましたが、対象PC側の実行結果は不明です。")
                     }
