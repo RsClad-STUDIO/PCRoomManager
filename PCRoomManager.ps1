@@ -24,6 +24,8 @@ $Script:CONST = @{
     WINDOW_TITLE          = "PC教室 リモート管理"
     WINDOW_WIDTH          = 1100
     WINDOW_HEIGHT         = 780
+    APP_VERSION           = "0.0.0-dev"  # Releaseビルド時にBuild-Release.ps1が置換
+    RELEASE_API_URL       = "https://api.github.com/repos/RsClad-STUDIO/PCRoomManager/releases/latest"
 
     # 座席ボタン(グリッド自動配置用)
     GRID_COLS             = 7
@@ -85,6 +87,10 @@ $Script:COLOR = @{
 # スクリプトスコープ変数
 # =====================================================================
 $Script:ScriptDir      = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Script:AppScriptPath  = $MyInvocation.MyCommand.Path
+$Script:UpdateCheckWorker = $null
+$Script:UpdateDownloadWorker = $null
+$Script:UpdateInProgress = $false
 $Script:LogDir         = Join-Path (Split-Path -Parent $Script:ScriptDir) $Script:CONST.LOG_DIR
 $Script:LogPath        = Join-Path $Script:LogDir    $Script:CONST.LOG_FILENAME
 $Script:PcListPath     = Join-Path $Script:ScriptDir $Script:CONST.PC_LIST_FILENAME
@@ -2590,6 +2596,974 @@ $Script:StatusLabel    = New-Object System.Windows.Forms.ToolStripStatusLabel
 $Script:StatusLabel.Text = "PCの接続状態を確認しています..."
 $statusStrip.Items.Add($Script:StatusLabel) | Out-Null
 $form.Controls.Add($statusStrip)
+
+# -----------------------------------------------------------------
+# GitHub Releases によるオンライン更新
+# -----------------------------------------------------------------
+function Start-ReleaseUpdateCheck {
+    if ($Script:UpdateCheckWorker -or $Script:AppClosing) { return }
+
+    $worker = New-Object System.ComponentModel.BackgroundWorker
+    $Script:UpdateCheckWorker = $worker
+    $worker.add_DoWork({
+        param($sender, $e)
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $request = [Net.HttpWebRequest]::Create($Script:CONST.RELEASE_API_URL)
+            $request.Method = "GET"
+            $request.UserAgent = "PCRoomManager"
+            $request.Accept = "application/vnd.github+json"
+            $request.Timeout = 7000
+            $request.ReadWriteTimeout = 7000
+            $response = $null
+            $reader = $null
+            try {
+                $response = $request.GetResponse()
+                $reader = New-Object System.IO.StreamReader($response.GetResponseStream(), [Text.Encoding]::UTF8)
+                $json = $reader.ReadToEnd()
+            } finally {
+                if ($reader) { $reader.Dispose() }
+                if ($response) { $response.Dispose() }
+            }
+
+            $release = ConvertFrom-Json -InputObject $json
+            $tag = [string]$release.tag_name
+            if ($tag -notmatch '^v(?<Version>\d+\.\d+\.\d+)# -----------------------------------------------------------------
+function Set-StatusMessage {
+    param([string]$Message)
+    if ($Script:StatusLabel -and -not $Script:StatusLabel.IsDisposed -and -not $Script:AppClosing) {
+        $Script:StatusLabel.Text = $Message
+    }
+}
+
+function Set-ConnectionStatus {
+    # 操作中・編集モード中の表示を、Ping完了通知で上書きしない。
+    if ($Script:ActionRunning -or $Script:EditMode -or $Script:AppClosing) { return }
+    if (-not $Script:StatusLabel -or $Script:StatusLabel.IsDisposed) { return }
+
+    $total = @($Script:SeatButtons).Count
+    if ($total -eq 0) {
+        $Script:StatusLabel.Text = "登録PCはありません"
+        return
+    }
+    if (-not $Script:PingHasCompleted) {
+        $Script:StatusLabel.Text = "PCの接続状態を確認しています（登録：$($total)台）..."
+        return
+    }
+
+    $unknown = @($Script:SeatButtons | Where-Object { $_.Tag.Detection -eq 'Timeout' }).Count
+    $online = @($Script:SeatButtons | Where-Object {
+        $_.Tag.Online -eq $true -and $_.Tag.Detection -ne 'Timeout'
+    }).Count
+    $unavailable = $total - $online - $unknown
+    $checkedAt = if ($Script:PingLastCheckedAt) { $Script:PingLastCheckedAt.ToString("HH:mm:ss") } else { "--:--:--" }
+    $Script:StatusLabel.Text = "オンライン：$($online)台 / 応答なし：$($unavailable)台 / 未確認：$($unknown)台 | 最終確認：$checkedAt"
+}
+
+# =====================================================================
+# 座席ボタン生成(追加・削除でも再利用できるよう関数化)
+# =====================================================================
+function New-SeatButton {
+    param([hashtable]$Pc)
+
+    $seat           = New-Object System.Windows.Forms.Button
+    $seat.Location  = New-Object System.Drawing.Point($Pc.X, $Pc.Y)
+    $seat.Size      = New-Object System.Drawing.Size($Script:CONST.BTN_WIDTH, $Script:CONST.BTN_HEIGHT)
+    $seat.Font      = New-Object System.Drawing.Font("Segoe UI", 8)
+    $seat.BackColor = $Script:COLOR.ONLINE
+    $seat.ForeColor = $Script:COLOR.TEXT_NORMAL
+    $seat.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $seat.FlatAppearance.BorderSize  = 1
+    $seat.FlatAppearance.BorderColor = [System.Drawing.Color]::Silver
+    $seat.Tag       = $Pc
+    $seat.Text      = Get-SeatButtonText -Button $seat -Selected $false -Online $false
+
+    # 左クリック: 選択 / 解除(編集モード中は無視)
+    $seat.Add_Click({
+        param($sender, $e)
+        if ($Script:EditMode) { return }
+        if ($Script:SelectedSeats.Contains($sender)) {
+            [void]$Script:SelectedSeats.Remove($sender)
+            Reset-SeatButton -Button $sender
+        } else {
+            $Script:SelectedSeats.Add($sender)
+            $sender.BackColor = $Script:COLOR.SELECTED
+            $sender.ForeColor = $Script:COLOR.TEXT_NORMAL
+            $sender.Text = Get-SeatButtonText -Button $sender -Selected $true -Online $sender.Tag.Online
+        }
+    })
+
+    # 右クリック: 編集モード中のみコンテキストメニューを表示(MouseDownで検出)
+    $seat.Add_MouseDown({
+        param($sender, $e)
+        if (-not $Script:EditMode) { return }
+        if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Right) { return }
+
+        # クリックされたボタンをスクリプトスコープに保存
+        $Script:RightClickedBtn = $sender
+
+        $menu = New-Object System.Windows.Forms.ContextMenuStrip
+
+        # 先生用PC設定 / 解除
+        $isTeacher        = ($Script:TeacherPCs -contains $sender.Tag.Name) -or ($Script:SelfTeacherPCs -contains $sender.Tag.Name)
+        $teacherItem      = New-Object System.Windows.Forms.ToolStripMenuItem
+        $teacherItem.Text = if ($isTeacher) { "先生用PCから解除" } else { "先生用PCに設定" }
+        $teacherItem.Add_Click({
+            $btn  = $Script:RightClickedBtn
+            if ($null -eq $btn) { return }
+            $name = [string]$btn.Tag.Name
+            if ($Script:SelfTeacherPCs -contains $name) {
+                [System.Windows.Forms.MessageBox]::Show("自PCの保護はこのメニューから解除できません。", "自PC保護",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                return
+            }
+            if ($Script:TeacherPCs -contains $name) {
+                $Script:TeacherPCs = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
+                $btn.Tag.IsTeacher = $false
+                Write-Log "先生用PCから解除: $name"
+            } else {
+                $Script:TeacherPCs += $name
+                $btn.Tag.IsTeacher = $true
+                Write-Log "先生用PCに設定: $name"
+            }
+            $btn.BackColor = $Script:COLOR.EDIT_MODE
+            $btn.Text      = Get-SeatButtonText -Button $btn -Selected $false -Online $btn.Tag.Online
+            $Script:ToolTip.SetToolTip($btn, (Get-SeatTooltip -Button $btn))
+        })
+        [void]$menu.Items.Add($teacherItem)
+
+        # 区切り線
+        [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+
+        # 削除
+        $deleteItem           = New-Object System.Windows.Forms.ToolStripMenuItem
+        $deleteItem.Text      = "このPCを削除"
+        $deleteItem.ForeColor = [System.Drawing.Color]::Red
+        $deleteItem.Add_Click({
+            $btn  = $Script:RightClickedBtn
+            if ($null -eq $btn) { return }
+            $name = [string]$btn.Tag.Name
+            $ans  = [System.Windows.Forms.MessageBox]::Show(
+                "「$name」を削除しますか？`nこの操作は編集モード終了時に保存されます。",
+                "PC削除の確認",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+
+            if ($Script:SelectedSeats.Contains($btn)) {
+                [void]$Script:SelectedSeats.Remove($btn)
+            }
+            # WasTeacherはTeacherPCs除去前に評価する
+            $wasTeacher = ($Script:TeacherPCs -contains $name)
+            $wasSelf = ($Script:SelfTeacherPCs -contains $name)
+            $Script:TeacherPCs = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
+            $Script:SelfTeacherPCs = @($Script:SelfTeacherPCs | Where-Object { $_ -ne $name })
+            $Script:SeatButtons = @($Script:SeatButtons | Where-Object { $_ -ne $btn })
+            $form.Controls.Remove($btn)
+            # Dispose せずUndoスタックに積む(編集モード終了時にDispose)
+            $Script:UndoStack.Push([PSCustomObject]@{
+                Action      = 'Delete'
+                Button      = $btn
+                WasTeacher  = $wasTeacher
+                WasSelf     = $wasSelf
+            })
+            $Script:RightClickedBtn = $null
+            Write-Log "PCを削除: $name"
+        })
+        [void]$menu.Items.Add($deleteItem)
+
+        $menu.Add_Closed({
+            param($menuSender, $menuEventArgs)
+            $menuSender.Dispose()
+        })
+        $menu.Show($sender, $e.Location)
+    })
+
+    $Script:ToolTip.SetToolTip($seat, (Get-SeatTooltip -Button $seat))
+    return $seat
+}
+
+# =====================================================================
+# 座席ボタン生成(X/Y 座標を pc_list.json から取得、未設定はグリッド自動配置)
+# =====================================================================
+foreach ($pc in $pcList) {
+    $seat = New-SeatButton -Pc $pc
+    $form.Controls.Add($seat)
+    $Script:SeatButtons += $seat
+}
+
+# =====================================================================
+# Ping タイマー
+# =====================================================================
+$pingTimer          = New-Object System.Windows.Forms.Timer
+$pingTimer.Interval = $Script:CONST.PING_INTERVAL_NORMAL
+
+$pingTimer.Add_Tick({
+    try {
+        $now = [datetime]::Now
+        if ($now -lt $Script:ActiveModeEnd) {
+            if ($pingTimer.Interval -ne $Script:CONST.PING_INTERVAL_ACTIVE) {
+                $pingTimer.Interval = $Script:CONST.PING_INTERVAL_ACTIVE
+                Write-Log "高頻度Pingモードへ切替 (更新間隔: 5秒)"
+            }
+        } else {
+            if ($pingTimer.Interval -ne $Script:CONST.PING_INTERVAL_NORMAL) {
+                $pingTimer.Interval = $Script:CONST.PING_INTERVAL_NORMAL
+                Write-Log "通常Pingモードへ復帰 (更新間隔: 30秒)"
+            }
+        }
+
+        if ($Script:SeatButtons.Count -eq 0) {
+            Write-Log "Ping スキップ: SeatButtons が空です" -Level WARN
+            return
+        }
+        Write-Log "自動Ping実行 ($($Script:SeatButtons.Count) 台)"
+        # ステータス集計は Ping 完了後(OnFinished コールバック)で行う。
+        # Update-PingStatus は非同期のため、呼び出し直後に集計すると
+        # まだ反映されていない古い Online 状態を表示してしまうため。
+        Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
+            $Script:PingHasCompleted = $true
+            $Script:PingLastCheckedAt = Get-Date
+            Set-ConnectionStatus
+        }
+    }
+    catch {
+        Write-Log "Ping update failed: $_" -Level ERROR
+    }
+})
+
+# =====================================================================
+# フォームイベント
+# =====================================================================
+$form.KeyPreview = $true
+$form.Add_KeyDown({
+    param($sender, $e)
+    if ($Script:EditMode -and
+        $e.Control -and
+        $e.KeyCode -eq [System.Windows.Forms.Keys]::Z) {
+        $e.Handled = $true
+        Invoke-Undo
+    }
+})
+
+$form.Add_Resize({
+    Update-RightButtons
+})
+
+$form.Add_Shown({
+    Update-RightButtons
+    if ($Script:SeatButtons.Count -eq 0) {
+        $Script:PingHasCompleted = $true
+        Set-ConnectionStatus
+    } else {
+        Set-ConnectionStatus
+        Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
+            $Script:PingHasCompleted = $true
+            $Script:PingLastCheckedAt = Get-Date
+            Set-ConnectionStatus
+        }
+    }
+    $pingTimer.Start()
+    Start-ReleaseUpdateCheck
+})
+
+$form.Add_FormClosing({
+    param($sender, $e)
+    # 定期Pingはバックグラウンド監視であり、終了を妨げる対象にしない。
+    # リモート操作は最大30秒だけ完了を待ち、応答がなければ結果不明として切り離す。
+    if ($Script:ActionRunning) {
+        $e.Cancel = $true
+        if (-not $Script:CloseWaitTimer) {
+            Write-Log "終了要求を保留: リモート操作の完了を最大30秒待機します" -Level WARN
+            $Script:CloseWaitTimer = New-Object System.Windows.Forms.Timer
+            $Script:CloseWaitTimer.Interval = 30000
+            $Script:CloseWaitTimer.Add_Tick({
+                $Script:CloseWaitTimer.Stop()
+                $Script:CloseWaitTimer.Dispose()
+                $Script:CloseWaitTimer = $null
+                if ($Script:ActionRunning -and $Script:ActiveActionContext) {
+                    $timedOutContext = $Script:ActiveActionContext
+                    $timedOutContext.Detached = $true
+                    Add-UnknownActionTargets -Context $timedOutContext
+                    $Script:ActiveActionContext = $null
+                    Reset-ActionState
+                    if ($pingTimer -and -not $pingTimer.IsDisposed) { $pingTimer.Start() }
+                    Set-StatusMessage "前回操作の結果不明PCがあります。再操作時は必要に応じて確認します。"
+                    $targetNames = @($timedOutContext.Targets | ForEach-Object { $_.Name }) -join ", "
+                    Write-Log "30秒経過しても応答なし。処理をバックグラウンド監視へ切り離し、結果不明PCを記録: $($timedOutContext.Action) / $targetNames" -Level WARN
+                    [System.Windows.Forms.MessageBox]::Show(
+                        "処理から応答がありませんでした。" + [Environment]::NewLine +
+                        "現在の処理結果は不明です。" + [Environment]::NewLine + [Environment]::NewLine +
+                        "アプリは終了せず、引き続き操作できます。" + [Environment]::NewLine +
+                        "同じPCに対して競合する可能性のあるコマンドを実行する場合は、確認を表示します。",
+                        "処理から応答なし",
+                        [System.Windows.Forms.MessageBoxButtons]::OK,
+                        [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                } else {
+                    Write-Log "終了待機中に実行中処理が完了"
+                }
+            })
+            $Script:CloseWaitTimer.Start()
+            [System.Windows.Forms.MessageBox]::Show(
+                "リモート操作が実行中です。最大30秒待機します。処理が完了しない場合は、応答なしとして通知します。",
+                "処理中",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        } else {
+            [System.Windows.Forms.MessageBox]::Show(
+                "リモート操作の完了を待機中です。30秒経過後も応答がなければ、結果不明として通知します。",
+                "処理中",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        }
+        return
+    }
+    if ($Script:CloseWaitTimer) {
+        try { $Script:CloseWaitTimer.Stop(); $Script:CloseWaitTimer.Dispose() } catch {}
+        $Script:CloseWaitTimer = $null
+    }
+    if ($Script:EditMode) {
+        $outOfBounds = @($Script:SeatButtons | Where-Object {
+            $_.Location.X -lt 0 -or $_.Location.Y -lt $Script:CONST.GRID_START_Y -or
+            ($_.Location.X + $_.Width) -gt $form.ClientSize.Width -or
+            ($_.Location.Y + $_.Height) -gt $form.ClientSize.Height
+        })
+        if ($outOfBounds.Count -gt 0) {
+            $names = ($outOfBounds | ForEach-Object { $_.Tag.Name }) -join ", "
+            $answer = [System.Windows.Forms.MessageBox]::Show(
+                "以下のPCがウィンドウ外にはみ出しています:" + [Environment]::NewLine + $names +
+                [Environment]::NewLine + "この状態で終了して保存しますか？",
+                "レイアウト範囲外の警告",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) {
+                $e.Cancel = $true
+                return
+            }
+        }
+        $saveResult = Save-PcListLayout
+        if ($saveResult.Status -eq 'Cancelled' -or $saveResult.Status -eq 'Failed') {
+            $e.Cancel = $true
+            return
+        }
+        if ($saveResult.Status -eq 'Partial') {
+            $answer = [System.Windows.Forms.MessageBox]::Show(
+                "PC一覧は保存されましたが、設定ファイルは保存されていません。未保存の設定変更は失われます。終了しますか？",
+                "一部保存エラー",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) {
+                $e.Cancel = $true
+                return
+            }
+        }
+        # UndoStack内の削除済みボタンをDispose
+        while ($Script:UndoStack.Count -gt 0) {
+            $entry = $Script:UndoStack.Pop()
+            if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch {} }
+        }
+    }
+    # 終了確定後はPing結果をUIへ反映させない。
+    $Script:AppClosing = $true
+    $pingTimer.Stop()
+    $pingTimer.Dispose()
+    if ($Script:ToolTip) { try { $Script:ToolTip.Dispose() } catch {} }
+    # 背景画像のリソース解放
+    if ($form.BackgroundImage) {
+        try { $form.BackgroundImage.Dispose() } catch {}
+    }
+    Write-Log "=== ツール終了 ==="
+})
+
+# =====================================================================
+# メインループ
+# =====================================================================
+$form.Add_FormClosed({
+    if ($Script:InstanceMutexOwned -and $Script:InstanceMutex) {
+        try { $Script:InstanceMutex.ReleaseMutex() } catch {}
+        $Script:InstanceMutex.Dispose()
+        $Script:InstanceMutexOwned = $false
+    }
+})
+
+[void]$form.ShowDialog()
+) {
+                $e.Result = @{ Available = $false; Error = "Release tag is not stable SemVer: $tag" }
+                return
+            }
+            $latestVersion = [version]$Matches.Version
+            $currentText = [string]$Script:CONST.APP_VERSION
+            if ($currentText -notmatch '^(?<Version>\d+\.\d+\.\d+)') {
+                $e.Result = @{ Available = $false; Error = "Current version is invalid: $currentText" }
+                return
+            }
+            $currentVersion = [version]$Matches.Version
+            if ($latestVersion -le $currentVersion) {
+                $e.Result = @{ Available = $false; Current = $currentText; Latest = $tag }
+                return
+            }
+
+            $zipName = "PCRoomManager-$tag.zip"
+            $checksumName = "$zipName.sha256"
+            $zipAsset = @($release.assets | Where-Object { $_.name -eq $zipName } | Select-Object -First 1)
+            $checksumAsset = @($release.assets | Where-Object { $_.name -eq $checksumName } | Select-Object -First 1)
+            if ($zipAsset.Count -eq 0 -or $checksumAsset.Count -eq 0) {
+                $e.Result = @{ Available = $false; Error = "Release assets are incomplete." }
+                return
+            }
+            $e.Result = @{
+                Available = $true
+                Current = $currentText
+                Version = $Matches.Version
+                Tag = $tag
+                Name = [string]$release.name
+                Body = [string]$release.body
+                HtmlUrl = [string]$release.html_url
+                ZipUrl = [string]$zipAsset[0].browser_download_url
+                ChecksumUrl = [string]$checksumAsset[0].browser_download_url
+                ZipName = $zipName
+            }
+        } catch {
+            $e.Result = @{ Available = $false; Error = $_.Exception.Message }
+        }
+    })
+    $worker.add_RunWorkerCompleted({
+        param($sender, $e)
+        $sender.Dispose()
+        $Script:UpdateCheckWorker = $null
+        if ($Script:AppClosing -or $e.Error -or $e.Cancelled) { return }
+        $result = $e.Result
+        if ($result.Error) {
+            Write-Log "オンライン更新確認をスキップ: $($result.Error)" -Level DEBUG
+            return
+        }
+        if (-not $result.Available) { return }
+
+        Write-Log "新しいバージョンを検出: $($result.Version)"
+        $nl = [Environment]::NewLine
+        $message = "新しいバージョンが公開されています。" + $nl + $nl +
+            "現在: $($result.Current)" + $nl + "最新版: $($result.Version)" + $nl + $nl +
+            "今すぐ更新しますか？"
+        if ($result.Body) {
+            $notes = ([string]$result.Body).Trim()
+            if ($notes.Length -gt 500) { $notes = $notes.Substring(0, 500) + "..." }
+            if ($notes) { $message += $nl + $nl + "リリース内容:" + $nl + $notes }
+        }
+        $answer = [System.Windows.Forms.MessageBox]::Show(
+            $message, "PCRoomManager 更新確認",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Information)
+        if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
+            if ($Script:ActionRunning -or $Script:EditMode) {
+                [System.Windows.Forms.MessageBox]::Show(
+                    "コマンド実行中、または構成編集モード中は更新できません。処理を終えてからアプリを再起動してください。",
+                    "更新できません",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                return
+            }
+            Start-ReleaseUpdateDownload -Release $result
+        }
+    })
+    $worker.RunWorkerAsync()
+}
+
+function Start-ReleaseUpdateDownload {
+    param([Parameter(Mandatory=$true)][hashtable]$Release)
+    if ($Script:UpdateDownloadWorker -or $Script:AppClosing) { return }
+
+    $worker = New-Object System.ComponentModel.BackgroundWorker
+    $Script:UpdateDownloadWorker = $worker
+    Set-StatusMessage "アプリケーション更新をダウンロードしています..."
+    $worker.add_DoWork({
+        param($sender, $e)
+        $releaseInfo = $e.Argument
+        $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            [void](New-Item -ItemType Directory -Path $tempRoot -Force)
+            function Save-UpdateAsset {
+                param([string]$Url, [string]$Destination)
+                $request = [Net.HttpWebRequest]::Create($Url)
+                $request.Method = "GET"
+                $request.UserAgent = "PCRoomManager"
+                $request.Timeout = 30000
+                $request.ReadWriteTimeout = 30000
+                $response = $null
+                $inputStream = $null
+                $outputStream = $null
+                try {
+                    $response = $request.GetResponse()
+                    $inputStream = $response.GetResponseStream()
+                    $outputStream = [IO.File]::Open($Destination, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                    $inputStream.CopyTo($outputStream)
+                } finally {
+                    if ($outputStream) { $outputStream.Dispose() }
+                    if ($inputStream) { $inputStream.Dispose() }
+                    if ($response) { $response.Dispose() }
+                }
+            }
+
+            $zipPath = Join-Path $tempRoot $releaseInfo.ZipName
+            $checksumPath = "$zipPath.sha256"
+            Save-UpdateAsset -Url $releaseInfo.ZipUrl -Destination $zipPath
+            Save-UpdateAsset -Url $releaseInfo.ChecksumUrl -Destination $checksumPath
+
+            $checksumText = [IO.File]::ReadAllText($checksumPath).Trim()
+            if ($checksumText -notmatch '^(?<Hash>[A-Fa-f0-9]{64})(?:\s+.*)?# -----------------------------------------------------------------
+function Set-StatusMessage {
+    param([string]$Message)
+    if ($Script:StatusLabel -and -not $Script:StatusLabel.IsDisposed -and -not $Script:AppClosing) {
+        $Script:StatusLabel.Text = $Message
+    }
+}
+
+function Set-ConnectionStatus {
+    # 操作中・編集モード中の表示を、Ping完了通知で上書きしない。
+    if ($Script:ActionRunning -or $Script:EditMode -or $Script:AppClosing) { return }
+    if (-not $Script:StatusLabel -or $Script:StatusLabel.IsDisposed) { return }
+
+    $total = @($Script:SeatButtons).Count
+    if ($total -eq 0) {
+        $Script:StatusLabel.Text = "登録PCはありません"
+        return
+    }
+    if (-not $Script:PingHasCompleted) {
+        $Script:StatusLabel.Text = "PCの接続状態を確認しています（登録：$($total)台）..."
+        return
+    }
+
+    $unknown = @($Script:SeatButtons | Where-Object { $_.Tag.Detection -eq 'Timeout' }).Count
+    $online = @($Script:SeatButtons | Where-Object {
+        $_.Tag.Online -eq $true -and $_.Tag.Detection -ne 'Timeout'
+    }).Count
+    $unavailable = $total - $online - $unknown
+    $checkedAt = if ($Script:PingLastCheckedAt) { $Script:PingLastCheckedAt.ToString("HH:mm:ss") } else { "--:--:--" }
+    $Script:StatusLabel.Text = "オンライン：$($online)台 / 応答なし：$($unavailable)台 / 未確認：$($unknown)台 | 最終確認：$checkedAt"
+}
+
+# =====================================================================
+# 座席ボタン生成(追加・削除でも再利用できるよう関数化)
+# =====================================================================
+function New-SeatButton {
+    param([hashtable]$Pc)
+
+    $seat           = New-Object System.Windows.Forms.Button
+    $seat.Location  = New-Object System.Drawing.Point($Pc.X, $Pc.Y)
+    $seat.Size      = New-Object System.Drawing.Size($Script:CONST.BTN_WIDTH, $Script:CONST.BTN_HEIGHT)
+    $seat.Font      = New-Object System.Drawing.Font("Segoe UI", 8)
+    $seat.BackColor = $Script:COLOR.ONLINE
+    $seat.ForeColor = $Script:COLOR.TEXT_NORMAL
+    $seat.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $seat.FlatAppearance.BorderSize  = 1
+    $seat.FlatAppearance.BorderColor = [System.Drawing.Color]::Silver
+    $seat.Tag       = $Pc
+    $seat.Text      = Get-SeatButtonText -Button $seat -Selected $false -Online $false
+
+    # 左クリック: 選択 / 解除(編集モード中は無視)
+    $seat.Add_Click({
+        param($sender, $e)
+        if ($Script:EditMode) { return }
+        if ($Script:SelectedSeats.Contains($sender)) {
+            [void]$Script:SelectedSeats.Remove($sender)
+            Reset-SeatButton -Button $sender
+        } else {
+            $Script:SelectedSeats.Add($sender)
+            $sender.BackColor = $Script:COLOR.SELECTED
+            $sender.ForeColor = $Script:COLOR.TEXT_NORMAL
+            $sender.Text = Get-SeatButtonText -Button $sender -Selected $true -Online $sender.Tag.Online
+        }
+    })
+
+    # 右クリック: 編集モード中のみコンテキストメニューを表示(MouseDownで検出)
+    $seat.Add_MouseDown({
+        param($sender, $e)
+        if (-not $Script:EditMode) { return }
+        if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Right) { return }
+
+        # クリックされたボタンをスクリプトスコープに保存
+        $Script:RightClickedBtn = $sender
+
+        $menu = New-Object System.Windows.Forms.ContextMenuStrip
+
+        # 先生用PC設定 / 解除
+        $isTeacher        = ($Script:TeacherPCs -contains $sender.Tag.Name) -or ($Script:SelfTeacherPCs -contains $sender.Tag.Name)
+        $teacherItem      = New-Object System.Windows.Forms.ToolStripMenuItem
+        $teacherItem.Text = if ($isTeacher) { "先生用PCから解除" } else { "先生用PCに設定" }
+        $teacherItem.Add_Click({
+            $btn  = $Script:RightClickedBtn
+            if ($null -eq $btn) { return }
+            $name = [string]$btn.Tag.Name
+            if ($Script:SelfTeacherPCs -contains $name) {
+                [System.Windows.Forms.MessageBox]::Show("自PCの保護はこのメニューから解除できません。", "自PC保護",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                return
+            }
+            if ($Script:TeacherPCs -contains $name) {
+                $Script:TeacherPCs = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
+                $btn.Tag.IsTeacher = $false
+                Write-Log "先生用PCから解除: $name"
+            } else {
+                $Script:TeacherPCs += $name
+                $btn.Tag.IsTeacher = $true
+                Write-Log "先生用PCに設定: $name"
+            }
+            $btn.BackColor = $Script:COLOR.EDIT_MODE
+            $btn.Text      = Get-SeatButtonText -Button $btn -Selected $false -Online $btn.Tag.Online
+            $Script:ToolTip.SetToolTip($btn, (Get-SeatTooltip -Button $btn))
+        })
+        [void]$menu.Items.Add($teacherItem)
+
+        # 区切り線
+        [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+
+        # 削除
+        $deleteItem           = New-Object System.Windows.Forms.ToolStripMenuItem
+        $deleteItem.Text      = "このPCを削除"
+        $deleteItem.ForeColor = [System.Drawing.Color]::Red
+        $deleteItem.Add_Click({
+            $btn  = $Script:RightClickedBtn
+            if ($null -eq $btn) { return }
+            $name = [string]$btn.Tag.Name
+            $ans  = [System.Windows.Forms.MessageBox]::Show(
+                "「$name」を削除しますか？`nこの操作は編集モード終了時に保存されます。",
+                "PC削除の確認",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+
+            if ($Script:SelectedSeats.Contains($btn)) {
+                [void]$Script:SelectedSeats.Remove($btn)
+            }
+            # WasTeacherはTeacherPCs除去前に評価する
+            $wasTeacher = ($Script:TeacherPCs -contains $name)
+            $wasSelf = ($Script:SelfTeacherPCs -contains $name)
+            $Script:TeacherPCs = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
+            $Script:SelfTeacherPCs = @($Script:SelfTeacherPCs | Where-Object { $_ -ne $name })
+            $Script:SeatButtons = @($Script:SeatButtons | Where-Object { $_ -ne $btn })
+            $form.Controls.Remove($btn)
+            # Dispose せずUndoスタックに積む(編集モード終了時にDispose)
+            $Script:UndoStack.Push([PSCustomObject]@{
+                Action      = 'Delete'
+                Button      = $btn
+                WasTeacher  = $wasTeacher
+                WasSelf     = $wasSelf
+            })
+            $Script:RightClickedBtn = $null
+            Write-Log "PCを削除: $name"
+        })
+        [void]$menu.Items.Add($deleteItem)
+
+        $menu.Add_Closed({
+            param($menuSender, $menuEventArgs)
+            $menuSender.Dispose()
+        })
+        $menu.Show($sender, $e.Location)
+    })
+
+    $Script:ToolTip.SetToolTip($seat, (Get-SeatTooltip -Button $seat))
+    return $seat
+}
+
+# =====================================================================
+# 座席ボタン生成(X/Y 座標を pc_list.json から取得、未設定はグリッド自動配置)
+# =====================================================================
+foreach ($pc in $pcList) {
+    $seat = New-SeatButton -Pc $pc
+    $form.Controls.Add($seat)
+    $Script:SeatButtons += $seat
+}
+
+# =====================================================================
+# Ping タイマー
+# =====================================================================
+$pingTimer          = New-Object System.Windows.Forms.Timer
+$pingTimer.Interval = $Script:CONST.PING_INTERVAL_NORMAL
+
+$pingTimer.Add_Tick({
+    try {
+        $now = [datetime]::Now
+        if ($now -lt $Script:ActiveModeEnd) {
+            if ($pingTimer.Interval -ne $Script:CONST.PING_INTERVAL_ACTIVE) {
+                $pingTimer.Interval = $Script:CONST.PING_INTERVAL_ACTIVE
+                Write-Log "高頻度Pingモードへ切替 (更新間隔: 5秒)"
+            }
+        } else {
+            if ($pingTimer.Interval -ne $Script:CONST.PING_INTERVAL_NORMAL) {
+                $pingTimer.Interval = $Script:CONST.PING_INTERVAL_NORMAL
+                Write-Log "通常Pingモードへ復帰 (更新間隔: 30秒)"
+            }
+        }
+
+        if ($Script:SeatButtons.Count -eq 0) {
+            Write-Log "Ping スキップ: SeatButtons が空です" -Level WARN
+            return
+        }
+        Write-Log "自動Ping実行 ($($Script:SeatButtons.Count) 台)"
+        # ステータス集計は Ping 完了後(OnFinished コールバック)で行う。
+        # Update-PingStatus は非同期のため、呼び出し直後に集計すると
+        # まだ反映されていない古い Online 状態を表示してしまうため。
+        Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
+            $Script:PingHasCompleted = $true
+            $Script:PingLastCheckedAt = Get-Date
+            Set-ConnectionStatus
+        }
+    }
+    catch {
+        Write-Log "Ping update failed: $_" -Level ERROR
+    }
+})
+
+# =====================================================================
+# フォームイベント
+# =====================================================================
+$form.KeyPreview = $true
+$form.Add_KeyDown({
+    param($sender, $e)
+    if ($Script:EditMode -and
+        $e.Control -and
+        $e.KeyCode -eq [System.Windows.Forms.Keys]::Z) {
+        $e.Handled = $true
+        Invoke-Undo
+    }
+})
+
+$form.Add_Resize({
+    Update-RightButtons
+})
+
+$form.Add_Shown({
+    Update-RightButtons
+    if ($Script:SeatButtons.Count -eq 0) {
+        $Script:PingHasCompleted = $true
+        Set-ConnectionStatus
+    } else {
+        Set-ConnectionStatus
+        Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
+            $Script:PingHasCompleted = $true
+            $Script:PingLastCheckedAt = Get-Date
+            Set-ConnectionStatus
+        }
+    }
+    $pingTimer.Start()
+})
+
+$form.Add_FormClosing({
+    param($sender, $e)
+    # 定期Pingはバックグラウンド監視であり、終了を妨げる対象にしない。
+    # リモート操作は最大30秒だけ完了を待ち、応答がなければ結果不明として切り離す。
+    if ($Script:ActionRunning) {
+        $e.Cancel = $true
+        if (-not $Script:CloseWaitTimer) {
+            Write-Log "終了要求を保留: リモート操作の完了を最大30秒待機します" -Level WARN
+            $Script:CloseWaitTimer = New-Object System.Windows.Forms.Timer
+            $Script:CloseWaitTimer.Interval = 30000
+            $Script:CloseWaitTimer.Add_Tick({
+                $Script:CloseWaitTimer.Stop()
+                $Script:CloseWaitTimer.Dispose()
+                $Script:CloseWaitTimer = $null
+                if ($Script:ActionRunning -and $Script:ActiveActionContext) {
+                    $timedOutContext = $Script:ActiveActionContext
+                    $timedOutContext.Detached = $true
+                    Add-UnknownActionTargets -Context $timedOutContext
+                    $Script:ActiveActionContext = $null
+                    Reset-ActionState
+                    if ($pingTimer -and -not $pingTimer.IsDisposed) { $pingTimer.Start() }
+                    Set-StatusMessage "前回操作の結果不明PCがあります。再操作時は必要に応じて確認します。"
+                    $targetNames = @($timedOutContext.Targets | ForEach-Object { $_.Name }) -join ", "
+                    Write-Log "30秒経過しても応答なし。処理をバックグラウンド監視へ切り離し、結果不明PCを記録: $($timedOutContext.Action) / $targetNames" -Level WARN
+                    [System.Windows.Forms.MessageBox]::Show(
+                        "処理から応答がありませんでした。" + [Environment]::NewLine +
+                        "現在の処理結果は不明です。" + [Environment]::NewLine + [Environment]::NewLine +
+                        "アプリは終了せず、引き続き操作できます。" + [Environment]::NewLine +
+                        "同じPCに対して競合する可能性のあるコマンドを実行する場合は、確認を表示します。",
+                        "処理から応答なし",
+                        [System.Windows.Forms.MessageBoxButtons]::OK,
+                        [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                } else {
+                    Write-Log "終了待機中に実行中処理が完了"
+                }
+            })
+            $Script:CloseWaitTimer.Start()
+            [System.Windows.Forms.MessageBox]::Show(
+                "リモート操作が実行中です。最大30秒待機します。処理が完了しない場合は、応答なしとして通知します。",
+                "処理中",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        } else {
+            [System.Windows.Forms.MessageBox]::Show(
+                "リモート操作の完了を待機中です。30秒経過後も応答がなければ、結果不明として通知します。",
+                "処理中",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        }
+        return
+    }
+    if ($Script:CloseWaitTimer) {
+        try { $Script:CloseWaitTimer.Stop(); $Script:CloseWaitTimer.Dispose() } catch {}
+        $Script:CloseWaitTimer = $null
+    }
+    if ($Script:EditMode) {
+        $outOfBounds = @($Script:SeatButtons | Where-Object {
+            $_.Location.X -lt 0 -or $_.Location.Y -lt $Script:CONST.GRID_START_Y -or
+            ($_.Location.X + $_.Width) -gt $form.ClientSize.Width -or
+            ($_.Location.Y + $_.Height) -gt $form.ClientSize.Height
+        })
+        if ($outOfBounds.Count -gt 0) {
+            $names = ($outOfBounds | ForEach-Object { $_.Tag.Name }) -join ", "
+            $answer = [System.Windows.Forms.MessageBox]::Show(
+                "以下のPCがウィンドウ外にはみ出しています:" + [Environment]::NewLine + $names +
+                [Environment]::NewLine + "この状態で終了して保存しますか？",
+                "レイアウト範囲外の警告",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) {
+                $e.Cancel = $true
+                return
+            }
+        }
+        $saveResult = Save-PcListLayout
+        if ($saveResult.Status -eq 'Cancelled' -or $saveResult.Status -eq 'Failed') {
+            $e.Cancel = $true
+            return
+        }
+        if ($saveResult.Status -eq 'Partial') {
+            $answer = [System.Windows.Forms.MessageBox]::Show(
+                "PC一覧は保存されましたが、設定ファイルは保存されていません。未保存の設定変更は失われます。終了しますか？",
+                "一部保存エラー",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) {
+                $e.Cancel = $true
+                return
+            }
+        }
+        # UndoStack内の削除済みボタンをDispose
+        while ($Script:UndoStack.Count -gt 0) {
+            $entry = $Script:UndoStack.Pop()
+            if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch {} }
+        }
+    }
+    # 終了確定後はPing結果をUIへ反映させない。
+    $Script:AppClosing = $true
+    $pingTimer.Stop()
+    $pingTimer.Dispose()
+    if ($Script:ToolTip) { try { $Script:ToolTip.Dispose() } catch {} }
+    # 背景画像のリソース解放
+    if ($form.BackgroundImage) {
+        try { $form.BackgroundImage.Dispose() } catch {}
+    }
+    Write-Log "=== ツール終了 ==="
+})
+
+# =====================================================================
+# メインループ
+# =====================================================================
+$form.Add_FormClosed({
+    if ($Script:InstanceMutexOwned -and $Script:InstanceMutex) {
+        try { $Script:InstanceMutex.ReleaseMutex() } catch {}
+        $Script:InstanceMutex.Dispose()
+        $Script:InstanceMutexOwned = $false
+    }
+})
+
+[void]$form.ShowDialog()
+) {
+                throw "SHA-256チェックサムファイルの形式が不正です。"
+            }
+            $expectedHash = $Matches.Hash.ToUpperInvariant()
+            $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()
+            if ($actualHash -ne $expectedHash) { throw "ダウンロードした更新ファイルのSHA-256が一致しません。" }
+
+            $extractPath = Join-Path $tempRoot "package"
+            Expand-Archive -LiteralPath $zipPath -DestinationPath $extractPath -Force
+            $manifestPath = Join-Path $extractPath "release-manifest.json"
+            $newScriptPath = Join-Path $extractPath "PCRoomManager.ps1"
+            $updaterPath = Join-Path $extractPath "Update-Application.ps1"
+            if (-not (Test-Path -LiteralPath $manifestPath) -or
+                -not (Test-Path -LiteralPath $newScriptPath) -or
+                -not (Test-Path -LiteralPath $updaterPath)) {
+                throw "更新パッケージに必要なファイルがありません。"
+            }
+            $manifest = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8)
+            if ([string]$manifest.version -ne [string]$releaseInfo.Version -or
+                [string]$manifest.appFile -ne "PCRoomManager.ps1") {
+                throw "更新パッケージのバージョン情報が一致しません。"
+            }
+            $appHash = (Get-FileHash -LiteralPath $newScriptPath -Algorithm SHA256).Hash
+            if ($appHash -ne [string]$manifest.appSha256) { throw "アプリケーション本体の検証に失敗しました。" }
+
+            $e.Result = @{
+                Success = $true
+                TempRoot = $tempRoot
+                ZipPath = $zipPath
+                UpdaterPath = $updaterPath
+                Version = [string]$releaseInfo.Version
+            }
+        } catch {
+            $e.Result = @{ Success = $false; TempRoot = $tempRoot; Error = $_.Exception.Message }
+        }
+    })
+    $worker.add_RunWorkerCompleted({
+        param($sender, $e)
+        $sender.Dispose()
+        $Script:UpdateDownloadWorker = $null
+        if ($e.Error) {
+            Write-Log "更新ダウンロード処理に失敗: $($e.Error.Exception.Message)" -Level ERROR
+            if (-not $Script:AppClosing) {
+                [System.Windows.Forms.MessageBox]::Show(
+                    "更新の準備に失敗しました。現在のバージョンは変更されていません。" +
+                    [Environment]::NewLine + [Environment]::NewLine + $e.Error.Exception.Message,
+                    "更新エラー",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            }
+            return
+        }
+        if ($e.Cancelled) { return }
+        $result = $e.Result
+        if (-not $result.Success) {
+            if ($result.TempRoot -and (Test-Path -LiteralPath $result.TempRoot)) {
+                Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Write-Log "更新パッケージの準備に失敗: $($result.Error)" -Level ERROR
+            if (-not $Script:AppClosing) {
+                [System.Windows.Forms.MessageBox]::Show(
+                    "更新の準備に失敗しました。現在のバージョンは変更されていません。" +
+                    [Environment]::NewLine + [Environment]::NewLine + $result.Error,
+                    "更新エラー",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            }
+            return
+        }
+        if ($Script:AppClosing -or $Script:ActionRunning -or $Script:EditMode) {
+            Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+            return
+        }
+
+        try {
+            $powerShellExe = Join-Path $PSHOME "powershell.exe"
+            $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f
+                $result.UpdaterPath, $Script:AppScriptPath, $result.ZipPath, $result.Version, $PID
+            Start-Process -FilePath $powerShellExe -ArgumentList $argumentLine -WindowStyle Hidden -ErrorAction Stop
+            $Script:UpdateInProgress = $true
+            Write-Log "更新処理を別プロセスへ引き継ぎます: $($result.Version)"
+            $form.Close()
+        } catch {
+            Write-Log "更新プロセスの起動に失敗: $_" -Level ERROR
+            [System.Windows.Forms.MessageBox]::Show(
+                "更新プログラムを起動できませんでした。現在のバージョンは変更されていません。" +
+                [Environment]::NewLine + [Environment]::NewLine + $_,
+                "更新エラー",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        }
+    })
+    $worker.RunWorkerAsync($Release)
+}
 
 # -----------------------------------------------------------------
 # ステータス表示の共通処理
