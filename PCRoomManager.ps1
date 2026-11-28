@@ -1374,7 +1374,36 @@ function Invoke-SeatAction {
                 finally { $process.Dispose() }
             }
 
-            $result = @{ Success = $false; Skipped = $false; Unknown = $false; UnknownReason = ""; SkipReason = ""; Error = "" }
+            $result = @{
+                Success = $false; Skipped = $false; Unknown = $false
+                UnknownReason = ""; SkipReason = ""; Error = ""
+                ConfirmationStatus = 'NotApplicable'; ConfirmationDetail = ''
+            }
+
+            function Test-RemotePing {
+                param([string]$Address, [int]$TimeoutMilliseconds)
+                $ping = New-Object System.Net.NetworkInformation.Ping
+                try {
+                    $reply = $ping.Send($Address, $TimeoutMilliseconds)
+                    return ($reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success)
+                } catch { return $false }
+                finally { $ping.Dispose() }
+            }
+
+            function Wait-RemotePingState {
+                param([string]$Address, [bool]$ExpectedOnline, [int]$TimeoutMilliseconds, [int]$ConsecutiveReplies = 2)
+                $watch = [System.Diagnostics.Stopwatch]::StartNew()
+                $matches = 0
+                while ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds) {
+                    $isOnline = Test-RemotePing -Address $Address -TimeoutMilliseconds $PingTimeout
+                    if ($isOnline -eq $ExpectedOnline) {
+                        $matches++
+                        if ($matches -ge $ConsecutiveReplies) { return $true }
+                    } else { $matches = 0 }
+                    if ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds) { Start-Sleep -Milliseconds 3000 }
+                }
+                return $false
+            }
 
             # WOL 以外: オフライン PC はスキップ
             if ($Action -ne "WOL") {
@@ -1393,6 +1422,11 @@ function Invoke-SeatAction {
                     Write-RsLog "[$Action] $($pc.Name) ($($pc.IP)) オフラインのためスキップ" "WARN"
                     return $result
                 }
+            }
+
+            $wolWasOnlineBeforeSend = $false
+            if ($Action -eq 'WOL') {
+                $wolWasOnlineBeforeSend = Test-RemotePing -Address $pc.IP -TimeoutMilliseconds $PingTimeout
             }
 
             try {
@@ -1483,9 +1517,84 @@ function Invoke-SeatAction {
                         if ($failedSessionResults.Count -gt 0) {
                             throw "サインアウトに失敗したセッション: $($failedSessionResults -join ', '); 成功済み: $($successfulSessionIds -join ', ')"
                         }
+                        $signOutSessionIds = @($successfulSessionIds)
                         Write-RsLog "[SignOut] $($pc.Name) ($($pc.IP)) セッション $($successfulSessionIds -join ',')"
                     }
 
+                }
+
+                try {
+                    switch ($Action) {
+                        "WOL" {
+                            if ($wolWasOnlineBeforeSend) {
+                                $result.ConfirmationStatus = 'AlreadyOnline'
+                                $result.ConfirmationDetail = "$($pc.Name): WOL送信前からPing応答があり、起動による状態変化は確認対象外です。"
+                            } elseif (Wait-RemotePingState -Address $pc.IP -ExpectedOnline $true -TimeoutMilliseconds 90000) {
+                                $result.ConfirmationStatus = 'Confirmed'
+                                $result.ConfirmationDetail = "$($pc.Name): WOL送信後のPing応答を確認しました。"
+                            } else {
+                                $result.ConfirmationStatus = 'Unconfirmed'
+                                $result.ConfirmationDetail = "$($pc.Name): WOL送信後90秒以内にPing応答を確認できませんでした。"
+                            }
+                        }
+                        "Shutdown" {
+                            if (Wait-RemotePingState -Address $pc.IP -ExpectedOnline $false -TimeoutMilliseconds 60000) {
+                                $result.ConfirmationStatus = 'Confirmed'
+                                $result.ConfirmationDetail = "$($pc.Name): Ping応答の消失を確認しました（電源断そのものの確認ではありません）。"
+                            } else {
+                                $result.ConfirmationStatus = 'Unconfirmed'
+                                $result.ConfirmationDetail = "$($pc.Name): 60秒以内にPing応答の消失を確認できませんでした。"
+                            }
+                        }
+                        "Restart" {
+                            $wentOffline = Wait-RemotePingState -Address $pc.IP -ExpectedOnline $false -TimeoutMilliseconds 60000
+                            if ($wentOffline -and (Wait-RemotePingState -Address $pc.IP -ExpectedOnline $true -TimeoutMilliseconds 180000)) {
+                                $result.ConfirmationStatus = 'Confirmed'
+                                $result.ConfirmationDetail = "$($pc.Name): Ping応答の消失後、再応答を確認しました。"
+                            } else {
+                                $result.ConfirmationStatus = 'Unconfirmed'
+                                if (-not $wentOffline) {
+                                    $result.ConfirmationDetail = "$($pc.Name): 60秒以内にPing応答の消失を確認できませんでした。"
+                                } else {
+                                    $result.ConfirmationDetail = "$($pc.Name): Ping応答の消失後、180秒以内に再応答を確認できませんでした。"
+                                }
+                            }
+                        }
+                        "SignOut" {
+                            $remainingSessionIds = @($signOutSessionIds)
+                            $queryError = ''
+                            for ($attempt = 1; $attempt -le 3; $attempt++) {
+                                try {
+                                    $verifyResult = Invoke-ExternalCommandWithTimeout -FilePath $queryExe -Arguments "session /server:$($pc.IP)" -TimeoutMilliseconds 10000
+                                    if ($verifyResult.ExitCode -ne 0) { throw "query.exe 終了コード $($verifyResult.ExitCode): $($verifyResult.StandardError.Trim())" }
+                                    $currentSessionIds = @($verifyResult.StandardOutput -split "\r?\n" | ForEach-Object {
+                                        $line = [string]$_
+                                        if ($line -match '^\s*>?\S+\s+.*\s+(\d+)\s+\S+\s*$') { $Matches[1] }
+                                    } | Where-Object { $_ -and $_ -ne '0' } | Sort-Object -Unique)
+                                    $remainingSessionIds = @($signOutSessionIds | Where-Object { $currentSessionIds -contains $_ })
+                                    if ($remainingSessionIds.Count -eq 0) { break }
+                                } catch { $queryError = $_.Exception.Message; break }
+                                if ($attempt -lt 3) { Start-Sleep -Milliseconds 2000 }
+                            }
+                            if ($queryError) {
+                                $result.ConfirmationStatus = 'Unconfirmed'
+                                $result.ConfirmationDetail = "$($pc.Name): セッション再照会に失敗しました: $queryError"
+                            } elseif ($remainingSessionIds.Count -eq 0) {
+                                $result.ConfirmationStatus = 'Confirmed'
+                                $result.ConfirmationDetail = "$($pc.Name): 対象セッションが一覧から消えたことを確認しました。"
+                            } else {
+                                $result.ConfirmationStatus = 'Unconfirmed'
+                                $result.ConfirmationDetail = "$($pc.Name): セッションが残っています: $($remainingSessionIds -join ', ')"
+                            }
+                        }
+                    }
+                } catch {
+                    $result.ConfirmationStatus = 'Unconfirmed'
+                    $result.ConfirmationDetail = "$($pc.Name): 状態確認中にエラーが発生しました: $($_.Exception.Message)"
+                }
+                if ($result.ConfirmationDetail) {
+                    $confirmLevel = if ($result.ConfirmationStatus -eq 'Confirmed') { 'INFO' } else { 'WARN' }
+                    Write-RsLog "[$Action] $($result.ConfirmationDetail)" $confirmLevel
                 }
                 $result.Success = $true
             }
@@ -1511,7 +1620,10 @@ function Invoke-SeatAction {
         $errors       = New-Object System.Collections.ArrayList
         $skipped      = New-Object System.Collections.ArrayList
         $unknown      = New-Object System.Collections.ArrayList
+        $unconfirmedConfirmations = New-Object System.Collections.ArrayList
         $successCount = 0
+        $confirmedCount = 0
+        $alreadyOnlineCount = 0
 
         # 並列数を 1以上・ターゲット数以下に丸める(誤った定数を指定しても安全)
         $parallel = [Math]::Max(1, [Math]::Min($MaxParallel, @($Targets).Count))
@@ -1551,6 +1663,11 @@ function Invoke-SeatAction {
                         [void]$skipped.Add($item.SkipReason)
                     } elseif ($item.Success) {
                         $successCount++
+                        if ($item.ConfirmationStatus -eq 'Confirmed') { $confirmedCount++ }
+                        elseif ($item.ConfirmationStatus -eq 'AlreadyOnline') { $alreadyOnlineCount++ }
+                        elseif ($item.ConfirmationStatus -eq 'Unconfirmed' -and $item.ConfirmationDetail) {
+                            [void]$unconfirmedConfirmations.Add($item.ConfirmationDetail)
+                        }
                     } elseif ($item.Error) {
                         [void]$errors.Add($item.Error)
                     } else {
@@ -1573,6 +1690,9 @@ function Invoke-SeatAction {
             Action       = $Action
             TargetCount  = @($Targets).Count
             SuccessCount = $successCount
+            ConfirmedCount = $confirmedCount
+            AlreadyOnlineCount = $alreadyOnlineCount
+            UnconfirmedConfirmations = @($unconfirmedConfirmations)
             Errors       = @($errors)
             Skipped      = @($skipped)
             Unknown      = @($unknown)
@@ -1614,17 +1734,23 @@ function Invoke-SeatAction {
             $skipped = @($data.Skipped)
             $unknown = @($data.Unknown)
             $completionMeaning = switch ($data.Action) {
-                "WOL"      { "マジックパケットの送信処理が正常終了しました。対象PCの起動は確認していません。" }
-                "Shutdown" { "shutdown.exe が終了コード 0 で終了し、シャットダウン要求処理が正常終了しました。対象PCの電源OFFは確認していません。" }
-                "Restart"  { "shutdown.exe が終了コード 0 で終了し、再起動要求処理が正常終了しました。対象PCの再起動完了は確認していません。" }
-                "Message"  { "msg.exe が終了コード 0 で終了しました。メッセージの表示・閲覧までは確認していません。" }
-                "SignOut"  { "query.exe と対象セッションの logoff.exe が正常終了しました。セッション一覧の再取得による終了確認は行っていません。" }
+                "WOL"      { "送信後最大90秒間Ping応答を確認します。送信前から応答しているPCは起動確認の対象外です。" }
+                "Shutdown" { "成功後最大60秒間Ping応答の消失を確認します。通信断の確認であり、電源OFFを保証しません。" }
+                "Restart"  { "成功後、Ping応答の消失（最大60秒）と再応答（最大180秒）を確認します。" }
+                "Message"  { "msg.exe が終了コード0で終了しました。表示・閲覧は確認できないため追加待機しません。" }
+                "SignOut"  { "logoff.exe 成功後、query.exe で対象セッションの消失を再確認します。" }
                 default    { "コマンド処理が終了しました。" }
             }
             $msg = "$label の処理結果" + [Environment]::NewLine +
-                "成功: $($data.SuccessCount) / 対象: $($data.TargetCount) 台" +
+                "コマンド成功: $($data.SuccessCount) / 対象: $($data.TargetCount) 台" +
+                "`n状態確認済み: $($data.ConfirmedCount) 台" +
+                "`n送信前からOnline: $($data.AlreadyOnlineCount) 台" +
                 "`n結果不明: $($unknown.Count) 台" +
                 [Environment]::NewLine + $completionMeaning
+
+            if ($data.Action -ne 'Message' -and $unconfirmedConfirmations.Count -gt 0) {
+                $msg += "`n`n状態変化を確認できなかったPC:`n" + ($unconfirmedConfirmations -join "`n")
+            }
 
             if ($skipped.Count -gt 0) {
                 $msg += "`n`n以下のPCはオフライン / 対象外のためスキップしました:`n"
