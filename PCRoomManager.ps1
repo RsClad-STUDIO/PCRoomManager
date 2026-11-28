@@ -609,8 +609,15 @@ function Get-SeatButtonText {
 function Get-SeatTooltip {
     param([System.Windows.Forms.Button]$Button)
     $pc = $Button.Tag
+    $detection = ''
+    if ($pc -is [System.Collections.IDictionary]) {
+        if ($pc.Contains('Detection')) { $detection = [string]$pc['Detection'] }
+    } else {
+        $detectionProperty = $pc.PSObject.Properties['Detection']
+        if ($null -ne $detectionProperty) { $detection = [string]$detectionProperty.Value }
+    }
     $status = if ($pc.Online) {
-        if ($pc.Detection -eq 'ARP') { "Online (ARP)" } else { "Online (Ping)" }
+        if ($detection -eq 'ARP') { "Online (ARP)" } else { "Online (Ping)" }
     } else { "Offline" }
     return @"
 $($pc.Name)
