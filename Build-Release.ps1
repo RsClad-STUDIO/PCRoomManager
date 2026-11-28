@@ -20,7 +20,7 @@ $appText = [IO.File]::ReadAllText($appSource, [Text.Encoding]::UTF8)
 $versionPattern = '(?m)^(\s*APP_VERSION\s*=\s*)"0\.0\.0-dev"'
 $matches = [regex]::Matches($appText, $versionPattern)
 if ($matches.Count -ne 1) { throw "APP_VERSION の開発版定義が1か所見つかりません。ソースを確認してください。" }
-$appText = [regex]::Replace($appText, $versionPattern, ('$1"' + $Version + '"'), 1)
+$appText = [regex]::Replace($appText, $versionPattern, ('$1"' + $Version + '"'))
 
 try {
     [void](New-Item -ItemType Directory -Path $distPath -Force)
