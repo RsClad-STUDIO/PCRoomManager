@@ -397,8 +397,7 @@ function Import-PcList {
             $ipText = ([string]$ipProperty.Value).Trim()
             if ($ipText -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { throw "IPv4アドレスが不正です: $ipText" }
             $ipOctets = @()
-            foreach ($part in $ipText.Split('.')) {
-                $octet = 0
+            foreach ($part in $ipText.Split('.')) {                $octet = 0
                 if (-not [int]::TryParse($part, [ref]$octet) -or $octet -lt 0 -or $octet -gt 255) {
                     throw "IPv4アドレスの各値は0～255で指定してください: $ipText"
                 }
@@ -797,8 +796,7 @@ function Update-PingStatus {
             }
 
             $results[$pc.IP] = @{
-                Online = $online
-                Detection = $detection
+                Online = $online                Detection = $detection
             }
         }
 
@@ -1197,8 +1195,7 @@ function Invoke-SeatAction {
         })
         if ($teacherSelected.Count -gt 0) {
             $teacherNames = ($teacherSelected | ForEach-Object { $_.Tag.Name }) -join ", "
-            $ans = [System.Windows.Forms.MessageBox]::Show(
-                "先生用PCが選択されています。`n`n対象: $teacherNames`n`n本当に操作しますか？",
+            $ans = [System.Windows.Forms.MessageBox]::Show(                "先生用PCが選択されています。`n`n対象: $teacherNames`n`n本当に操作しますか？",
                 "先生用PC保護",
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
                 [System.Windows.Forms.MessageBoxIcon]::Warning)
@@ -1343,7 +1340,45 @@ function Invoke-SeatAction {
                 }
             }
 
-            $result = @{ Success = $false; Skipped = $false; SkipReason = ""; Error = "" }
+
+            function Invoke-ExternalCommandWithTimeout {
+                param(
+                    [string]$FilePath,
+                    [string]$Arguments,
+                    [int]$TimeoutMilliseconds
+                )
+                $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+                $startInfo.FileName = $FilePath
+                $startInfo.Arguments = $Arguments
+                $startInfo.UseShellExecute = $false
+                $startInfo.CreateNoWindow = $true
+                $startInfo.RedirectStandardOutput = $true
+                $startInfo.RedirectStandardError = $true
+
+                $process = New-Object System.Diagnostics.Process
+                $process.StartInfo = $startInfo
+                try {
+                    if (-not $process.Start()) { throw "外部コマンドを起動できませんでした: $FilePath" }
+                    # 両ストリームを非同期で読み、出力バッファによるデッドロックを防ぐ。
+                    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+                    $stderrTask = $process.StandardError.ReadToEndAsync()
+                    if (-not $process.WaitForExit($TimeoutMilliseconds)) {
+                        try { $process.Kill() } catch {}
+                        try { [void]$process.WaitForExit(5000) } catch {}
+                        throw [System.TimeoutException]::new(
+                            "$([System.IO.Path]::GetFileName($FilePath)) が $([int]($TimeoutMilliseconds / 1000)) 秒以内に終了しませんでした。管理元PC側のプロセス終了を試みましたが、対象PC側の実行結果は不明です。")
+                    }
+                    $process.WaitForExit()
+                    return [PSCustomObject]@{
+                        ExitCode = $process.ExitCode
+                        StandardOutput = $stdoutTask.Result
+                        StandardError = $stderrTask.Result
+                    }
+                }
+                finally { $process.Dispose() }
+            }
+
+            $result = @{ Success = $false; Skipped = $false; Unknown = $false; UnknownReason = ""; SkipReason = ""; Error = "" }
 
             # WOL 以外: オフライン PC はスキップ
             if ($Action -ne "WOL") {
@@ -1391,8 +1426,8 @@ function Invoke-SeatAction {
                     "Shutdown" {
                         $argList = '/s /m \\{0} /f /t 0 /c "Remote shutdown"' -f $pc.IP
                         $shutdownExe = Join-Path $env:SystemRoot 'System32\shutdown.exe'
-                        $proc = Start-Process -FilePath $shutdownExe -ArgumentList $argList -WindowStyle Hidden -PassThru -Wait
-                        if ($proc.ExitCode -ne 0) { throw "shutdown.exe 終了コード $($proc.ExitCode)" }
+                        $commandResult = Invoke-ExternalCommandWithTimeout -FilePath $shutdownExe -Arguments $argList -TimeoutMilliseconds 60000
+                        if ($commandResult.ExitCode -ne 0) { throw "shutdown.exe 終了コード $($commandResult.ExitCode): $($commandResult.StandardError.Trim())" }
                         Write-RsLog "[Shutdown] $($pc.Name) ($($pc.IP)) 要求送信 (終了コード 0)"
                     }
 
@@ -1400,8 +1435,8 @@ function Invoke-SeatAction {
                     "Restart" {
                         $argList = '/r /m \\{0} /f /t 0 /c "Remote restart"' -f $pc.IP
                         $shutdownExe = Join-Path $env:SystemRoot 'System32\shutdown.exe'
-                        $proc = Start-Process -FilePath $shutdownExe -ArgumentList $argList -WindowStyle Hidden -PassThru -Wait
-                        if ($proc.ExitCode -ne 0) { throw "shutdown.exe 終了コード $($proc.ExitCode)" }
+                        $commandResult = Invoke-ExternalCommandWithTimeout -FilePath $shutdownExe -Arguments $argList -TimeoutMilliseconds 60000
+                        if ($commandResult.ExitCode -ne 0) { throw "shutdown.exe 終了コード $($commandResult.ExitCode): $($commandResult.StandardError.Trim())" }
                         Write-RsLog "[Restart] $($pc.Name) ($($pc.IP)) 要求送信 (終了コード 0)"
                     }
 
@@ -1411,17 +1446,18 @@ function Invoke-SeatAction {
                         $escapedMessage = $MsgText.Replace('\', '\\').Replace('"', '\"')
                         $argList = '/server:{0} * "{1}"' -f $pc.IP, $escapedMessage
                         $msgExe = Join-Path $env:SystemRoot 'System32\msg.exe'
-                        $proc = Start-Process -FilePath $msgExe -ArgumentList $argList -WindowStyle Hidden -PassThru -Wait
-                        if ($proc.ExitCode -ne 0) { throw "msg.exe 終了コード $($proc.ExitCode)" }
+                        $commandResult = Invoke-ExternalCommandWithTimeout -FilePath $msgExe -Arguments $argList -TimeoutMilliseconds 60000
+                        if ($commandResult.ExitCode -ne 0) { throw "msg.exe 終了コード $($commandResult.ExitCode): $($commandResult.StandardError.Trim())" }
                         Write-RsLog "[Message] $($pc.Name) 送信 (本文 $($MsgText.Length) 文字)"
                     }
 
                     # --- SignOut ---
                     "SignOut" {
                         $queryExe = Join-Path $env:SystemRoot 'System32\query.exe'
-                        $qOut = & $queryExe session /server:$($pc.IP) 2>&1
-                        $queryExitCode = $LASTEXITCODE
-                        if ($queryExitCode -ne 0) { throw "query.exe 終了コード $queryExitCode : $($qOut -join ' ')" }
+                        $queryResult = Invoke-ExternalCommandWithTimeout -FilePath $queryExe -Arguments "session /server:$($pc.IP)" -TimeoutMilliseconds 30000
+                        $queryExitCode = $queryResult.ExitCode
+                        $qOut = @($queryResult.StandardOutput -split "`r?`n")
+                        if ($queryExitCode -ne 0) { throw "query.exe 終了コード $queryExitCode : $($queryResult.StandardError.Trim())" }
                         $sessionIds = @($qOut | ForEach-Object {
                             $line = [string]$_
                             if ($line -match '^\s*>?\S+\s+.*\s+(\d+)\s+\S+\s*$') { $Matches[1] }
@@ -1432,16 +1468,26 @@ function Invoke-SeatAction {
                             $result.SkipReason = "$($pc.Name) (セッションなし)"
                             return $result
                         }
+                        $signOutTimer = [System.Diagnostics.Stopwatch]::StartNew()
                         $successfulSessionIds = @()
                         $failedSessionResults = @()
                         foreach ($sid in $sessionIds) {
+                            $remainingMilliseconds = 120000 - [int]$signOutTimer.ElapsedMilliseconds
+                            if ($remainingMilliseconds -le 0) {
+                                throw [System.TimeoutException]::new("SignOut全体の120秒上限に達しました。未処理セッション: $sid")
+                            }
+                            $sessionTimeout = [Math]::Min(30000, $remainingMilliseconds)
                             try {
-                                $proc = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\logoff.exe') -ArgumentList "$sid /server:$($pc.IP)" -WindowStyle Hidden -PassThru -Wait
-                                if ($proc.ExitCode -eq 0) { $successfulSessionIds += $sid }
-                                else { $failedSessionResults += "$sid (終了コード $($proc.ExitCode))" }
+                                $logoffResult = Invoke-ExternalCommandWithTimeout -FilePath (Join-Path $env:SystemRoot 'System32\logoff.exe') -Arguments "$sid /server:$($pc.IP)" -TimeoutMilliseconds $sessionTimeout
+                                if ($logoffResult.ExitCode -eq 0) { $successfulSessionIds += $sid }
+                                else { $failedSessionResults += "$sid (終了コード $($logoffResult.ExitCode))" }
+                            }
+                            catch [System.TimeoutException] {
+                                throw [System.TimeoutException]::new("セッション $sid のログオフがタイムアウトしました。成功済みセッション: $($successfulSessionIds -join ', '); $($_.Exception.Message)")
                             }
                             catch { $failedSessionResults += "$sid ($($_.Exception.Message))" }
                         }
+                        $signOutTimer.Stop()
                         if ($failedSessionResults.Count -gt 0) {
                             throw "サインアウトに失敗したセッション: $($failedSessionResults -join ', '); 成功済み: $($successfulSessionIds -join ', ')"
                         }
@@ -1450,6 +1496,11 @@ function Invoke-SeatAction {
 
                 }
                 $result.Success = $true
+            }
+            catch [System.TimeoutException] {
+                $result.Unknown = $true
+                $result.UnknownReason = "$($pc.Name) : $($_.Exception.Message)"
+                Write-RsLog "[$Action] $($pc.Name) 結果不明: $($_.Exception.Message)" "WARN"
             }
             catch [System.Management.Automation.PipelineStoppedException] {
                 $result.Error = "$($pc.Name) : PipelineStoppedException"
@@ -1467,6 +1518,7 @@ function Invoke-SeatAction {
         # -------------------------------------------------------
         $errors       = New-Object System.Collections.ArrayList
         $skipped      = New-Object System.Collections.ArrayList
+        $unknown      = New-Object System.Collections.ArrayList
         $successCount = 0
 
         # 並列数を 1以上・ターゲット数以下に丸める(誤った定数を指定しても安全)
@@ -1501,6 +1553,8 @@ function Invoke-SeatAction {
 
                     if ($null -eq $item) {
                         [void]$errors.Add("集計エラー: ジョブが結果を返しませんでした")
+                    } elseif ($item.Unknown) {
+                        [void]$unknown.Add($item.UnknownReason)
                     } elseif ($item.Skipped) {
                         [void]$skipped.Add($item.SkipReason)
                     } elseif ($item.Success) {
@@ -1529,6 +1583,7 @@ function Invoke-SeatAction {
             SuccessCount = $successCount
             Errors       = @($errors)
             Skipped      = @($skipped)
+            Unknown      = @($unknown)
         }
     }
 
@@ -1565,6 +1620,7 @@ function Invoke-SeatAction {
 
             $errors  = @($data.Errors)
             $skipped = @($data.Skipped)
+            $unknown = @($data.Unknown)
             $completionMeaning = switch ($data.Action) {
                 "WOL"      { "マジックパケットの送信処理が正常終了しました。対象PCの起動は確認していません。" }
                 "Shutdown" { "shutdown.exe が終了コード 0 で終了し、シャットダウン要求処理が正常終了しました。対象PCの電源OFFは確認していません。" }
@@ -1575,6 +1631,7 @@ function Invoke-SeatAction {
             }
             $msg = "$label の処理結果" + [Environment]::NewLine +
                 "成功: $($data.SuccessCount) / 対象: $($data.TargetCount) 台" +
+                "`n結果不明: $($unknown.Count) 台" +
                 [Environment]::NewLine + $completionMeaning
 
             if ($skipped.Count -gt 0) {
@@ -1585,6 +1642,13 @@ function Invoke-SeatAction {
             [System.Windows.Forms.MessageBox]::Show($msg, "コマンド処理結果",
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+
+            if ($unknown.Count -gt 0) {
+                $unknownText = "以下のPCは結果不明です。対象PCの状態を確認するまで同じ操作を再実行しないでください:`n`n" + ($unknown -join "`n")
+                [System.Windows.Forms.MessageBox]::Show($unknownText, "結果不明",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+            }
 
             if ($errors.Count -gt 0) {
                 $errText = "以下のPCで失敗しました:`n`n" + ($errors -join "`n")
@@ -1597,8 +1661,7 @@ function Invoke-SeatAction {
         Reset-ActionState
         $pingTimer.Start()
         Write-Log "起動エラー: $_" -Level ERROR
-        [System.Windows.Forms.MessageBox]::Show(
-            "処理の起動に失敗しました。`n$_",
+        [System.Windows.Forms.MessageBox]::Show(            "処理の起動に失敗しました。`n$_",
             "起動エラー",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
@@ -1997,8 +2060,7 @@ $Script:EditModeButton = New-CtrlButton -Text "[構成編集] 終了" `
 $Script:EditModeButton.Add_Click({
     if (Set-EditMode -Enable $false) {
         $editPanel.Visible = $false
-        $operationPanel.Visible = $true
-        $btnSelectAll.Visible = $true
+        $operationPanel.Visible = $true        $btnSelectAll.Visible = $true
         $btnClearAll.Visible = $true
         $btnPing.Visible = $true
     }
@@ -2397,8 +2459,7 @@ $form.Add_KeyDown({
     param($sender, $e)
     if ($Script:EditMode -and
         $e.Control -and
-        $e.KeyCode -eq [System.Windows.Forms.Keys]::Z) {
-        $e.Handled = $true
+        $e.KeyCode -eq [System.Windows.Forms.Keys]::Z) {        $e.Handled = $true
         Invoke-Undo
     }
 })
