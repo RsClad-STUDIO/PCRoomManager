@@ -1422,6 +1422,39 @@ function Invoke-SeatAction {
                 finally { $process.Dispose() }
             }
 
+            # Windowsのコマンドライン規則に従い、1引数を引用符付きでエスケープする。
+            # バックスラッシュは引用符の直前・引数末尾にある場合だけ追加で二重化する。
+            function ConvertTo-WindowsQuotedArgument {
+                param([AllowNull()][string]$Value)
+                $builder = New-Object System.Text.StringBuilder
+                [void]$builder.Append([char]34)
+                $backslashCount = 0
+                foreach ($character in ([string]$Value).ToCharArray()) {
+                    if ($character -eq [char]92) {
+                        $backslashCount++
+                        continue
+                    }
+                    if ($character -eq [char]34) {
+                        for ($i = 0; $i -lt ($backslashCount * 2 + 1); $i++) {
+                            [void]$builder.Append([char]92)
+                        }
+                        [void]$builder.Append([char]34)
+                        $backslashCount = 0
+                        continue
+                    }
+                    for ($i = 0; $i -lt $backslashCount; $i++) {
+                        [void]$builder.Append([char]92)
+                    }
+                    $backslashCount = 0
+                    [void]$builder.Append($character)
+                }
+                for ($i = 0; $i -lt ($backslashCount * 2); $i++) {
+                    [void]$builder.Append([char]92)
+                }
+                [void]$builder.Append([char]34)
+                return $builder.ToString()
+            }
+
             $result = @{
                 Success = $false; Skipped = $false; Unknown = $false
                 UnknownReason = ""; SkipReason = ""; Error = ""
@@ -1520,9 +1553,8 @@ function Invoke-SeatAction {
 
                     # --- Message ---
                     "Message" {
-                        # Windowsの引数解析に合わせ、本文中のバックスラッシュと引用符をエスケープする。
-                        $escapedMessage = $MsgText.Replace('\', '\\').Replace('"', '\"')
-                        $argList = '/server:{0} * "{1}"' -f $pc.IP, $escapedMessage
+                        $quotedMessage = ConvertTo-WindowsQuotedArgument -Value $MsgText
+                        $argList = '/server:{0} * {1}' -f $pc.IP, $quotedMessage
                         $msgExe = Join-Path $env:SystemRoot 'System32\msg.exe'
                         $commandResult = Invoke-ExternalCommandWithTimeout -FilePath $msgExe -Arguments $argList -TimeoutMilliseconds 60000
                         if ($commandResult.ExitCode -ne 0) { throw "msg.exe 終了コード $($commandResult.ExitCode): $($commandResult.StandardError.Trim())" }
