@@ -2141,10 +2141,6 @@ $btnPing = New-CtrlButton -Text "[P] Ping更新" -X ($Script:CONST.WINDOW_WIDTH 
 $btnPing.Add_Click({
     Write-Log "手動Ping更新"
     Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
-        $allBtns    = @($Script:SeatButtons)
-        $onlineBtns = @($allBtns | Where-Object { $_.Tag.Online -eq $true })
-        $online     = $onlineBtns.Count
-        $offline    = $allBtns.Count - $online
         $Script:PingHasCompleted = $true
         $Script:PingLastCheckedAt = Get-Date
         Set-ConnectionStatus
@@ -2603,13 +2599,9 @@ $pingTimer.Add_Tick({
         # Update-PingStatus は非同期のため、呼び出し直後に集計すると
         # まだ反映されていない古い Online 状態を表示してしまうため。
         Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
-            $allBtns    = @($Script:SeatButtons)
-            $onlineBtns = @($allBtns | Where-Object { $_.Tag.Online -eq $true })
-            $online     = $onlineBtns.Count
-            $offline    = $allBtns.Count - $online
             $Script:PingHasCompleted = $true
-        $Script:PingLastCheckedAt = Get-Date
-        Set-ConnectionStatus
+            $Script:PingLastCheckedAt = Get-Date
+            Set-ConnectionStatus
         }
     }
     catch {
