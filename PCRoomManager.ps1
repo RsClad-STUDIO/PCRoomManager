@@ -86,8 +86,8 @@ $Script:COLOR = @{
 # =====================================================================
 # スクリプトスコープ変数
 # =====================================================================
-$Script:ScriptDir      = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Script:AppScriptPath  = $MyInvocation.MyCommand.Path
+$Script:AppScriptPath  = $PSCommandPath
+$Script:ScriptDir      = Split-Path -Parent $Script:AppScriptPath
 $Script:UpdateCheckWorker = $null
 $Script:UpdateDownloadWorker = $null
 $Script:LogDir         = Join-Path (Split-Path -Parent $Script:ScriptDir) $Script:CONST.LOG_DIR
@@ -2605,13 +2605,18 @@ function Start-ReleaseUpdateCheck {
     if ($Script:UpdateCheckWorker -or $Script:AppClosing) { return }
     $worker = New-Object System.ComponentModel.BackgroundWorker
     $Script:UpdateCheckWorker = $worker
+    # BackgroundWorkerの別スレッドへ必要な値を明示的に渡す。
+    $workerArguments = @{
+        ReleaseApiUrl = [string]$Script:CONST.RELEASE_API_URL
+        CurrentVersion = [string]$Script:CONST.APP_VERSION
+    }
     $worker.add_DoWork({
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
         param($eventSource, $e)
         $null = $eventSource
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            $request = [Net.HttpWebRequest]::Create($Script:CONST.RELEASE_API_URL)
+            $request = [Net.HttpWebRequest]::Create([string]$e.Argument.ReleaseApiUrl)
             $request.Method = "GET"
             $request.UserAgent = "PCRoomManager"
             $request.Accept = "application/vnd.github+json"
@@ -2635,7 +2640,7 @@ function Start-ReleaseUpdateCheck {
             }
             $latestVersionText = $Matches.Version
             $latestVersion = [version]$latestVersionText
-            $currentText = [string]$Script:CONST.APP_VERSION
+            $currentText = [string]$e.Argument.CurrentVersion
             if ($currentText -notmatch '^(?<Version>\d+\.\d+\.\d+)') {
                 $e.Result = @{ Available = $false; Error = "Current application version is invalid." }
                 return
@@ -2699,7 +2704,7 @@ function Start-ReleaseUpdateCheck {
         }
         Start-ReleaseUpdateDownload -Release $result
     })
-    $worker.RunWorkerAsync()
+    $worker.RunWorkerAsync($workerArguments)
 }
 
 function Start-ReleaseUpdateDownload {
