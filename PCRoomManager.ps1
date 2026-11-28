@@ -92,6 +92,7 @@ $Script:ConfigPath     = Join-Path $Script:ScriptDir $Script:CONST.CONFIG_FILENA
 $Script:SelectedSeats  = New-Object System.Collections.Generic.List[System.Windows.Forms.Button]
 $Script:SeatButtons    = @()
 $Script:PingRunning    = $false
+$Script:AppClosing     = $false
 $Script:ActiveModeEnd  = [datetime]::MinValue
 $Script:ActionRunning  = $false
 $Script:CloseWaitTimer = $null
@@ -872,6 +873,9 @@ function Update-PingStatus {
             $resultArr = $capturedPs.EndInvoke($capturedHandle)
             $results   = $resultArr[0]
 
+            # 終了処理が始まっている場合、解放済みUIへの結果反映を行わない。
+            if ($Script:AppClosing) { return }
+
             if ($null -eq $results) {
                 Write-Log "Update-PingStatus: Ping結果が空でした" -Level WARN
                 return
@@ -906,7 +910,7 @@ function Update-PingStatus {
             $Script:PingRunning = $false
             # Ping結果が確定した後にコールバックを実行する
             # (非同期処理のため、呼び出し直後の集計は古い値を表示してしまうバグの修正)
-            if ($capturedOnFin) {
+            if (-not $Script:AppClosing -and $capturedOnFin) {
                 try { & $capturedOnFin } catch { Write-Log "OnFinished コールバックエラー: $_" -Level DEBUG }
             }
         }
@@ -2611,10 +2615,12 @@ $form.Add_Shown({
 
 $form.Add_FormClosing({
     param($sender, $e)
-    if ($Script:PingRunning -or $Script:ActionRunning) {
+    # 定期Pingはバックグラウンド監視であり、終了を妨げる対象にしない。
+    # リモート操作だけは実行結果の不確定化を避けるため、従来どおり完了を待つ。
+    if ($Script:ActionRunning) {
         $e.Cancel = $true
         if (-not $Script:CloseWaitTimer) {
-            Write-Log "終了要求を保留: 実行中の処理を最大30秒待機します" -Level WARN
+            Write-Log "終了要求を保留: リモート操作の完了を最大30秒待機します" -Level WARN
             $Script:CloseWaitTimer = New-Object System.Windows.Forms.Timer
             $Script:CloseWaitTimer.Interval = 30000
             $Script:CloseWaitTimer.Add_Tick({
@@ -2638,13 +2644,13 @@ $form.Add_FormClosing({
             })
             $Script:CloseWaitTimer.Start()
             [System.Windows.Forms.MessageBox]::Show(
-                "Ping監視またはリモート操作が実行中です。最大30秒待機します。処理が完了しない場合は、強制終了するか選択できます。",
+                "リモート操作が実行中です。最大30秒待機します。処理が完了しない場合は、強制終了するか選択できます。",
                 "処理中",
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
         } else {
             [System.Windows.Forms.MessageBox]::Show(
-                "処理の完了を待機中です。30秒経過後に、強制終了するか確認します。",
+                "リモート操作の完了を待機中です。30秒経過後に、強制終了するか確認します。",
                 "処理中",
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
@@ -2696,6 +2702,8 @@ $form.Add_FormClosing({
             if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch {} }
         }
     }
+    # 終了確定後はPing結果をUIへ反映させない。
+    $Script:AppClosing = $true
     $pingTimer.Stop()
     $pingTimer.Dispose()
     if ($Script:ToolTip) { try { $Script:ToolTip.Dispose() } catch {} }
