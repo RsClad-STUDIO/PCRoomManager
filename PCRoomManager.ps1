@@ -1236,6 +1236,23 @@ function Invoke-SeatAction {
         return
     }
 
+    # 5つのPC操作コマンドは、PCの種別に関係なく実行前に共通確認を表示する。
+    $actionNames = @{
+        WOL      = "電源ON (WOL)"
+        Shutdown = "シャットダウン"
+        Restart  = "再起動"
+        Message  = "メッセージ送信"
+        SignOut  = "サインアウト"
+    }
+    $targetNames = ($Script:SelectedSeats | ForEach-Object { $_.Tag.Name }) -join ", "
+    $confirmMessage = "$($actionNames[$Action])を実行します。`n`n対象PC: $targetNames`n`n続行しますか？"
+    $confirmAnswer = [System.Windows.Forms.MessageBox]::Show(
+        $confirmMessage,
+        "操作実行の確認",
+        [System.Windows.Forms.MessageBoxButtons]::YesNo,
+        [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($confirmAnswer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+
     # 先生用PCが含まれる場合は確認ダイアログを表示
     $protectedActions = @("WOL", "Shutdown", "Restart", "Message", "SignOut")
     if ($protectedActions -contains $Action) {
