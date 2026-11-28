@@ -2704,7 +2704,7 @@ $form.Add_FormClosing({
                 $Script:CloseWaitTimer.Stop()
                 $Script:CloseWaitTimer.Dispose()
                 $Script:CloseWaitTimer = $null
-                if ($Script:PingRunning -or $Script:ActionRunning) {
+                if ($Script:ActionRunning) {
                     $answer = [System.Windows.Forms.MessageBox]::Show(
                         "30秒経過しましたが、処理が完了していません。強制終了すると、リモートPC側で操作が実行済みか確認できなくなる場合があります。強制終了しますか？",
                         "処理タイムアウト",
