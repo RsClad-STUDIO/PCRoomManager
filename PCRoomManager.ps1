@@ -1115,7 +1115,6 @@ function Start-AsyncWork {
         座席アクション(WOL/Shutdown等)専用の副作用は Start-AsyncAction 側で行う。
     .PARAMETER WorkScript
         Runspace で実行するスクリプトブロック。
-    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
         param($WorkArgs, $LogPath) を受け取り、結果オブジェクトを return すること。
     .PARAMETER WorkArgs
         WorkScript に渡す引数(ハッシュテーブル推奨)。
@@ -1127,6 +1126,7 @@ function Start-AsyncWork {
     .PARAMETER TagName
         ログ出力時に処理を識別するための任意ラベル(例: "PCInfo", "ProcessList")。
     #>
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部Runspace実行ヘルパーです。ShouldProcessの確認はUI側の操作開始処理で行うため、ここでは適用しません。')]
     param(
         [scriptblock]$WorkScript,
         [object]$WorkArgs,
@@ -2602,6 +2602,8 @@ $form.Controls.Add($statusStrip)
 # GitHub Releases オンライン更新
 # -----------------------------------------------------------------
 function Start-ReleaseUpdateCheck {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。更新確認は起動後のバックグラウンド処理であり、ユーザーへの更新確認は完了コールバックで行うため、ShouldProcessは適用しません。')]
+    param()
     if ($Script:UpdateCheckWorker -or $Script:AppClosing) { return }
     $worker = New-Object System.ComponentModel.BackgroundWorker
     $Script:UpdateCheckWorker = $worker
@@ -2611,7 +2613,6 @@ function Start-ReleaseUpdateCheck {
         CurrentVersion = [string]$Script:CONST.APP_VERSION
     }
     $worker.add_DoWork({
-    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
         param($eventSource, $e)
         $null = $eventSource
         try {
