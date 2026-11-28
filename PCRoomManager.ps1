@@ -853,15 +853,15 @@ function Update-PingStatus {
     # Runspace 起動(既存 Start-AsyncAction と同じパターンだが
     # 完了時コールバックは PingRunning フラグの解除のみ担当する専用実装)
     # ------------------------------------------------------------------
-    $rs = [runspacefactory]::CreateRunspace()
-    $rs.ApartmentState = "STA"
-    $rs.ThreadOptions  = "ReuseThread"
-
+    $rs = $null
     try {
+        $rs = [runspacefactory]::CreateRunspace()
+        $rs.ApartmentState = "STA"
+        $rs.ThreadOptions  = "ReuseThread"
         $rs.Open()
     } catch {
-        Write-Log "Update-PingStatus: Runspace起動失敗: $_" -Level ERROR
-        try { $rs.Dispose() } catch {}
+        Write-Log "Update-PingStatus: Runspace初期化または起動失敗: $_" -Level ERROR
+        if ($rs) { try { $rs.Close(); $rs.Dispose() } catch {} }
         $Script:PingRunning = $false
         if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。ログを確認してください。" }
         return
