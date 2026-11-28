@@ -94,6 +94,7 @@ $Script:SeatButtons    = @()
 $Script:PingRunning    = $false
 $Script:ActiveModeEnd  = [datetime]::MinValue
 $Script:ActionRunning  = $false
+$Script:CloseWaitTimer = $null
 $Script:TeacherPCs     = @()   # config.jsonで管理する先生用PC一覧
 $Script:SelfTeacherPCs = @()   # 自PCとして常時保護するPC一覧
 $Script:ProtectEnabled = $true # 設定された先生用PCの保護フラグ
@@ -2368,13 +2369,48 @@ $form.Add_Shown({
 $form.Add_FormClosing({
     param($sender, $e)
     if ($Script:PingRunning -or $Script:ActionRunning) {
-        [System.Windows.Forms.MessageBox]::Show(
-            "Ping監視またはリモート操作が実行中です。処理が完了してから終了してください。",
-            "処理中",
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
         $e.Cancel = $true
+        if (-not $Script:CloseWaitTimer) {
+            Write-Log "終了要求を保留: 実行中の処理を最大30秒待機します" -Level WARN
+            $Script:CloseWaitTimer = New-Object System.Windows.Forms.Timer
+            $Script:CloseWaitTimer.Interval = 30000
+            $Script:CloseWaitTimer.Add_Tick({
+                $Script:CloseWaitTimer.Stop()
+                $Script:CloseWaitTimer.Dispose()
+                $Script:CloseWaitTimer = $null
+                if ($Script:PingRunning -or $Script:ActionRunning) {
+                    $answer = [System.Windows.Forms.MessageBox]::Show(
+                        "30秒経過しましたが、処理が完了していません。強制終了すると、リモートPC側で操作が実行済みか確認できなくなる場合があります。強制終了しますか？",
+                        "処理タイムアウト",
+                        [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                        [System.Windows.Forms.MessageBoxIcon]::Warning)
+                    if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        Write-Log "処理待機タイムアウト後、ユーザー選択によりアプリを強制終了" -Level ERROR
+                        [System.Environment]::Exit(1)
+                    }
+                    Write-Log "強制終了をキャンセル。実行中処理の完了を引き続き待機"
+                } else {
+                    Write-Log "終了待機中に実行中処理が完了"
+                }
+            })
+            $Script:CloseWaitTimer.Start()
+            [System.Windows.Forms.MessageBox]::Show(
+                "Ping監視またはリモート操作が実行中です。最大30秒待機します。処理が完了しない場合は、強制終了するか選択できます。",
+                "処理中",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        } else {
+            [System.Windows.Forms.MessageBox]::Show(
+                "処理の完了を待機中です。30秒経過後に、強制終了するか確認します。",
+                "処理中",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        }
         return
+    }
+    if ($Script:CloseWaitTimer) {
+        try { $Script:CloseWaitTimer.Stop(); $Script:CloseWaitTimer.Dispose() } catch {}
+        $Script:CloseWaitTimer = $null
     }
     if ($Script:EditMode) {
         $outOfBounds = @($Script:SeatButtons | Where-Object {
