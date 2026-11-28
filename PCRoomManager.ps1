@@ -875,8 +875,12 @@ function Update-PingStatus {
                 if (-not $results.ContainsKey($pc.IP)) { continue }
                 $info = $results[$pc.IP]
 
-                $pc.Online       = $info.Online
-                $pc.Detection    = $info.Detection
+                $pc.Online = $info.Online
+                if ($pc -is [System.Collections.IDictionary]) {
+                    $pc['Detection'] = $info.Detection
+                } else {
+                    $pc | Add-Member -MemberType NoteProperty -Name Detection -Value $info.Detection -Force
+                }
 
                 if ($btn.IsHandleCreated) {
                     Set-SeatOnlineState -Button $btn -Online $info.Online
