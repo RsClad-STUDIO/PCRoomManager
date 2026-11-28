@@ -608,8 +608,10 @@ function Get-SeatButtonText {
 # =====================================================================
 function Get-SeatTooltip {
     param([System.Windows.Forms.Button]$Button)
-    $pc     = $Button.Tag
-    $status = if ($pc.Online) { "Online" } else { "Offline" }
+    $pc = $Button.Tag
+    $status = if ($pc.Online) {
+        if ($pc.Detection -eq 'ARP') { "Online (ARP)" } else { "Online (Ping)" }
+    } else { "Offline" }
     return @"
 $($pc.Name)
 IP  : $($pc.IP)
@@ -750,9 +752,13 @@ function Update-PingStatus {
         }
 
         # --- 結果集計 ---
+        # Ping応答がない場合のみ、ARP近隣情報を補助的に確認する。
+        # Get-NetNeighborが未対応・実行不可・情報なしの場合は従来どおりOfflineとし、
+        # 補助判定の失敗で監視全体を停止させない。
         $results = @{}
         foreach ($pc in $Targets) {
             $online = $false
+            $detection = 'None'
             try {
                 if ($taskByIp.ContainsKey($pc.IP)) {
                     $task = $taskByIp[$pc.IP]
@@ -762,8 +768,30 @@ function Update-PingStatus {
                 }
             } catch { $online = $false }
 
+            if ($online) {
+                $detection = 'Ping'
+            } else {
+                try {
+                    $neighborCommand = Get-Command Get-NetNeighbor -ErrorAction SilentlyContinue
+                    if ($neighborCommand) {
+                        $neighbors = @(Get-NetNeighbor -IPAddress $pc.IP -ErrorAction Stop)
+                        $reachableNeighbor = @($neighbors | Where-Object {
+                            ([string]$_.State -eq 'Reachable') -and
+                            ([string]$_.LinkLayerAddress -notmatch '^00([-:]00){5}$')
+                        } | Select-Object -First 1)
+                        if ($reachableNeighbor.Count -gt 0) {
+                            $online = $true
+                            $detection = 'ARP'
+                        }
+                    }
+                } catch {
+                    Write-RsLog "ARP補助判定を利用できません $($pc.IP): $_" "DEBUG"
+                }
+            }
+
             $results[$pc.IP] = @{
                 Online = $online
+                Detection = $detection
             }
         }
 
@@ -848,6 +876,7 @@ function Update-PingStatus {
                 $info = $results[$pc.IP]
 
                 $pc.Online       = $info.Online
+                $pc.Detection    = $info.Detection
 
                 if ($btn.IsHandleCreated) {
                     Set-SeatOnlineState -Button $btn -Online $info.Online
