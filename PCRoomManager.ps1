@@ -219,10 +219,12 @@ function Resolve-UnknownActionContext {
         [Parameter(Mandatory=$true)][object]$Context,
         [AllowNull()][object]$Result
     )
+    # 結果オブジェクト自体を回収できない場合は、全対象PCを結果不明のまま維持する。
+    if ($null -eq $Result) { return }
     $remaining = @($Script:UnknownActionTargets | Where-Object { $_.ContextId -ne $Context.Id })
     $Script:UnknownActionTargets.Clear()
     foreach ($entry in $remaining) { [void]$Script:UnknownActionTargets.Add($entry) }
-    if ($null -eq $Result -or $null -eq $Result.Unknown) { return }
+    if ($null -eq $Result.Unknown) { return }
     foreach ($target in $Context.Targets) {
         $unknownEntry = @($Result.Unknown | Where-Object {
             ([string]$_).StartsWith("$($target.Name) :", [System.StringComparison]::OrdinalIgnoreCase)
@@ -1167,14 +1169,14 @@ function Start-AsyncWork {
         }
         catch [System.Management.Automation.PipelineStoppedException] {
             Write-Log "$capturedTag : PipelineStoppedException" -Level ERROR
-            if ($capturedError) {
+            if ($capturedError -and -not $Script:AppClosing) {
                 try { & $capturedError $_ }
                 catch { Write-Log "$capturedTag OnError 内エラー: $_" -Level ERROR }
             }
         }
         catch {
             Write-Log "$capturedTag 結果回収エラー: $_" -Level ERROR
-            if ($capturedError) {
+            if ($capturedError -and -not $Script:AppClosing) {
                 try { & $capturedError $_ }
                 catch { Write-Log "$capturedTag OnError 内エラー: $_" -Level ERROR }
             }
@@ -2862,13 +2864,13 @@ $form.Add_FormClosing({
             })
             $Script:CloseWaitTimer.Start()
             [System.Windows.Forms.MessageBox]::Show(
-                "リモート操作が実行中です。最大30秒待機します。処理が完了しない場合は、強制終了するか選択できます。",
+                "リモート操作が実行中です。最大30秒待機します。処理が完了しない場合は、応答なしとして通知します。",
                 "処理中",
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
         } else {
             [System.Windows.Forms.MessageBox]::Show(
-                "リモート操作の完了を待機中です。30秒経過後に、強制終了するか確認します。",
+                "リモート操作の完了を待機中です。30秒経過後も応答がなければ、結果不明として通知します。",
                 "処理中",
                 [System.Windows.Forms.MessageBoxButtons]::OK,
                 [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
