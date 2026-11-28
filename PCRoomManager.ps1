@@ -2426,14 +2426,14 @@ function Set-ConnectionStatus {
         return
     }
     if (-not $Script:PingHasCompleted) {
-        $Script:StatusLabel.Text = "PCの接続状態を確認しています（登録：$total台）..."
+        $Script:StatusLabel.Text = "PCの接続状態を確認しています（登録：$($total)台）..."
         return
     }
 
     $online = @($Script:SeatButtons | Where-Object { $_.Tag.Online -eq $true }).Count
     $unavailable = $total - $online
     $checkedAt = if ($Script:PingLastCheckedAt) { $Script:PingLastCheckedAt.ToString("HH:mm:ss") } else { "--:--:--" }
-    $Script:StatusLabel.Text = "接続確認済み：$online台 / 応答なし：$unavailable台 | 最終確認：$checkedAt"
+    $Script:StatusLabel.Text = "接続確認済み：$($online)台 / 応答なし：$($unavailable)台 | 最終確認：$checkedAt"
 }
 
 # =====================================================================
