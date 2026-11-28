@@ -92,6 +92,8 @@ $Script:ConfigPath     = Join-Path $Script:ScriptDir $Script:CONST.CONFIG_FILENA
 $Script:SelectedSeats  = New-Object System.Collections.Generic.List[System.Windows.Forms.Button]
 $Script:SeatButtons    = @()
 $Script:PingRunning    = $false
+$Script:PingHasCompleted = $false
+$Script:PingLastCheckedAt = $null
 $Script:AppClosing     = $false
 $Script:ActiveModeEnd  = [datetime]::MinValue
 $Script:ActionRunning  = $false
@@ -1098,8 +1100,8 @@ function Start-AsyncWork {
         if ($TagName -eq "SeatAction") {
             Reset-ActionState
             if ($pingTimer -and -not $pingTimer.IsDisposed) { $pingTimer.Start() }
-            if ($Script:StatusLabel -and -not $Script:StatusLabel.IsDisposed) {
-                try { $Script:StatusLabel.Text = "準備完了" } catch {}
+            if (-not $Script:PingHasCompleted) {
+                Set-StatusMessage "操作を開始できませんでした。ログを確認してください。"
             }
         }
         throw
@@ -1130,8 +1132,6 @@ function Start-AsyncAction {
 
     $capturedCallback = $OnComplete
     $capturedPingTmr  = $pingTimer
-    $capturedStatusLabel = $Script:StatusLabel
-
     Start-AsyncWork -TagName "SeatAction" -WorkScript $WorkScript -WorkArgs $WorkArgs `
         -OnComplete {
             param($Result)
@@ -1144,9 +1144,7 @@ function Start-AsyncAction {
                 if ($capturedPingTmr -and -not $capturedPingTmr.IsDisposed) {
                     $capturedPingTmr.Start()
                 }
-                if ($capturedStatusLabel -and -not $capturedStatusLabel.IsDisposed) {
-                    try { $capturedStatusLabel.Text = "準備完了" } catch {}
-                }
+                Set-ConnectionStatus
             }
         }.GetNewClosure() `
         -OnError {
@@ -1162,9 +1160,7 @@ function Start-AsyncAction {
             if ($capturedPingTmr -and -not $capturedPingTmr.IsDisposed) {
                 $capturedPingTmr.Start()
             }
-            if ($capturedStatusLabel -and -not $capturedStatusLabel.IsDisposed) {
-                try { $capturedStatusLabel.Text = "準備完了" } catch {}
-            }
+            Set-StatusMessage "操作結果を取得できませんでした。ログを確認してください。"
         }.GetNewClosure()
 }
 
@@ -1249,7 +1245,7 @@ function Invoke-SeatAction {
         Message  = "メッセージ送信"
         SignOut  = "サインアウト"
     }[$Action]
-    $Script:StatusLabel.Text = "$actionLabel 実行中..."
+    $Script:StatusLabel.Text = "$actionLabel を実行しています（対象：$($targets.Count)台）..."
 
     # ------------------------------------------------------------------
     # Runspace スクリプトブロック
@@ -1867,7 +1863,7 @@ function Set-EditMode {
         }
         $Script:UndoButton.Visible = $true
         $Script:AddPcButton.Visible = $true
-        $Script:StatusLabel.Text = "構成編集モード: ボタンをドラッグして移動 | Ctrl+Z で元に戻す | 終了ボタンで自動保存"
+        $Script:StatusLabel.Text = "配置編集モード：PCをドラッグして移動 | Ctrl+Z：元に戻す"
         $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::Sizable
         return $true
     }
@@ -1887,8 +1883,8 @@ function Set-EditMode {
     }
     $saveResult = Save-PcListLayout
     if ($saveResult.Status -ne 'Success') {
-        if ($saveResult.Status -eq 'Partial') { $Script:StatusLabel.Text = "PC一覧は保存済みですが、設定の保存に失敗しました。修正後に再試行してください。" }
-        else { $Script:StatusLabel.Text = "保存されていません。編集を継続できます。" }
+        if ($saveResult.Status -eq 'Partial') { $Script:StatusLabel.Text = "PC一覧は保存済みですが、設定は未保存です。修正して再試行してください。" }
+        else { $Script:StatusLabel.Text = "保存できませんでした。編集内容は保持されています。" }
         return $false
     }
     $Script:EditMode = $false
@@ -1902,7 +1898,7 @@ function Set-EditMode {
     }
     $Script:UndoButton.Visible = $false
     $Script:AddPcButton.Visible = $false
-    $Script:StatusLabel.Text = "レイアウトと設定を保存しました"
+    $Script:StatusLabel.Text = "PCの配置と設定を保存しました"
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
     while ($Script:UndoStack.Count -gt 0) {
         $entry = $Script:UndoStack.Pop()
@@ -2145,7 +2141,9 @@ $btnPing.Add_Click({
         $onlineBtns = @($allBtns | Where-Object { $_.Tag.Online -eq $true })
         $online     = $onlineBtns.Count
         $offline    = $allBtns.Count - $online
-        $Script:StatusLabel.Text = "Online: $online / Offline: $offline | 最終確認: $(Get-Date -Format 'HH:mm:ss')"
+        $Script:PingHasCompleted = $true
+        $Script:PingLastCheckedAt = Get-Date
+        Set-ConnectionStatus
     }
 })
 $operationPanel.Controls.Add($btnPing)
@@ -2403,9 +2401,40 @@ function Update-RightButtons {
 $statusStrip           = New-Object System.Windows.Forms.StatusStrip
 $statusStrip.SizingGrip = $false
 $Script:StatusLabel    = New-Object System.Windows.Forms.ToolStripStatusLabel
-$Script:StatusLabel.Text = "準備完了"
+$Script:StatusLabel.Text = "PCの接続状態を確認しています..."
 $statusStrip.Items.Add($Script:StatusLabel) | Out-Null
 $form.Controls.Add($statusStrip)
+
+# -----------------------------------------------------------------
+# ステータス表示の共通処理
+# -----------------------------------------------------------------
+function Set-StatusMessage {
+    param([string]$Message)
+    if ($Script:StatusLabel -and -not $Script:StatusLabel.IsDisposed -and -not $Script:AppClosing) {
+        $Script:StatusLabel.Text = $Message
+    }
+}
+
+function Set-ConnectionStatus {
+    # 操作中・編集モード中の表示を、Ping完了通知で上書きしない。
+    if ($Script:ActionRunning -or $Script:EditMode -or $Script:AppClosing) { return }
+    if (-not $Script:StatusLabel -or $Script:StatusLabel.IsDisposed) { return }
+
+    $total = @($Script:SeatButtons).Count
+    if ($total -eq 0) {
+        $Script:StatusLabel.Text = "登録PCはありません"
+        return
+    }
+    if (-not $Script:PingHasCompleted) {
+        $Script:StatusLabel.Text = "PCの接続状態を確認しています（登録：$total台）..."
+        return
+    }
+
+    $online = @($Script:SeatButtons | Where-Object { $_.Tag.Online -eq $true }).Count
+    $unavailable = $total - $online
+    $checkedAt = if ($Script:PingLastCheckedAt) { $Script:PingLastCheckedAt.ToString("HH:mm:ss") } else { "--:--:--" }
+    $Script:StatusLabel.Text = "接続確認済み：$online台 / 応答なし：$unavailable台 | 最終確認：$checkedAt"
+}
 
 # =====================================================================
 # 座席ボタン生成(追加・削除でも再利用できるよう関数化)
@@ -2561,7 +2590,6 @@ $pingTimer.Add_Tick({
             }
         }
 
-        $Script:StatusLabel.Text = "Ping確認中... $(Get-Date -Format 'HH:mm:ss')"
         if ($Script:SeatButtons.Count -eq 0) {
             Write-Log "Ping スキップ: SeatButtons が空です" -Level WARN
             return
@@ -2575,7 +2603,9 @@ $pingTimer.Add_Tick({
             $onlineBtns = @($allBtns | Where-Object { $_.Tag.Online -eq $true })
             $online     = $onlineBtns.Count
             $offline    = $allBtns.Count - $online
-            $Script:StatusLabel.Text = "Online: $online / Offline: $offline | 最終確認: $(Get-Date -Format 'HH:mm:ss')"
+            $Script:PingHasCompleted = $true
+        $Script:PingLastCheckedAt = Get-Date
+        Set-ConnectionStatus
         }
     }
     catch {
@@ -2603,12 +2633,16 @@ $form.Add_Resize({
 
 $form.Add_Shown({
     Update-RightButtons
-    Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
-        $allBtns    = @($Script:SeatButtons)
-        $onlineBtns = @($allBtns | Where-Object { $_.Tag.Online -eq $true })
-        $online     = $onlineBtns.Count
-        $offline    = $allBtns.Count - $online
-        $Script:StatusLabel.Text = "Online: $online / Offline: $offline | 最終確認: $(Get-Date -Format 'HH:mm:ss')"
+    if ($Script:SeatButtons.Count -eq 0) {
+        $Script:PingHasCompleted = $true
+        Set-ConnectionStatus
+    } else {
+        Set-ConnectionStatus
+        Update-PingStatus -SeatButtons $Script:SeatButtons -OnFinished {
+            $Script:PingHasCompleted = $true
+            $Script:PingLastCheckedAt = Get-Date
+            Set-ConnectionStatus
+        }
     }
     $pingTimer.Start()
 })
