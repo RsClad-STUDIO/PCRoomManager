@@ -128,7 +128,7 @@ $Script:WindowHeight   = $Script:CONST.WINDOW_HEIGHT
 # =====================================================================
 # ログローテーション
 # =====================================================================
-function Rotate-Logs {
+function Invoke-LogRotation {
     <#
     .SYNOPSIS
         起動時に1回のみ呼び出すログローテーション。
@@ -1569,13 +1569,13 @@ function Invoke-SeatAction {
             function Wait-RemotePingState {
                 param([string]$Address, [bool]$ExpectedOnline, [int]$TimeoutMilliseconds, [int]$ConsecutiveReplies = 2)
                 $watch = [System.Diagnostics.Stopwatch]::StartNew()
-                $matches = 0
+                $consecutiveMatches = 0
                 while ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds) {
                     $isOnline = Test-RemotePing -Address $Address -TimeoutMilliseconds $PingTimeout
                     if ($isOnline -eq $ExpectedOnline) {
-                        $matches++
-                        if ($matches -ge $ConsecutiveReplies) { return $true }
-                    } else { $matches = 0 }
+                        $consecutiveMatches++
+                        if ($consecutiveMatches -ge $ConsecutiveReplies) { return $true }
+                    } else { $consecutiveMatches = 0 }
                     if ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds) { Start-Sleep -Milliseconds 3000 }
                 }
                 return $false
@@ -2106,43 +2106,43 @@ function Set-EditMode {
 # ドラッグ&ドロップ ハンドラー(スクリプトブロック変数)
 # =====================================================================
 $Script:SeatDragStart = {
-    param($sender, $e)
+    param($eventSource, $e)
     if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-        $Script:DragButton  = $sender
+        $Script:DragButton  = $eventSource
         $Script:DragOffset  = New-Object System.Drawing.Point($e.X, $e.Y)
         # 移動前座標を走年Undo用に保持
-        $Script:DragStartX  = $sender.Tag.X
-        $Script:DragStartY  = $sender.Tag.Y
+        $Script:DragStartX  = $eventSource.Tag.X
+        $Script:DragStartY  = $eventSource.Tag.Y
     }
 }
 
 $Script:SeatDragMove = {
-    param($sender, $e)
-    if ($Script:DragButton -eq $sender -and $e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-        $newX = $sender.Location.X + $e.X - $Script:DragOffset.X
-        $newY = $sender.Location.Y + $e.Y - $Script:DragOffset.Y
+    param($eventSource, $e)
+    if ($Script:DragButton -eq $eventSource -and $e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+        $newX = $eventSource.Location.X + $e.X - $Script:DragOffset.X
+        $newY = $eventSource.Location.Y + $e.Y - $Script:DragOffset.Y
         # フォーム内に収める。Y座標の下限はコントロールバー(2行分)の高さとし、
         # 座席ボタンがコントロールバーの裏に隠れてクリックできなくなるのを防ぐ
         $minY = $Script:CONST.GRID_START_Y
-        $newX = [Math]::Max(0,    [Math]::Min($newX, $form.ClientSize.Width  - $sender.Width))
-        $newY = [Math]::Max($minY,[Math]::Min($newY, $form.ClientSize.Height - $sender.Height))
-        $sender.Location = New-Object System.Drawing.Point($newX, $newY)
+        $newX = [Math]::Max(0,    [Math]::Min($newX, $form.ClientSize.Width  - $eventSource.Width))
+        $newY = [Math]::Max($minY,[Math]::Min($newY, $form.ClientSize.Height - $eventSource.Height))
+        $eventSource.Location = New-Object System.Drawing.Point($newX, $newY)
         # Tag の座標も更新
-        $sender.Tag.X = $newX
-        $sender.Tag.Y = $newY
+        $eventSource.Tag.X = $newX
+        $eventSource.Tag.Y = $newY
     }
 }
 
 $Script:SeatDragEnd = {
-    param($sender, $e)
-    if ($Script:DragButton -eq $sender) {
+    param($eventSource, $e)
+    if ($Script:DragButton -eq $eventSource) {
         # 移動が発生した場合のみ Undo スタックに移動前後を記録
-        $newX = $sender.Tag.X
-        $newY = $sender.Tag.Y
+        $newX = $eventSource.Tag.X
+        $newY = $eventSource.Tag.Y
         if ($newX -ne $Script:DragStartX -or $newY -ne $Script:DragStartY) {
             $Script:UndoStack.Push([PSCustomObject]@{
                 Action = 'Move'
-                Button = $sender
+                Button = $eventSource
                 OldX   = $Script:DragStartX
                 OldY   = $Script:DragStartY
                 NewX   = $newX
@@ -2170,7 +2170,7 @@ if (-not $Script:InstanceMutexOwned) {
     $Script:InstanceMutex.Dispose()
     return
 }
-try { Rotate-Logs } catch {
+try { Invoke-LogRotation } catch {
     Write-Log "ログローテーションに失敗しました。アプリケーションは起動を継続します: $_" -Level WARN
 }
 Import-Config   # config.json を読み込んで先生用PCリストを設定
@@ -2604,7 +2604,7 @@ function Start-ReleaseUpdateCheck {
     $worker = New-Object System.ComponentModel.BackgroundWorker
     $Script:UpdateCheckWorker = $worker
     $worker.add_DoWork({
-        param($sender, $e)
+        param($eventSource, $e)
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             $request = [Net.HttpWebRequest]::Create($Script:CONST.RELEASE_API_URL)
@@ -2662,8 +2662,8 @@ function Start-ReleaseUpdateCheck {
         }
     })
     $worker.add_RunWorkerCompleted({
-        param($sender, $e)
-        $sender.Dispose()
+        param($eventSource, $e)
+        $eventSource.Dispose()
         $Script:UpdateCheckWorker = $null
         if ($Script:AppClosing -or $e.Error -or $e.Cancelled) { return }
         $result = $e.Result
@@ -2705,7 +2705,7 @@ function Start-ReleaseUpdateDownload {
     $Script:UpdateDownloadWorker = $worker
     Set-StatusMessage "アプリケーション更新をダウンロードしています..."
     $worker.add_DoWork({
-        param($sender, $e)
+        param($eventSource, $e)
         $info = $e.Argument
         $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
         try {
@@ -2762,8 +2762,8 @@ function Start-ReleaseUpdateDownload {
         }
     })
     $worker.add_RunWorkerCompleted({
-        param($sender,$e)
-        $sender.Dispose()
+        param($eventSource,$e)
+        $eventSource.Dispose()
         $Script:UpdateDownloadWorker = $null
         if ($e.Error) {
             Write-Log "更新ダウンロードに失敗: $($e.Error.Exception.Message)" -Level ERROR
@@ -2859,32 +2859,32 @@ function New-SeatButton {
 
     # 左クリック: 選択 / 解除(編集モード中は無視)
     $seat.Add_Click({
-        param($sender, $e)
+        param($eventSource, $e)
         if ($Script:EditMode) { return }
-        if ($Script:SelectedSeats.Contains($sender)) {
-            [void]$Script:SelectedSeats.Remove($sender)
-            Reset-SeatButton -Button $sender
+        if ($Script:SelectedSeats.Contains($eventSource)) {
+            [void]$Script:SelectedSeats.Remove($eventSource)
+            Reset-SeatButton -Button $eventSource
         } else {
-            $Script:SelectedSeats.Add($sender)
-            $sender.BackColor = $Script:COLOR.SELECTED
-            $sender.ForeColor = $Script:COLOR.TEXT_NORMAL
-            $sender.Text = Get-SeatButtonText -Button $sender -Selected $true -Online $sender.Tag.Online
+            $Script:SelectedSeats.Add($eventSource)
+            $eventSource.BackColor = $Script:COLOR.SELECTED
+            $eventSource.ForeColor = $Script:COLOR.TEXT_NORMAL
+            $eventSource.Text = Get-SeatButtonText -Button $eventSource -Selected $true -Online $eventSource.Tag.Online
         }
     })
 
     # 右クリック: 編集モード中のみコンテキストメニューを表示(MouseDownで検出)
     $seat.Add_MouseDown({
-        param($sender, $e)
+        param($eventSource, $e)
         if (-not $Script:EditMode) { return }
         if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Right) { return }
 
         # クリックされたボタンをスクリプトスコープに保存
-        $Script:RightClickedBtn = $sender
+        $Script:RightClickedBtn = $eventSource
 
         $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
         # 先生用PC設定 / 解除
-        $isTeacher        = ($Script:TeacherPCs -contains $sender.Tag.Name) -or ($Script:SelfTeacherPCs -contains $sender.Tag.Name)
+        $isTeacher        = ($Script:TeacherPCs -contains $eventSource.Tag.Name) -or ($Script:SelfTeacherPCs -contains $eventSource.Tag.Name)
         $teacherItem      = New-Object System.Windows.Forms.ToolStripMenuItem
         $teacherItem.Text = if ($isTeacher) { "先生用PCから解除" } else { "先生用PCに設定" }
         $teacherItem.Add_Click({
@@ -2956,7 +2956,7 @@ function New-SeatButton {
             param($menuSender, $menuEventArgs)
             $menuSender.Dispose()
         })
-        $menu.Show($sender, $e.Location)
+        $menu.Show($eventSource, $e.Location)
     })
 
     $Script:ToolTip.SetToolTip($seat, (Get-SeatTooltip -Button $seat))
@@ -3017,7 +3017,7 @@ $pingTimer.Add_Tick({
 # =====================================================================
 $form.KeyPreview = $true
 $form.Add_KeyDown({
-    param($sender, $e)
+    param($eventSource, $e)
     if ($Script:EditMode -and
         $e.Control -and
         $e.KeyCode -eq [System.Windows.Forms.Keys]::Z) {
@@ -3048,7 +3048,7 @@ $form.Add_Shown({
 })
 
 $form.Add_FormClosing({
-    param($sender, $e)
+    param($eventSource, $e)
     # 定期Pingはバックグラウンド監視であり、終了を妨げる対象にしない。
     # リモート操作は最大30秒だけ完了を待ち、応答がなければ結果不明として切り離す。
     if ($Script:ActionRunning) {
