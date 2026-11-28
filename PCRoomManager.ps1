@@ -2401,11 +2401,6 @@ $Script:AddPcButton.Add_Click({
         $isSelf = ($localIPs -contains $newIP)
     }
     $isTeacher = $isSelf -or ($Script:TeacherPCs -contains $newName)
-    if ($isSelf) {
-        if (-not ($Script:TeacherPCs -contains $newName)) { $Script:TeacherPCs += $newName }
-        if (-not ($Script:SelfTeacherPCs -contains $newName)) { $Script:SelfTeacherPCs += $newName }
-    }
-
     $seatX = 0; $seatY = 0; $foundPosition = $false
     for ($row = 0; $row -lt 1000 -and -not $foundPosition; $row++) {
         for ($col = 0; $col -lt $Script:CONST.GRID_COLS; $col++) {
@@ -2431,6 +2426,11 @@ $Script:AddPcButton.Add_Click({
     $newSeat.BackColor = $Script:COLOR.EDIT_MODE
     $newSeat.Add_MouseDown($Script:SeatDragStart); $newSeat.Add_MouseMove($Script:SeatDragMove); $newSeat.Add_MouseUp($Script:SeatDragEnd)
     $form.Controls.Add($newSeat); $Script:SeatButtons += $newSeat
+    # 自PC保護情報は、座席への追加が成功してから登録する。
+    if ($isSelf) {
+        if (-not ($Script:TeacherPCs -contains $newName)) { $Script:TeacherPCs += $newName }
+        if (-not ($Script:SelfTeacherPCs -contains $newName)) { $Script:SelfTeacherPCs += $newName }
+    }
     Write-Log "PCを追加: $newName ($newIP)"
 })
 $editPanel.Controls.Add($Script:AddPcButton)
