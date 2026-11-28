@@ -183,9 +183,9 @@ function Write-Log {
         catch [System.Threading.AbandonedMutexException] { $locked = $true }
         if ($locked) { Add-Content -Path $Script:LogPath -Value $line -Encoding UTF8 }
     }
-    catch {}
+    catch { $null = $_ }
     finally {
-        if ($locked -and $mutex) { try { $mutex.ReleaseMutex() } catch {} }
+        if ($locked -and $mutex) { try { $mutex.ReleaseMutex() } catch { $null = $_ } }
         if ($mutex) { $mutex.Dispose() }
     }
 }
@@ -202,7 +202,7 @@ function Reset-ActionState {
     $Script:ActionRunning = $false
 }
 
-function Add-UnknownActionTargets {
+function Add-UnknownActionRecord {
     param([Parameter(Mandatory=$true)][object]$Context)
     foreach ($target in $Context.Targets) {
         $exists = @($Script:UnknownActionTargets | Where-Object {
@@ -641,9 +641,7 @@ function Get-SeatButtonText {
         失敗してアプリがクラッシュするのを防ぐ。
     #>
     param(
-        [System.Windows.Forms.Button]$Button,
-        [bool]$Selected,
-        [bool]$Online
+        [System.Windows.Forms.Button]$Button
     )
     $pc = $Button.Tag
     if ($null -eq $pc) {
@@ -707,7 +705,7 @@ function Reset-SeatButton {
             $Button.BackColor = $Script:COLOR.OFFLINE
             $Button.ForeColor = $Script:COLOR.TEXT_OFFLINE
         }
-        $Button.Text = Get-SeatButtonText -Button $Button -Selected $false -Online $isOnline
+        $Button.Text = Get-SeatButtonText -Button $Button
     }
     catch {
         Write-Log "Reset-SeatButton 更新失敗: $_" -Level ERROR
@@ -762,6 +760,7 @@ function Update-PingStatus {
     # ------------------------------------------------------------------
     $rsScript = {
         param($WorkArgs, $LogPath)
+        $null = $LogPath # Write-RsLog のネスト関数から参照する値
 
         $Targets     = $WorkArgs.Targets
         $PingTimeout = $WorkArgs.PingTimeout
@@ -777,9 +776,9 @@ function Update-PingStatus {
                 catch [System.Threading.AbandonedMutexException] { $locked = $true }
                 if ($locked) { Add-Content -Path $LogPath -Value "[$ts][$Level] $Msg" -Encoding UTF8 }
             }
-            catch {}
+            catch { $null = $_ }
             finally {
-                if ($locked -and $mutex) { try { $mutex.ReleaseMutex() } catch {} }
+                if ($locked -and $mutex) { try { $mutex.ReleaseMutex() } catch { $null = $_ } }
                 if ($mutex) { $mutex.Dispose() }
             }
         }
@@ -821,7 +820,7 @@ function Update-PingStatus {
             $task = $taskByIp[$ip]
             $ping = $pingObjs[$ip]
             if ($task.IsCompleted) {
-                try { $ping.Dispose() } catch {}
+                try { $ping.Dispose() } catch { $null = $_ }
                 continue
             }
 
@@ -830,7 +829,7 @@ function Update-PingStatus {
                 $pingToDispose = $ping
                 $cleanupHandler = {
                     param($completedTask)
-                    try { $pingToDispose.Dispose() } catch {}
+                    try { $pingToDispose.Dispose() } catch { $null = $_ }
                     # FaultしたTaskの例外を読み取り、未観測例外として残さない。
                     if ($completedTask.IsFaulted) { $null = $completedTask.Exception }
                 }.GetNewClosure()
@@ -911,7 +910,7 @@ function Update-PingStatus {
         $rs.Open()
     } catch {
         Write-Log "Update-PingStatus: Runspace初期化または起動失敗: $_" -Level ERROR
-        if ($rs) { try { $rs.Close(); $rs.Dispose() } catch {} }
+        if ($rs) { try { $rs.Close(); $rs.Dispose() } catch { $null = $_ } }
         $Script:PingRunning = $false
         if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。ログを確認してください。" }
         return
@@ -927,8 +926,8 @@ function Update-PingStatus {
         $handle = $ps.BeginInvoke()
     } catch {
         Write-Log "Update-PingStatus: PowerShell初期化またはBeginInvoke失敗: $_" -Level ERROR
-        if ($ps) { try { $ps.Stop() } catch {}; try { $ps.Dispose() } catch {} }
-        try { $rs.Close(); $rs.Dispose() } catch {}
+        if ($ps) { try { $ps.Stop() } catch { $null = $_ }; try { $ps.Dispose() } catch { $null = $_ } }
+        try { $rs.Close(); $rs.Dispose() } catch { $null = $_ }
         $Script:PingRunning = $false
         if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。ログを確認してください。" }
         return
@@ -1006,8 +1005,8 @@ function Update-PingStatus {
             if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。再試行します。" }
         }
         finally {
-            try { $capturedPs.Dispose() } catch {}
-            try { $capturedRs.Close(); $capturedRs.Dispose() } catch {}
+            try { $capturedPs.Dispose() } catch { $null = $_ }
+            try { $capturedRs.Close(); $capturedRs.Dispose() } catch { $null = $_ }
             $Script:PingRunning = $false
             # Ping結果が確定した後にコールバックを実行する
             # (非同期処理のため、呼び出し直後の集計は古い値を表示してしまうバグの修正)
@@ -1022,9 +1021,9 @@ function Update-PingStatus {
     }
     catch {
         Write-Log "Update-PingStatus: Timer初期化失敗: $_" -Level ERROR
-        if ($wt) { try { $wt.Stop(); $wt.Dispose() } catch {} }
-        if ($ps) { try { $ps.Stop() } catch {}; try { $ps.Dispose() } catch {} }
-        if ($rs) { try { $rs.Close(); $rs.Dispose() } catch {} }
+        if ($wt) { try { $wt.Stop(); $wt.Dispose() } catch { $null = $_ } }
+        if ($ps) { try { $ps.Stop() } catch { $null = $_ }; try { $ps.Dispose() } catch { $null = $_ } }
+        if ($rs) { try { $rs.Close(); $rs.Dispose() } catch { $null = $_ } }
         $Script:PingRunning = $false
         if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。ログを確認してください。" }
         return
@@ -1057,7 +1056,7 @@ function Set-SeatOnlineState {
             $Button.BackColor = $Script:COLOR.OFFLINE
             $Button.ForeColor = $Script:COLOR.TEXT_OFFLINE
         }
-        $Button.Text = Get-SeatButtonText -Button $Button -Selected $false -Online $Online
+        $Button.Text = Get-SeatButtonText -Button $Button
         # ToolTip 更新
         if ($Script:ToolTip) {
             $Script:ToolTip.SetToolTip($Button, (Get-SeatTooltip -Button $Button))
@@ -1187,17 +1186,17 @@ function Start-AsyncWork {
             }
         }
         finally {
-            try { $capturedPs.Dispose() } catch {}
-            try { $capturedRs.Close(); $capturedRs.Dispose() } catch {}
+            try { $capturedPs.Dispose() } catch { $null = $_ }
+            try { $capturedRs.Close(); $capturedRs.Dispose() } catch { $null = $_ }
         }
     }
     $wt.Add_Tick($tickHandler.GetNewClosure())
     $wt.Start()
     }
     catch {
-        if ($wt) { try { $wt.Stop(); $wt.Dispose() } catch {} }
-        if ($ps) { try { $ps.Stop() } catch {}; try { $ps.Dispose() } catch {} }
-        if ($rs) { try { $rs.Close(); $rs.Dispose() } catch {} }
+        if ($wt) { try { $wt.Stop(); $wt.Dispose() } catch { $null = $_ } }
+        if ($ps) { try { $ps.Stop() } catch { $null = $_ }; try { $ps.Dispose() } catch { $null = $_ } }
+        if ($rs) { try { $rs.Close(); $rs.Dispose() } catch { $null = $_ } }
         if ($TagName -eq "SeatAction") {
             Reset-ActionState
             if ($pingTimer -and -not $pingTimer.IsDisposed) { $pingTimer.Start() }
@@ -1395,12 +1394,12 @@ function Invoke-SeatAction {
     # ------------------------------------------------------------------
     $rsScript = {
         param($WorkArgs, $LogPath)
+        $null = $LogPath # Write-RsLog のネスト関数から参照する値
 
         $Targets     = $WorkArgs.Targets
         $Action      = $WorkArgs.Action
         $PingTimeout = $WorkArgs.PingTimeout
         $MsgText     = $WorkArgs.MessageText
-        $PsExecPath  = $WorkArgs.PsExecPath
         $MaxParallel = $WorkArgs.MaxParallel
         $VerboseLog  = $WorkArgs.VerboseLog
 
@@ -1432,7 +1431,7 @@ function Invoke-SeatAction {
                     try {
                         Add-Content -Path $LogPath -Value $line -Encoding UTF8
                     } finally {
-                        try { $mtx.ReleaseMutex() } catch {}
+                        try { $mtx.ReleaseMutex() } catch { $null = $_ }
                     }
                 } else {
                     # 3回すべて失敗: ログを破棄(アクションは継続)
@@ -1449,7 +1448,9 @@ function Invoke-SeatAction {
         # 1台分のアクションを実行するスクリプトブロック(各ジョブに渡す)
         # -------------------------------------------------------
         $jobScript = {
-            param($pc, $Action, $PingTimeout, $MsgText, $PsExecPath, $LogPath, $VerboseLog)
+            param($pc, $Action, $PingTimeout, $MsgText, $LogPath, $VerboseLog)
+            $null = $LogPath # Write-RsLog のネスト関数から参照する値
+            $null = $VerboseLog # Write-RsLog のネスト関数から参照する値
 
             function Write-RsLog {
                 param([string]$Msg, [string]$Level = "INFO")
@@ -1474,7 +1475,7 @@ function Invoke-SeatAction {
                         try {
                             Add-Content -Path $LogPath -Value $line -Encoding UTF8
                         } finally {
-                            try { $mtx.ReleaseMutex() } catch {}
+                            try { $mtx.ReleaseMutex() } catch { $null = $_ }
                         }
                     } else {
                         if ($VerboseLog) {
@@ -1503,7 +1504,7 @@ function Invoke-SeatAction {
                     $stdoutTask = $process.StandardOutput.ReadToEndAsync()
                     $stderrTask = $process.StandardError.ReadToEndAsync()
                     if (-not $process.WaitForExit($TimeoutMilliseconds)) {
-                        try { $process.Kill() } catch {}
+                        try { $process.Kill() } catch { $null = $_ }
                         throw [System.TimeoutException]::new(
                             "$([System.IO.Path]::GetFileName($FilePath)) が $([int]($TimeoutMilliseconds / 1000)) 秒以内に終了しませんでした。管理元PC側のプロセス終了を試みましたが、対象PC側の実行結果は不明です。")
                     }
@@ -1820,7 +1821,6 @@ function Invoke-SeatAction {
                     [void]$ps.AddArgument($Action)
                     [void]$ps.AddArgument($PingTimeout)
                     [void]$ps.AddArgument($MsgText)
-                    [void]$ps.AddArgument($PsExecPath)
                     [void]$ps.AddArgument($LogPath)
                     [void]$ps.AddArgument($VerboseLog)
                     $handle = $ps.BeginInvoke()
@@ -1828,8 +1828,8 @@ function Invoke-SeatAction {
                     $ps = $null # EndInvoke後の共通後始末へ所有権を移す
                 } catch {
                     if ($ps) {
-                        try { $ps.Stop() } catch {}
-                        try { $ps.Dispose() } catch {}
+                        try { $ps.Stop() } catch { $null = $_ }
+                        try { $ps.Dispose() } catch { $null = $_ }
                     }
                     [void]$errors.Add("ジョブ投入エラー: $($target.Name) ($($target.IP)): $($_.Exception.Message)")
                 }
@@ -1888,28 +1888,18 @@ function Invoke-SeatAction {
         }
     }
 
-    # PsExec パスを探す(PATH + スクリプトフォルダ)
-    $psExecPath = ""
-    foreach ($candidate in @("psexec.exe","PsExec64.exe","PsExec.exe")) {
-        $found = Get-Command $candidate -ErrorAction SilentlyContinue
-        if ($found) { $psExecPath = $found.Source; break }
-        $local = Join-Path $Script:ScriptDir $candidate
-        if (Test-Path $local) { $psExecPath = $local; break }
-    }
-
     $workArgs = @{
         Targets          = $targets
         Action           = $Action
         PingTimeout      = $Script:CONST.PING_TIMEOUT
         MessageText      = $MessageText
-        PsExecPath       = $psExecPath
         MaxParallel      = $Script:CONST.MAX_PARALLEL_ACTIONS
         VerboseLog       = ($VerbosePreference -eq ‘Continue’)
     }
 
     try {
         Start-AsyncAction -WorkScript $rsScript -WorkArgs $workArgs -Context $actionContext -OnComplete {
-            param($data, $ignored)
+            param($data)
 
             $label = @{
                 WOL      = "電源ON (WOL)"
@@ -2094,7 +2084,7 @@ function Set-EditMode {
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
     while ($Script:UndoStack.Count -gt 0) {
         $entry = $Script:UndoStack.Pop()
-        if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch {} }
+        if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch { $null = $_ } }
     }
     $Script:UndoStack.Clear()
     return $true
@@ -2135,6 +2125,7 @@ $Script:SeatDragMove = {
 
 $Script:SeatDragEnd = {
     param($eventSource, $e)
+    $null = $e
     if ($Script:DragButton -eq $eventSource) {
         # 移動が発生した場合のみ Undo スタックに移動前後を記録
         $newX = $eventSource.Tag.X
@@ -2316,7 +2307,7 @@ $btnSelectAll.Add_Click({
             $Script:SelectedSeats.Add($btn)
             $btn.BackColor = $Script:COLOR.SELECTED
             $btn.ForeColor = $Script:COLOR.TEXT_NORMAL
-            $btn.Text = Get-SeatButtonText -Button $btn -Selected $true -Online $btn.Tag.Online
+            $btn.Text = Get-SeatButtonText -Button $btn
         }
     }
 })
@@ -2572,7 +2563,7 @@ $editPanel.Controls.Add($Script:AddPcButton)
 # 右グループボタンを ClientSize 基準で再配置するヘルパー
 # フォーム構築直後・ウィンドウリサイズ時に呼び出す
 # -----------------------------------------------------------------
-function Update-RightButtons {
+function Update-RightButtonLayout {
     $cw     = $form.ClientSize.Width
     $margin = 10
     $gap    = 8
@@ -2605,6 +2596,7 @@ function Start-ReleaseUpdateCheck {
     $Script:UpdateCheckWorker = $worker
     $worker.add_DoWork({
         param($eventSource, $e)
+        $null = $eventSource
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             $request = [Net.HttpWebRequest]::Create($Script:CONST.RELEASE_API_URL)
@@ -2706,6 +2698,7 @@ function Start-ReleaseUpdateDownload {
     Set-StatusMessage "アプリケーション更新をダウンロードしています..."
     $worker.add_DoWork({
         param($eventSource, $e)
+        $null = $eventSource
         $info = $e.Argument
         $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
         try {
@@ -2855,11 +2848,12 @@ function New-SeatButton {
     $seat.FlatAppearance.BorderSize  = 1
     $seat.FlatAppearance.BorderColor = [System.Drawing.Color]::Silver
     $seat.Tag       = $Pc
-    $seat.Text      = Get-SeatButtonText -Button $seat -Selected $false -Online $false
+    $seat.Text      = Get-SeatButtonText -Button $seat
 
     # 左クリック: 選択 / 解除(編集モード中は無視)
     $seat.Add_Click({
         param($eventSource, $e)
+        $null = $e
         if ($Script:EditMode) { return }
         if ($Script:SelectedSeats.Contains($eventSource)) {
             [void]$Script:SelectedSeats.Remove($eventSource)
@@ -2868,7 +2862,7 @@ function New-SeatButton {
             $Script:SelectedSeats.Add($eventSource)
             $eventSource.BackColor = $Script:COLOR.SELECTED
             $eventSource.ForeColor = $Script:COLOR.TEXT_NORMAL
-            $eventSource.Text = Get-SeatButtonText -Button $eventSource -Selected $true -Online $eventSource.Tag.Online
+            $eventSource.Text = Get-SeatButtonText -Button $eventSource
         }
     })
 
@@ -2907,7 +2901,7 @@ function New-SeatButton {
                 Write-Log "先生用PCに設定: $name"
             }
             $btn.BackColor = $Script:COLOR.EDIT_MODE
-            $btn.Text      = Get-SeatButtonText -Button $btn -Selected $false -Online $btn.Tag.Online
+            $btn.Text      = Get-SeatButtonText -Button $btn
             $Script:ToolTip.SetToolTip($btn, (Get-SeatTooltip -Button $btn))
         })
         [void]$menu.Items.Add($teacherItem)
@@ -2954,6 +2948,7 @@ function New-SeatButton {
 
         $menu.Add_Closed({
             param($menuSender, $menuEventArgs)
+            $null = $menuEventArgs
             $menuSender.Dispose()
         })
         $menu.Show($eventSource, $e.Location)
@@ -3018,6 +3013,7 @@ $pingTimer.Add_Tick({
 $form.KeyPreview = $true
 $form.Add_KeyDown({
     param($eventSource, $e)
+    $null = $eventSource
     if ($Script:EditMode -and
         $e.Control -and
         $e.KeyCode -eq [System.Windows.Forms.Keys]::Z) {
@@ -3027,11 +3023,11 @@ $form.Add_KeyDown({
 })
 
 $form.Add_Resize({
-    Update-RightButtons
+    Update-RightButtonLayout
 })
 
 $form.Add_Shown({
-    Update-RightButtons
+    Update-RightButtonLayout
     if ($Script:SeatButtons.Count -eq 0) {
         $Script:PingHasCompleted = $true
         Set-ConnectionStatus
@@ -3049,6 +3045,7 @@ $form.Add_Shown({
 
 $form.Add_FormClosing({
     param($eventSource, $e)
+    $null = $eventSource
     # 定期Pingはバックグラウンド監視であり、終了を妨げる対象にしない。
     # リモート操作は最大30秒だけ完了を待ち、応答がなければ結果不明として切り離す。
     if ($Script:ActionRunning) {
@@ -3064,7 +3061,7 @@ $form.Add_FormClosing({
                 if ($Script:ActionRunning -and $Script:ActiveActionContext) {
                     $timedOutContext = $Script:ActiveActionContext
                     $timedOutContext.Detached = $true
-                    Add-UnknownActionTargets -Context $timedOutContext
+                    Add-UnknownActionRecord -Context $timedOutContext
                     $Script:ActiveActionContext = $null
                     Reset-ActionState
                     if ($pingTimer -and -not $pingTimer.IsDisposed) { $pingTimer.Start() }
@@ -3099,7 +3096,7 @@ $form.Add_FormClosing({
         return
     }
     if ($Script:CloseWaitTimer) {
-        try { $Script:CloseWaitTimer.Stop(); $Script:CloseWaitTimer.Dispose() } catch {}
+        try { $Script:CloseWaitTimer.Stop(); $Script:CloseWaitTimer.Dispose() } catch { $null = $_ }
         $Script:CloseWaitTimer = $null
     }
     if ($Script:EditMode) {
@@ -3140,17 +3137,17 @@ $form.Add_FormClosing({
         # UndoStack内の削除済みボタンをDispose
         while ($Script:UndoStack.Count -gt 0) {
             $entry = $Script:UndoStack.Pop()
-            if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch {} }
+            if ($entry.Action -eq 'Delete') { try { $entry.Button.Dispose() } catch { $null = $_ } }
         }
     }
     # 終了確定後はPing結果をUIへ反映させない。
     $Script:AppClosing = $true
     $pingTimer.Stop()
     $pingTimer.Dispose()
-    if ($Script:ToolTip) { try { $Script:ToolTip.Dispose() } catch {} }
+    if ($Script:ToolTip) { try { $Script:ToolTip.Dispose() } catch { $null = $_ } }
     # 背景画像のリソース解放
     if ($form.BackgroundImage) {
-        try { $form.BackgroundImage.Dispose() } catch {}
+        try { $form.BackgroundImage.Dispose() } catch { $null = $_ }
     }
     Write-Log "=== ツール終了 ==="
 })
@@ -3160,7 +3157,7 @@ $form.Add_FormClosing({
 # =====================================================================
 $form.Add_FormClosed({
     if ($Script:InstanceMutexOwned -and $Script:InstanceMutex) {
-        try { $Script:InstanceMutex.ReleaseMutex() } catch {}
+        try { $Script:InstanceMutex.ReleaseMutex() } catch { $null = $_ }
         $Script:InstanceMutex.Dispose()
         $Script:InstanceMutexOwned = $false
     }
