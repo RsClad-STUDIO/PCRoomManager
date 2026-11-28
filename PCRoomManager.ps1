@@ -397,8 +397,7 @@ function Import-PcList {
             $ipText = ([string]$ipProperty.Value).Trim()
             if ($ipText -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { throw "IPv4アドレスが不正です: $ipText" }
             $ipOctets = @()
-            foreach ($part in $ipText.Split('.')) {                $octet = 0
-                if (-not [int]::TryParse($part, [ref]$octet) -or $octet -lt 0 -or $octet -gt 255) {
+            foreach ($part in $ipText.Split('.')) {                $octet = 0                if (-not [int]::TryParse($part, [ref]$octet) -or $octet -lt 0 -or $octet -gt 255) {
                     throw "IPv4アドレスの各値は0～255で指定してください: $ipText"
                 }
                 $ipOctets += $octet
@@ -797,8 +796,7 @@ function Update-PingStatus {
 
             $results[$pc.IP] = @{
                 Online = $online                Detection = $detection
-            }
-        }
+            }        }
 
         return ,$results
     }
@@ -1197,8 +1195,7 @@ function Invoke-SeatAction {
             $teacherNames = ($teacherSelected | ForEach-Object { $_.Tag.Name }) -join ", "
             $ans = [System.Windows.Forms.MessageBox]::Show(                "先生用PCが選択されています。`n`n対象: $teacherNames`n`n本当に操作しますか？",
                 "先生用PC保護",
-                [System.Windows.Forms.MessageBoxButtons]::YesNo,
-                [System.Windows.Forms.MessageBoxIcon]::Warning)
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,                [System.Windows.Forms.MessageBoxIcon]::Warning)
             if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         }
     }
@@ -1453,10 +1450,11 @@ function Invoke-SeatAction {
 
                     # --- SignOut ---
                     "SignOut" {
+                        $signOutTimer = [System.Diagnostics.Stopwatch]::StartNew()
                         $queryExe = Join-Path $env:SystemRoot 'System32\query.exe'
                         $queryResult = Invoke-ExternalCommandWithTimeout -FilePath $queryExe -Arguments "session /server:$($pc.IP)" -TimeoutMilliseconds 30000
                         $queryExitCode = $queryResult.ExitCode
-                        $qOut = @($queryResult.StandardOutput -split "`r?`n")
+                        $qOut = @($queryResult.StandardOutput -split "\r?\n")
                         if ($queryExitCode -ne 0) { throw "query.exe 終了コード $queryExitCode : $($queryResult.StandardError.Trim())" }
                         $sessionIds = @($qOut | ForEach-Object {
                             $line = [string]$_
@@ -1468,7 +1466,6 @@ function Invoke-SeatAction {
                             $result.SkipReason = "$($pc.Name) (セッションなし)"
                             return $result
                         }
-                        $signOutTimer = [System.Diagnostics.Stopwatch]::StartNew()
                         $successfulSessionIds = @()
                         $failedSessionResults = @()
                         foreach ($sid in $sessionIds) {
@@ -1597,8 +1594,7 @@ function Invoke-SeatAction {
     }
 
     $workArgs = @{
-        Targets          = $targets
-        Action           = $Action
+        Targets          = $targets        Action           = $Action
         PingTimeout      = $Script:CONST.PING_TIMEOUT
         MessageText      = $MessageText
         PsExecPath       = $psExecPath
@@ -1997,8 +1993,7 @@ $btnSelectAll.Add_Click({
             $btn.Text = Get-SeatButtonText -Button $btn -Selected $true -Online $btn.Tag.Online
         }
     }
-})
-$operationPanel.Controls.Add($btnSelectAll)
+})$operationPanel.Controls.Add($btnSelectAll)
 
 $btnClearAll = New-CtrlButton -Text "[-] 全解除" -X ($Script:CONST.WINDOW_WIDTH - 10 - 110 - 8 - 110) -Y $Script:CONST.CTRL_ROW1_Y `
     -Width 110 -BackColor ([System.Drawing.Color]::SlateGray)
@@ -2398,7 +2393,6 @@ function New-SeatButton {
     $Script:ToolTip.SetToolTip($seat, (Get-SeatTooltip -Button $seat))
     return $seat
 }
-
 # =====================================================================
 # 座席ボタン生成(X/Y 座標を pc_list.json から取得、未設定はグリッド自動配置)
 # =====================================================================
