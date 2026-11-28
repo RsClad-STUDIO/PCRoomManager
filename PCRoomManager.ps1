@@ -195,7 +195,12 @@ function Reset-ActionState {
 # config.json を読み込む
 # =====================================================================
 function Import-Config {
+    # 設定全体の検証が終わるまでスクリプト状態へ反映しない。
+    # 不正な設定で保護が意図せず無効化されることを防ぐ。
     $protect = $true
+    $teacherPCs = @()
+    $windowWidth = $Script:CONST.WINDOW_WIDTH
+    $windowHeight = $Script:CONST.WINDOW_HEIGHT
     $Script:ProtectEnabled = $true
     if (-not (Test-Path -LiteralPath $Script:ConfigPath)) {
         $defaultConfig = [ordered]@{
@@ -224,14 +229,13 @@ function Import-Config {
             if ($protectProperty.Value -isnot [bool]) { throw "ProtectEnabled はJSON Booleanで指定してください。" }
             $protect = $protectProperty.Value
         }
-        $Script:ProtectEnabled = $protect
         $teacherProperty = $parsed.PSObject.Properties['TeacherPCs']
         if ($null -ne $teacherProperty -and $null -ne $teacherProperty.Value) {
             if ($teacherProperty.Value -isnot [System.Array]) { throw "TeacherPCs はJSON配列で指定してください。" }
             foreach ($item in $teacherProperty.Value) {
                 if ($item -isnot [string]) { throw "TeacherPCsの各要素は文字列で指定してください。" }
                 $name = $item.Trim()
-                if ($name -and -not ($Script:TeacherPCs -contains $name)) { $Script:TeacherPCs += $name }
+                if ($name -and -not ($teacherPCs -contains $name)) { $teacherPCs += $name }
             }
         }
         if (-not $protect) {
@@ -250,11 +254,23 @@ function Import-Config {
                 Write-Log "config.json: $($dimension.Name) の値が範囲外または不正なため既定値を使用します" -Level WARN
                 continue
             }
-            if ($dimension.Name -eq 'WindowWidth') { $Script:WindowWidth = $value }
-            else { $Script:WindowHeight = $value }
+            if ($dimension.Name -eq 'WindowWidth') { $windowWidth = $value }
+            else { $windowHeight = $value }
         }
+        # すべての構造検証が成功した後にまとめて反映する。
+        $Script:ProtectEnabled = $protect
+        $Script:TeacherPCs = @($teacherPCs)
+        $Script:WindowWidth = $windowWidth
+        $Script:WindowHeight = $windowHeight
     }
-    catch { Write-Log "config.json の読み込みに失敗しました。既定値で継続します: $_" -Level WARN }
+    catch {
+        # 一部だけ読み込まれた値を残さず、安全側の既定値へ戻す。
+        $Script:ProtectEnabled = $true
+        $Script:TeacherPCs = @()
+        $Script:WindowWidth = $Script:CONST.WINDOW_WIDTH
+        $Script:WindowHeight = $Script:CONST.WINDOW_HEIGHT
+        Write-Log "config.json の読み込みに失敗しました。既定値で継続します: $_" -Level WARN
+    }
 
     # 自PC保護はProtectEnabledに関係なく常に実行する。
     try {
