@@ -1,0 +1,5 @@
+dist/
+config.json
+pc_list.json
+*.previous
+*.update-*
