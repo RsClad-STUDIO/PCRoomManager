@@ -1679,20 +1679,34 @@ function Invoke-SeatAction {
         $logMutex = New-Object System.Threading.Mutex($false, "Local\PCRoomManager.Log")
         try {
             $pool.Open()
-            # 全PCのジョブを投入
-            $jobs = @($Targets | ForEach-Object {
-                $ps = [PowerShell]::Create()
-                $ps.RunspacePool = $pool
-                [void]$ps.AddScript($jobScript)
-                [void]$ps.AddArgument($_)          # $pc
-                [void]$ps.AddArgument($Action)
-                [void]$ps.AddArgument($PingTimeout)
-                [void]$ps.AddArgument($MsgText)
-                [void]$ps.AddArgument($PsExecPath)
-                [void]$ps.AddArgument($LogPath)
-                [void]$ps.AddArgument($VerboseLog)
-                @{ PS = $ps; Handle = $ps.BeginInvoke() }
-            })
+            # 全PCのジョブを個別に投入する。
+            # 途中でBeginInvoke等が失敗しても、投入済みジョブを失わず回収できるよう
+            # パイプライン一括代入ではなく、成功したジョブを逐次リストへ登録する。
+            $jobs = New-Object System.Collections.ArrayList
+            foreach ($target in $Targets) {
+                $ps = $null
+                try {
+                    $ps = [PowerShell]::Create()
+                    $ps.RunspacePool = $pool
+                    [void]$ps.AddScript($jobScript)
+                    [void]$ps.AddArgument($target)          # $pc
+                    [void]$ps.AddArgument($Action)
+                    [void]$ps.AddArgument($PingTimeout)
+                    [void]$ps.AddArgument($MsgText)
+                    [void]$ps.AddArgument($PsExecPath)
+                    [void]$ps.AddArgument($LogPath)
+                    [void]$ps.AddArgument($VerboseLog)
+                    $handle = $ps.BeginInvoke()
+                    [void]$jobs.Add(@{ PS = $ps; Handle = $handle; Target = $target })
+                    $ps = $null # EndInvoke後の共通後始末へ所有権を移す
+                } catch {
+                    if ($ps) {
+                        try { $ps.Stop() } catch {}
+                        try { $ps.Dispose() } catch {}
+                    }
+                    [void]$errors.Add("ジョブ投入エラー: $($target.Name) ($($target.IP)): $($_.Exception.Message)")
+                }
+            }
 
             # 全ジョブ完了を待機して結果を集計
             foreach ($job in $jobs) {
