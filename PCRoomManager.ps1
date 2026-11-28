@@ -1203,6 +1203,12 @@ function Start-AsyncWork {
 }
 
 function Start-AsyncAction {
+    <#
+    .SYNOPSIS
+        PC操作の非同期実行を管理する。タイムアウト後に切り離された処理は、結果回収だけを行い新しい操作の状態へ干渉させない。
+    .PARAMETER Context
+        操作ID・対象PC・切り離し状態を保持するジョブ単位のコンテキスト。
+    #>
     param(
         [scriptblock]$WorkScript,
         [object]$WorkArgs,
@@ -2847,7 +2853,7 @@ $form.Add_FormClosing({
                     $Script:ActiveActionContext = $null
                     Reset-ActionState
                     if ($pingTimer -and -not $pingTimer.IsDisposed) { $pingTimer.Start() }
-                    Set-StatusMessage "前回の操作は応答待ちを終了しました。結果不明PCには再操作時に警告します。"
+                    Set-StatusMessage "前回操作の結果不明PCがあります。再操作時は必要に応じて確認します。"
                     $targetNames = @($timedOutContext.Targets | ForEach-Object { $_.Name }) -join ", "
                     Write-Log "30秒経過しても応答なし。処理をバックグラウンド監視へ切り離し、結果不明PCを記録: $($timedOutContext.Action) / $targetNames" -Level WARN
                     [System.Windows.Forms.MessageBox]::Show(
