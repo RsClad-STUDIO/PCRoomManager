@@ -2667,8 +2667,8 @@ function Start-ReleaseUpdateCheck {
         $Script:UpdateCheckWorker = $null
         if ($Script:AppClosing -or $e.Error -or $e.Cancelled) { return }
         $result = $e.Result
-        if ($result.Error) {
-            Write-Log "オンライン更新確認をスキップ: $($result.Error)" -Level DEBUG
+        if ($result.ContainsKey('Error') -and $result['Error']) {
+            Write-Log "オンライン更新確認をスキップ: $($result['Error'])" -Level DEBUG
             return
         }
         if (-not $result.Available) { return }
