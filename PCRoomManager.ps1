@@ -194,6 +194,29 @@ function Reset-ActionState {
 # =====================================================================
 # config.json を読み込む
 # =====================================================================
+# =====================================================================
+# PowerShell 5.1 の JSON 配列出力を正規化する
+# =====================================================================
+function ConvertFrom-JsonArray {
+    param([Parameter(Mandatory = $true)][string]$Json)
+
+    $parsed = ConvertFrom-Json -InputObject $Json
+    if ($null -eq $parsed -and $Json.Trim() -eq '[]') {
+        $items = [object[]]@()
+    }
+    elseif ($parsed -is [System.Array] -and $parsed.Count -eq 1 -and
+        $parsed[0] -is [System.Array]) {
+        # PS 5.1 でトップレベル配列が配列1要素として返るケースを平坦化する。
+        $items = [object[]]@($parsed[0])
+    }
+    else {
+        $items = [object[]]@($parsed)
+    }
+
+    # 配列を関数出力として列挙させず、Itemsプロパティ経由で返す。
+    return [PSCustomObject]@{ Items = $items }
+}
+
 function Import-Config {
     # 設定全体の検証が終わるまでスクリプト状態へ反映しない。
     # 不正な設定で保護が意図せず無効化されることを防ぐ。
@@ -278,7 +301,7 @@ function Import-Config {
             Write-Log "自PC保護: pc_list.json が存在しないためスキップしました" -Level WARN
             return
         }
-        $pcList = @(ConvertFrom-Json -InputObject (Get-Content -Path $Script:PcListPath -Encoding UTF8 -Raw))
+        $pcList = (ConvertFrom-JsonArray -Json (Get-Content -LiteralPath $Script:PcListPath -Encoding UTF8 -Raw)).Items
         $selfMatched = $false
         $myName = ([string]$env:COMPUTERNAME).Trim()
         $matched = $pcList | Where-Object { ([string]$_.Name).Trim() -ieq $myName } | Select-Object -First 1
@@ -334,7 +357,7 @@ function Import-PcList {
         if (-not $trimmedJson.StartsWith('[') -or -not $trimmedJson.EndsWith(']')) {
             throw "pc_list.json の最上位要素はJSON配列である必要があります。"
         }
-        $raw = @(ConvertFrom-Json -InputObject $json)
+        $raw = (ConvertFrom-JsonArray -Json $json).Items
         $list = New-Object System.Collections.ArrayList
         $usedNames = @()
         $usedIPs = @()
