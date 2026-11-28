@@ -9,6 +9,8 @@ $ErrorActionPreference = "Stop"
 $backupPath = "$TargetScriptPath.previous"
 $tempScriptPath = "$TargetScriptPath.update-$([guid]::NewGuid().ToString('N'))"
 $replacementStarted = $false
+$stagePath = $null
+$archiveTempRoot = $null
 
 function Show-UpdateFailure {
     param([string]$Message)
@@ -23,6 +25,16 @@ function Show-UpdateFailure {
 }
 
 try {
+    # ArchivePathはアプリ側が作成した専用一時フォルダー内にある場合だけ後始末する。
+    $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $candidateTempRoot = [IO.Path]::GetFullPath((Split-Path -Parent $ArchivePath))
+    $candidateParent = [IO.Path]::GetDirectoryName($candidateTempRoot)
+    $candidateName = [IO.Path]::GetFileName($candidateTempRoot)
+    if ([string]::Equals($candidateParent.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar), $tempBase, [StringComparison]::OrdinalIgnoreCase) -and
+        $candidateName.StartsWith("PCRoomManager-Update-", [StringComparison]::OrdinalIgnoreCase)) {
+        $archiveTempRoot = $candidateTempRoot
+    }
+
     if (-not (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf)) {
         throw "更新対象のアプリケーションが見つかりません: $TargetScriptPath"
     }
@@ -99,4 +111,12 @@ try {
         }
     }
     Show-UpdateFailure -Message ("更新を完了できませんでした。" + [Environment]::NewLine + [Environment]::NewLine + $failure)
+} finally {
+    # 展開先と、このUpdater専用のダウンロード一時フォルダーを必ず後始末する。
+    if ($stagePath -and (Test-Path -LiteralPath $stagePath -PathType Container)) {
+        Remove-Item -LiteralPath $stagePath -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($archiveTempRoot -and (Test-Path -LiteralPath $archiveTempRoot -PathType Container)) {
+        Remove-Item -LiteralPath $archiveTempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
