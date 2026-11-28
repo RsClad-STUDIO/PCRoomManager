@@ -822,6 +822,7 @@ function Update-PingStatus {
         Write-Log "Update-PingStatus: Runspace起動失敗: $_" -Level ERROR
         try { $rs.Dispose() } catch {}
         $Script:PingRunning = $false
+        if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。ログを確認してください。" }
         return
     }
 
@@ -838,6 +839,7 @@ function Update-PingStatus {
         if ($ps) { try { $ps.Stop() } catch {}; try { $ps.Dispose() } catch {} }
         try { $rs.Close(); $rs.Dispose() } catch {}
         $Script:PingRunning = $false
+        if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。ログを確認してください。" }
         return
     }
 
@@ -862,6 +864,7 @@ function Update-PingStatus {
     $tickHandler = {
         if ($null -eq $capturedHandle) {
             Write-Log "Update-PingStatus: handle が null です (クロージャ問題)" -Level WARN
+            if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。再試行します。" }
             $capturedWt.Stop()
             $capturedWt.Dispose()
             $Script:PingRunning = $false
@@ -880,6 +883,7 @@ function Update-PingStatus {
 
             if ($null -eq $results) {
                 Write-Log "Update-PingStatus: Ping結果が空でした" -Level WARN
+                if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。再試行します。" }
                 return
             }
 
@@ -905,6 +909,7 @@ function Update-PingStatus {
         }
         catch {
             Write-Log "Update-PingStatus 結果回収エラー: $_" -Level ERROR
+            if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。再試行します。" }
         }
         finally {
             try { $capturedPs.Dispose() } catch {}
@@ -927,6 +932,7 @@ function Update-PingStatus {
         if ($ps) { try { $ps.Stop() } catch {}; try { $ps.Dispose() } catch {} }
         if ($rs) { try { $rs.Close(); $rs.Dispose() } catch {} }
         $Script:PingRunning = $false
+        if (-not $Script:PingHasCompleted) { Set-StatusMessage "接続状態を確認できませんでした。ログを確認してください。" }
         return
     }
 }
@@ -1100,9 +1106,7 @@ function Start-AsyncWork {
         if ($TagName -eq "SeatAction") {
             Reset-ActionState
             if ($pingTimer -and -not $pingTimer.IsDisposed) { $pingTimer.Start() }
-            if (-not $Script:PingHasCompleted) {
-                Set-StatusMessage "操作を開始できませんでした。ログを確認してください。"
-            }
+            Set-StatusMessage "操作を開始できませんでした。ログを確認してください。"
         }
         throw
     }
