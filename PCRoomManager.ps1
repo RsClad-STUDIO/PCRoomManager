@@ -1744,10 +1744,17 @@ function Invoke-SeatAction {
             }
             $msg = "$label の処理結果" + [Environment]::NewLine +
                 "コマンド成功: $($data.SuccessCount) / 対象: $($data.TargetCount) 台" +
-                "`n状態確認済み: $($data.ConfirmedCount) 台" +
-                "`n送信前からOnline: $($data.AlreadyOnlineCount) 台" +
-                "`n結果不明: $($unknown.Count) 台" +
-                [Environment]::NewLine + $completionMeaning
+                "`n結果不明: $($unknown.Count) 台"
+
+            if ($data.Action -eq 'WOL') {
+                $msg += "`n起動確認済み: $($data.ConfirmedCount) 台"
+                $msg += "`n送信前からOnline: $($data.AlreadyOnlineCount) 台"
+                $msg += "`n起動未確認: $($unconfirmedConfirmations.Count) 台"
+            } elseif ($data.Action -ne 'Message') {
+                $msg += "`n状態変化確認済み: $($data.ConfirmedCount) 台"
+                $msg += "`n状態変化未確認: $($unconfirmedConfirmations.Count) 台"
+            }
+            $msg += [Environment]::NewLine + $completionMeaning
 
             if ($data.Action -ne 'Message' -and $unconfirmedConfirmations.Count -gt 0) {
                 $msg += "`n`n状態変化を確認できなかったPC:`n" + ($unconfirmedConfirmations -join "`n")
