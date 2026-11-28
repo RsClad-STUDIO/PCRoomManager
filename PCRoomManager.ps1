@@ -199,6 +199,8 @@ function Reset-ActionState {
         アクション実行状態をリセットする。
         ActionRunning の状態変更処理を一元化し、保守性を向上させる。
     #>
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
+    param()
     $Script:ActionRunning = $false
 }
 
@@ -690,6 +692,7 @@ function Reset-SeatButton {
         以前はボタンの現在の BackColor から逆算していたため、
         EDIT_MODE 色などと衝突して誤判定するバグがあった。
     #>
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param([System.Windows.Forms.Button]$Button)
     if ($null -eq $Button -or $Button.IsDisposed) { return }
 
@@ -731,6 +734,7 @@ function Update-PingStatus {
         Ping完了後(UIスレッド上)に呼ばれる任意のコールバック。
         ステータスバー更新など、結果反映後に行いたい処理を渡す。
     #>
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param(
         [System.Windows.Forms.Button[]]$SeatButtons,
         [scriptblock]$OnFinished = $null
@@ -1038,6 +1042,7 @@ function Set-SeatOnlineState {
         閉じられている等で Button が Dispose 済みの可能性がある。
         IsDisposed を確認し、解放済みなら何もせず安全に抜ける。
     #>
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param(
         [System.Windows.Forms.Button]$Button,
         [bool]$Online
@@ -1110,6 +1115,7 @@ function Start-AsyncWork {
         座席アクション(WOL/Shutdown等)専用の副作用は Start-AsyncAction 側で行う。
     .PARAMETER WorkScript
         Runspace で実行するスクリプトブロック。
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
         param($WorkArgs, $LogPath) を受け取り、結果オブジェクトを return すること。
     .PARAMETER WorkArgs
         WorkScript に渡す引数(ハッシュテーブル推奨)。
@@ -1213,6 +1219,7 @@ function Start-AsyncAction {
     .PARAMETER Context
         操作ID・対象PC・切り離し状態を保持するジョブ単位のコンテキスト。
     #>
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param(
         [scriptblock]$WorkScript,
         [object]$WorkArgs,
@@ -2030,6 +2037,7 @@ function Show-InputDialog {
 # レイアウト編集モードの切替
 # =====================================================================
 function Set-EditMode {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param([bool]$Enable)
     if ($Enable) {
         $Script:EditMode = $true
@@ -2212,6 +2220,7 @@ $Script:ToolTip.ReshowDelay  = 300
 # コントロールボタン共通ヘルパー
 # -----------------------------------------------------------------
 function New-CtrlButton {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param(
         [string]$Text,
         [int]$X,
@@ -2564,6 +2573,8 @@ $editPanel.Controls.Add($Script:AddPcButton)
 # フォーム構築直後・ウィンドウリサイズ時に呼び出す
 # -----------------------------------------------------------------
 function Update-RightButtonLayout {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
+    param()
     $cw     = $form.ClientSize.Width
     $margin = 10
     $gap    = 8
@@ -2595,6 +2606,7 @@ function Start-ReleaseUpdateCheck {
     $worker = New-Object System.ComponentModel.BackgroundWorker
     $Script:UpdateCheckWorker = $worker
     $worker.add_DoWork({
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
         param($eventSource, $e)
         $null = $eventSource
         try {
@@ -2691,6 +2703,7 @@ function Start-ReleaseUpdateCheck {
 }
 
 function Start-ReleaseUpdateDownload {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param([Parameter(Mandatory=$true)][hashtable]$Release)
     if ($Script:UpdateDownloadWorker -or $Script:AppClosing) { return }
     $worker = New-Object System.ComponentModel.BackgroundWorker
@@ -2802,6 +2815,7 @@ function Start-ReleaseUpdateDownload {
 # ステータス表示の共通処理
 # -----------------------------------------------------------------
 function Set-StatusMessage {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param([string]$Message)
     if ($Script:StatusLabel -and -not $Script:StatusLabel.IsDisposed -and -not $Script:AppClosing) {
         $Script:StatusLabel.Text = $Message
@@ -2809,6 +2823,8 @@ function Set-StatusMessage {
 }
 
 function Set-ConnectionStatus {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
+    param()
     # 操作中・編集モード中の表示を、Ping完了通知で上書きしない。
     if ($Script:ActionRunning -or $Script:EditMode -or $Script:AppClosing) { return }
     if (-not $Script:StatusLabel -or $Script:StatusLabel.IsDisposed) { return }
@@ -2836,6 +2852,7 @@ function Set-ConnectionStatus {
 # 座席ボタン生成(追加・削除でも再利用できるよう関数化)
 # =====================================================================
 function New-SeatButton {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param([hashtable]$Pc)
 
     $seat           = New-Object System.Windows.Forms.Button
