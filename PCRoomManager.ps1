@@ -1733,6 +1733,7 @@ function Invoke-SeatAction {
             $errors  = @($data.Errors)
             $skipped = @($data.Skipped)
             $unknown = @($data.Unknown)
+            $unconfirmedConfirmations = @($data.UnconfirmedConfirmations)
             $completionMeaning = switch ($data.Action) {
                 "WOL"      { "送信後最大90秒間Ping応答を確認します。送信前から応答しているPCは起動確認の対象外です。" }
                 "Shutdown" { "成功後最大60秒間Ping応答の消失を確認します。通信断の確認であり、電源OFFを保証しません。" }
