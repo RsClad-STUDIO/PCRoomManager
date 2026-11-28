@@ -2992,7 +2992,8 @@ $form.Add_FormClosed({
                 $e.Result = @{ Available = $false; Error = "Release tag is not stable SemVer: $tag" }
                 return
             }
-            $latestVersion = [version]$Matches.Version
+            $latestVersionText = $Matches.Version
+            $latestVersion = [version]$latestVersionText
             $currentText = [string]$Script:CONST.APP_VERSION
             if ($currentText -notmatch '^(?<Version>\d+\.\d+\.\d+)') {
                 $e.Result = @{ Available = $false; Error = "Current version is invalid: $currentText" }
@@ -3015,7 +3016,7 @@ $form.Add_FormClosed({
             $e.Result = @{
                 Available = $true
                 Current = $currentText
-                Version = $Matches.Version
+                Version = $latestVersionText
                 Tag = $tag
                 Name = [string]$release.name
                 Body = [string]$release.body
@@ -3546,8 +3547,7 @@ $form.Add_FormClosed({
 
         try {
             $powerShellExe = Join-Path $PSHOME "powershell.exe"
-            $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f
-                $result.UpdaterPath, $Script:AppScriptPath, $result.ZipPath, $result.Version, $PID
+            $argumentLine = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f $result.UpdaterPath, $Script:AppScriptPath, $result.ZipPath, $result.Version, $PID)
             Start-Process -FilePath $powerShellExe -ArgumentList $argumentLine -WindowStyle Hidden -ErrorAction Stop
             $Script:UpdateInProgress = $true
             Write-Log "更新処理を別プロセスへ引き継ぎます: $($result.Version)"
