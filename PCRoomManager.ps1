@@ -97,6 +97,8 @@ $Script:PingLastCheckedAt = $null
 $Script:AppClosing     = $false
 $Script:ActiveModeEnd  = [datetime]::MinValue
 $Script:ActionRunning  = $false
+$Script:ActiveActionContext = $null
+$Script:UnknownActionTargets = New-Object System.Collections.ArrayList
 $Script:CloseWaitTimer = $null
 $Script:TeacherPCs     = @()   # config.jsonで管理する先生用PC一覧
 $Script:SelfTeacherPCs = @()   # 自PCとして常時保護するPC一覧
@@ -193,6 +195,47 @@ function Reset-ActionState {
         ActionRunning の状態変更処理を一元化し、保守性を向上させる。
     #>
     $Script:ActionRunning = $false
+}
+
+function Add-UnknownActionTargets {
+    param([Parameter(Mandatory=$true)][object]$Context)
+    foreach ($target in $Context.Targets) {
+        $exists = @($Script:UnknownActionTargets | Where-Object {
+            $_.ContextId -eq $Context.Id -and $_.Name -ieq $target.Name
+        }).Count -gt 0
+        if (-not $exists) {
+            [void]$Script:UnknownActionTargets.Add([PSCustomObject]@{
+                ContextId = $Context.Id
+                Name      = $target.Name
+                Action    = $Context.Action
+                Reason    = "30秒経過時点で処理応答なし"
+            })
+        }
+    }
+}
+
+function Resolve-UnknownActionContext {
+    param(
+        [Parameter(Mandatory=$true)][object]$Context,
+        [AllowNull()][object]$Result
+    )
+    $remaining = @($Script:UnknownActionTargets | Where-Object { $_.ContextId -ne $Context.Id })
+    $Script:UnknownActionTargets.Clear()
+    foreach ($entry in $remaining) { [void]$Script:UnknownActionTargets.Add($entry) }
+    if ($null -eq $Result -or $null -eq $Result.Unknown) { return }
+    foreach ($target in $Context.Targets) {
+        $unknownEntry = @($Result.Unknown | Where-Object {
+            ([string]$_).StartsWith("$($target.Name) :", [System.StringComparison]::OrdinalIgnoreCase)
+        }) | Select-Object -First 1
+        if ($null -ne $unknownEntry) {
+            [void]$Script:UnknownActionTargets.Add([PSCustomObject]@{
+                ContextId = $Context.Id
+                Name      = $target.Name
+                Action    = $Context.Action
+                Reason    = [string]$unknownEntry
+            })
+        }
+    }
 }
 
 # =====================================================================
@@ -1116,6 +1159,7 @@ function Start-AsyncWork {
 
         try {
             $result = $capturedPs.EndInvoke($capturedHandle)
+            if ($Script:AppClosing) { return }
             if ($capturedComplete) {
                 try { & $capturedComplete $result[0] }
                 catch { Write-Log "$capturedTag OnComplete 内エラー: $_" -Level ERROR }
@@ -1157,61 +1201,55 @@ function Start-AsyncWork {
 }
 
 function Start-AsyncAction {
-    <#
-    .SYNOPSIS
-        座席アクション(WOL/Shutdown/Restart/Message/SignOut)専用の非同期実行。
-        Start-AsyncWork を内部利用し、完了時に座席アクション特有の副作用
-        (ActionRunning解除・PingTimer再開・高頻度Pingモード突入・ステータス表示リセット)
-        をあわせて行う。
-    .PARAMETER WorkScript
-        Runspace で実行するスクリプトブロック。
-        param($Args, $LogPath) を受け取り @{...} を返すこと。
-    .PARAMETER WorkArgs
-        WorkScript に渡す引数(ハッシュテーブル推奨)
-    .PARAMETER OnComplete
-        完了時に UIスレッドで呼ぶスクリプトブロック。
-        param($Result, $Errors) を受け取る。
-    #>
     param(
         [scriptblock]$WorkScript,
         [object]$WorkArgs,
-        [scriptblock]$OnComplete
+        [scriptblock]$OnComplete,
+        [Parameter(Mandatory=$true)][object]$Context
     )
-
     $capturedCallback = $OnComplete
-    $capturedPingTmr  = $pingTimer
-    Start-AsyncWork -TagName "SeatAction" -WorkScript $WorkScript -WorkArgs $WorkArgs `
-        -OnComplete {
-            param($Result)
-            try {
-                & $capturedCallback $Result @()
-            } finally {
+    $capturedPingTmr = $pingTimer
+    $capturedContext = $Context
+    $onCompleteHandler = {
+        param($Result)
+        try {
+            if ($capturedContext.Detached) {
+                Resolve-UnknownActionContext -Context $capturedContext -Result $Result
+                Write-Log "応答なしとして切り離した処理が後から完了: $($capturedContext.Action)"
+                return
+            }
+            & $capturedCallback $Result @()
+        } finally {
+            if ($Script:ActiveActionContext -and $Script:ActiveActionContext.Id -eq $capturedContext.Id) {
+                $Script:ActiveActionContext = $null
                 Reset-ActionState
                 Enter-ActivePingMode
-                # $null / Disposed の場合に NullReferenceException を防止する
-                if ($capturedPingTmr -and -not $capturedPingTmr.IsDisposed) {
-                    $capturedPingTmr.Start()
-                }
+                if ($capturedPingTmr -and -not $capturedPingTmr.IsDisposed) { $capturedPingTmr.Start() }
                 Set-ConnectionStatus
             }
-        }.GetNewClosure() `
-        -OnError {
-            param($ErrRecord)
-            [System.Windows.Forms.MessageBox]::Show(
-                "処理結果の取得に失敗しました。`n$ErrRecord",
-                "内部エラー",
-                [System.Windows.Forms.MessageBoxButtons]::OK,
-                [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        }
+    }.GetNewClosure()
+    $onErrorHandler = {
+        param($ErrRecord)
+        if ($capturedContext.Detached) {
+            Write-Log "応答なしとして切り離した処理の結果回収にも失敗。結果不明PCの警告を維持: $($capturedContext.Action) / $ErrRecord" -Level WARN
+            return
+        }
+        [System.Windows.Forms.MessageBox]::Show(
+            "処理結果の取得に失敗しました。" + [Environment]::NewLine + $ErrRecord,
+            "内部エラー",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        if ($Script:ActiveActionContext -and $Script:ActiveActionContext.Id -eq $capturedContext.Id) {
+            $Script:ActiveActionContext = $null
             Reset-ActionState
             Enter-ActivePingMode
-            # $null / Disposed の場合に NullReferenceException を防止する
-            if ($capturedPingTmr -and -not $capturedPingTmr.IsDisposed) {
-                $capturedPingTmr.Start()
-            }
+            if ($capturedPingTmr -and -not $capturedPingTmr.IsDisposed) { $capturedPingTmr.Start() }
             Set-StatusMessage "操作結果を取得できませんでした。ログを確認してください。"
-        }.GetNewClosure()
+        }
+    }.GetNewClosure()
+    Start-AsyncWork -TagName "SeatAction" -WorkScript $WorkScript -WorkArgs $WorkArgs -OnComplete $onCompleteHandler -OnError $onErrorHandler
 }
-
 # =====================================================================
 # 座席アクション共通(WOL / Shutdown / Restart / Message / SignOut)
 # =====================================================================
@@ -1252,6 +1290,26 @@ function Invoke-SeatAction {
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($confirmAnswer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+
+    # 同じPCへの再操作でも、競合リスクが高い組み合わせだけ追加確認する。
+    $highRiskActions = @("Shutdown", "Restart", "SignOut")
+    $selectedNames = @($Script:SelectedSeats | ForEach-Object { [string]$_.Tag.Name })
+    $conflictingUnknowns = @($Script:UnknownActionTargets | Where-Object {
+        ($selectedNames -contains $_.Name) -and
+        (($_.Action -eq $Action) -or ($highRiskActions -contains $_.Action) -or ($highRiskActions -contains $Action))
+    })
+    if ($conflictingUnknowns.Count -gt 0) {
+        $conflictLines = @($conflictingUnknowns | ForEach-Object {
+            "$($_.Name): 前回 $($_.Action) / 今回 $Action"
+        } | Select-Object -Unique)
+        $warningMessage = "前回の処理結果が不明なPCが含まれています。二重実行や処理の競合が発生する可能性があります。" + [Environment]::NewLine + [Environment]::NewLine +
+            ($conflictLines -join [Environment]::NewLine) + [Environment]::NewLine + [Environment]::NewLine + "続行しますか？"
+        $warningAnswer = [System.Windows.Forms.MessageBox]::Show(
+            $warningMessage, "前回処理の結果不明",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($warningAnswer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    }
 
     # 先生用PCが含まれる場合は確認ダイアログを表示
     $protectedActions = @("WOL", "Shutdown", "Restart", "Message", "SignOut")
@@ -1301,6 +1359,13 @@ function Invoke-SeatAction {
 
     Clear-Selection
     $pingTimer.Stop()
+    $actionContext = [PSCustomObject]@{
+        Id       = [Guid]::NewGuid().ToString("N")
+        Action   = $Action
+        Targets  = @($targets)
+        Detached = $false
+    }
+    $Script:ActiveActionContext = $actionContext
     $Script:ActionRunning = $true
 
     $actionLabel = @{
@@ -1830,7 +1895,7 @@ function Invoke-SeatAction {
     }
 
     try {
-        Start-AsyncAction -WorkScript $rsScript -WorkArgs $workArgs -OnComplete {
+        Start-AsyncAction -WorkScript $rsScript -WorkArgs $workArgs -Context $actionContext -OnComplete {
             param($data, $ignored)
 
             $label = @{
@@ -1895,8 +1960,11 @@ function Invoke-SeatAction {
             }
         }
     } catch {
-        Reset-ActionState
-        $pingTimer.Start()
+        if ($Script:ActiveActionContext -and $Script:ActiveActionContext.Id -eq $actionContext.Id) {
+            $Script:ActiveActionContext = $null
+            Reset-ActionState
+            $pingTimer.Start()
+        }
         Write-Log "起動エラー: $_" -Level ERROR
         [System.Windows.Forms.MessageBox]::Show(
             "処理の起動に失敗しました。`n$_",
@@ -2759,7 +2827,7 @@ $form.Add_Shown({
 $form.Add_FormClosing({
     param($sender, $e)
     # 定期Pingはバックグラウンド監視であり、終了を妨げる対象にしない。
-    # リモート操作だけは実行結果の不確定化を避けるため、従来どおり完了を待つ。
+    # リモート操作は最大30秒だけ完了を待ち、応答がなければ結果不明として切り離す。
     if ($Script:ActionRunning) {
         $e.Cancel = $true
         if (-not $Script:CloseWaitTimer) {
@@ -2770,17 +2838,24 @@ $form.Add_FormClosing({
                 $Script:CloseWaitTimer.Stop()
                 $Script:CloseWaitTimer.Dispose()
                 $Script:CloseWaitTimer = $null
-                if ($Script:ActionRunning) {
-                    $answer = [System.Windows.Forms.MessageBox]::Show(
-                        "30秒経過しましたが、処理が完了していません。強制終了すると、リモートPC側で操作が実行済みか確認できなくなる場合があります。強制終了しますか？",
-                        "処理タイムアウト",
-                        [System.Windows.Forms.MessageBoxButtons]::YesNo,
-                        [System.Windows.Forms.MessageBoxIcon]::Warning)
-                    if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
-                        Write-Log "処理待機タイムアウト後、ユーザー選択によりアプリを強制終了" -Level ERROR
-                        [System.Environment]::Exit(1)
-                    }
-                    Write-Log "強制終了をキャンセル。実行中処理の完了を引き続き待機"
+                if ($Script:ActionRunning -and $Script:ActiveActionContext) {
+                    $timedOutContext = $Script:ActiveActionContext
+                    $timedOutContext.Detached = $true
+                    Add-UnknownActionTargets -Context $timedOutContext
+                    $Script:ActiveActionContext = $null
+                    Reset-ActionState
+                    if ($pingTimer -and -not $pingTimer.IsDisposed) { $pingTimer.Start() }
+                    Set-StatusMessage "前回の操作は応答待ちを終了しました。結果不明PCには再操作時に警告します。"
+                    $targetNames = @($timedOutContext.Targets | ForEach-Object { $_.Name }) -join ", "
+                    Write-Log "30秒経過しても応答なし。処理をバックグラウンド監視へ切り離し、結果不明PCを記録: $($timedOutContext.Action) / $targetNames" -Level WARN
+                    [System.Windows.Forms.MessageBox]::Show(
+                        "処理から応答がありませんでした。" + [Environment]::NewLine +
+                        "現在の処理結果は不明です。" + [Environment]::NewLine + [Environment]::NewLine +
+                        "アプリは終了せず、引き続き操作できます。" + [Environment]::NewLine +
+                        "同じPCに対して競合する可能性のあるコマンドを実行する場合は、確認を表示します。",
+                        "処理から応答なし",
+                        [System.Windows.Forms.MessageBoxButtons]::OK,
+                        [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
                 } else {
                     Write-Log "終了待機中に実行中処理が完了"
                 }
