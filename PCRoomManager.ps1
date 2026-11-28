@@ -619,7 +619,9 @@ function Get-SeatTooltip {
         $detectionProperty = $pc.PSObject.Properties['Detection']
         if ($null -ne $detectionProperty) { $detection = [string]$detectionProperty.Value }
     }
-    $status = if ($pc.Online) {
+    $status = if ($detection -eq 'Timeout') {
+        "未確認 (Ping timeout)"
+    } elseif ($pc.Online) {
         if ($detection -eq 'ARP') { "Online (ARP)" } else { "Online (Ping)" }
     } else { "Offline" }
     return @"
@@ -749,16 +751,44 @@ function Update-PingStatus {
             }
         }
 
+        $timedOutIps = @{}
         try {
             $allTasks = @($taskByIp.Values)
             if ($allTasks.Count -gt 0) {
-                [System.Threading.Tasks.Task]::WaitAll($allTasks, $PingTimeout + 2000) | Out-Null
+                $allCompleted = [System.Threading.Tasks.Task]::WaitAll($allTasks, $PingTimeout + 2000)
+                if (-not $allCompleted) {
+                    Write-RsLog "Ping待機がタイムアウトしました。未完了タスクは個別に後始末します。" "DEBUG"
+                }
             }
         } catch {
+            # WaitAllはタスクのFaultでも例外を送出するため、個々のTask状態を確認して後始末する。
             Write-RsLog "Ping待機中に例外: $_" "DEBUG"
-        } finally {
-            # WaitAllタイムアウト後に残タスクがある場合もDisposeして強制完了させる
-            foreach ($p in $pingObjs.Values) { try { $p.Dispose() } catch {} }
+        }
+
+        # 完了済みPingだけをここで破棄する。
+        # 未完了TaskのPingはDisposeせず、Task完了後のContinuationで破棄する。
+        foreach ($ip in @($taskByIp.Keys)) {
+            $task = $taskByIp[$ip]
+            $ping = $pingObjs[$ip]
+            if ($task.IsCompleted) {
+                try { $ping.Dispose() } catch {}
+                continue
+            }
+
+            $timedOutIps[$ip] = $true
+            try {
+                $pingToDispose = $ping
+                $cleanupHandler = {
+                    param($completedTask)
+                    try { $pingToDispose.Dispose() } catch {}
+                    # FaultしたTaskの例外を読み取り、未観測例外として残さない。
+                    if ($completedTask.IsFaulted) { $null = $completedTask.Exception }
+                }.GetNewClosure()
+                [void]$task.ContinueWith([System.Action[System.Threading.Tasks.Task]]$cleanupHandler)
+            } catch {
+                # 実行中TaskのPingは安全に破棄できないため、ここではDisposeしない。
+                Write-RsLog "Ping後始末Continuation登録失敗 $ip : $_" "WARN"
+            }
         }
 
         # --- 結果集計 ---
@@ -769,6 +799,17 @@ function Update-PingStatus {
         foreach ($pc in $Targets) {
             $online = $false
             $detection = 'None'
+
+            # WaitAllの期限までに完了しなかったPingはOfflineと断定しない。
+            # ARP補助判定も実行せず、前回の状態を維持して「未確認」として返す。
+            if ($timedOutIps.ContainsKey($pc.IP)) {
+                $results[$pc.IP] = @{
+                    Online = $false
+                    Detection = 'Timeout'
+                }
+                continue
+            }
+
             try {
                 if ($taskByIp.ContainsKey($pc.IP)) {
                     $task = $taskByIp[$pc.IP]
@@ -892,14 +933,17 @@ function Update-PingStatus {
                 if (-not $results.ContainsKey($pc.IP)) { continue }
                 $info = $results[$pc.IP]
 
-                $pc.Online = $info.Online
+                # タイムアウト時は前回のOnline状態を維持し、判定だけを未確認にする。
+                if ($info.Detection -ne 'Timeout') {
+                    $pc.Online = $info.Online
+                }
                 if ($pc -is [System.Collections.IDictionary]) {
                     $pc['Detection'] = $info.Detection
                 } else {
                     $pc | Add-Member -MemberType NoteProperty -Name Detection -Value $info.Detection -Force
                 }
 
-                if ($btn.IsHandleCreated) {
+                if ($info.Detection -ne 'Timeout' -and $btn.IsHandleCreated) {
                     Set-SeatOnlineState -Button $btn -Online $info.Online
                 }
             }
@@ -2430,10 +2474,13 @@ function Set-ConnectionStatus {
         return
     }
 
-    $online = @($Script:SeatButtons | Where-Object { $_.Tag.Online -eq $true }).Count
-    $unavailable = $total - $online
+    $unknown = @($Script:SeatButtons | Where-Object { $_.Tag.Detection -eq 'Timeout' }).Count
+    $online = @($Script:SeatButtons | Where-Object {
+        $_.Tag.Online -eq $true -and $_.Tag.Detection -ne 'Timeout'
+    }).Count
+    $unavailable = $total - $online - $unknown
     $checkedAt = if ($Script:PingLastCheckedAt) { $Script:PingLastCheckedAt.ToString("HH:mm:ss") } else { "--:--:--" }
-    $Script:StatusLabel.Text = "接続確認済み：$($online)台 / 応答なし：$($unavailable)台 | 最終確認：$checkedAt"
+    $Script:StatusLabel.Text = "オンライン：$($online)台 / 応答なし：$($unavailable)台 / 未確認：$($unknown)台 | 最終確認：$checkedAt"
 }
 
 # =====================================================================
