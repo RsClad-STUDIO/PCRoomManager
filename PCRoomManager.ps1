@@ -2839,8 +2839,13 @@ function Start-ReleaseUpdateDownload {
         $worker.Dispose()
         $Script:UpdateDownloadWorker = $null
         $Script:UpdateDownloadState = $null
-        if ($Script:AppClosing) { return }
         $result = $state.Result
+        if ($Script:AppClosing) {
+            if ($result -and $result.TempRoot -and (Test-Path -LiteralPath $result.TempRoot)) {
+                Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            return
+        }
         if (-not $result) {
             Write-Log "更新ダウンロードの結果を取得できませんでした。" -Level ERROR
             [System.Windows.Forms.MessageBox]::Show("更新の準備結果を取得できませんでした。現在の版は変更されていません。",
