@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$KeepTestData,
     [ValidateRange(10, 120)][int]$StartupTimeoutSeconds = 30
