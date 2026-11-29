@@ -41,6 +41,7 @@ function Write-TestResult {
 }
 
 function New-HandoffFixture {
+    [OutputType([System.Collections.Hashtable])]
     [CmdletBinding(SupportsShouldProcess=$true)]
     param([string]$Name)
     $root = Join-Path $testRoot $Name
