@@ -252,19 +252,36 @@ services:
     do {
         $newAppProcess = Get-Process -Id $updaterReportedProcessId -ErrorAction SilentlyContinue
         if (-not $newAppProcess) {
-            $newAppProcess = Get-IsolatedAppProcess
-        }
-        if ($newAppProcess) { break }
-        Start-Sleep -Milliseconds 500
-    } while ([DateTime]::UtcNow -lt $deadline)
-    if (-not $newAppProcess) {
-        # 失敗時点の対象プロセス情報を限定して保存し、PID消失と検索不一致を区別できるようにする。
+        # 失敗時点の対象プロセス情報を保存し、PID消失と検索不一致を区別する。
         $processDiagnosticPath = Join-Path $tempRoot "process-diagnostics.txt"
         try {
-            $processSnapshot = @(
+            $reportedProcess = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $updaterReportedProcessId" -ErrorAction SilentlyContinue
+            $matchingProcesses = @(
                 Get-CimInstance -ClassName Win32_Process -ErrorAction Stop |
                 Where-Object {
-                    ($_.Name -match '^(powershell|pwsh)\.exe
+                    ($_.Name -match '^(powershell|pwsh)\.exe$') -and
+                    (
+                        ([int]$_.ProcessId -eq $updaterReportedProcessId) -or
+                        ($_.CommandLine -and $_.CommandLine.IndexOf($targetScript,[StringComparison]::OrdinalIgnoreCase) -ge 0)
+                    )
+                } |
+                Select-Object ProcessId,ParentProcessId,Name,CreationDate,ExecutablePath,CommandLine
+            )
+            $diagnosticText = @(
+                "CapturedAt=$(Get-Date -Format o)"
+                "TargetScript=$targetScript"
+                "UpdaterReportedProcessId=$updaterReportedProcessId"
+                "ReportedPidProcess:"
+                ($reportedProcess | Format-List * | Out-String)
+                "MatchingPowerShellProcesses:"
+                ($matchingProcesses | Format-List * | Out-String)
+            ) -join [Environment]::NewLine
+            [IO.File]::WriteAllText($processDiagnosticPath,$diagnosticText,(New-Object Text.UTF8Encoding($false)))
+        } catch {
+            Write-Warning "プロセス診断情報の保存に失敗しました: $($_.Exception.Message)"
+        }
+        throw "新版アプリのプロセスを特定できません。Updater記録PID=$updaterReportedProcessId、対象スクリプト=$targetScript、診断ファイル=$processDiagnosticPath"
+    }
     $newAppProcessId = [int]$newAppProcess.Id
     if ($newAppProcessId -ne $updaterReportedProcessId) {
         Write-Warning "Updater記録PID=$updaterReportedProcessId は現在見つかりません。隔離先スクリプトのコマンドラインと一致したPID=$newAppProcessId を確認対象にします。"
