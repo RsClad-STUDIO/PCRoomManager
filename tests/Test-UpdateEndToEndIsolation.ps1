@@ -252,6 +252,13 @@ services:
     do {
         $newAppProcess = Get-Process -Id $updaterReportedProcessId -ErrorAction SilentlyContinue
         if (-not $newAppProcess) {
+            $newAppProcess = Get-IsolatedAppProcess
+        }
+        if ($newAppProcess) { break }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+
+    if (-not $newAppProcess) {
         # 失敗時点の対象プロセス情報を保存し、PID消失と検索不一致を区別する。
         $processDiagnosticPath = Join-Path $tempRoot "process-diagnostics.txt"
         try {
@@ -275,96 +282,6 @@ services:
                 ($reportedProcess | Format-List * | Out-String)
                 "MatchingPowerShellProcesses:"
                 ($matchingProcesses | Format-List * | Out-String)
-            ) -join [Environment]::NewLine
-            [IO.File]::WriteAllText($processDiagnosticPath,$diagnosticText,(New-Object Text.UTF8Encoding($false)))
-        } catch {
-            Write-Warning "プロセス診断情報の保存に失敗しました: $($_.Exception.Message)"
-        }
-        throw "新版アプリのプロセスを特定できません。Updater記録PID=$updaterReportedProcessId、対象スクリプト=$targetScript、診断ファイル=$processDiagnosticPath"
-    }
-    $newAppProcessId = [int]$newAppProcess.Id
-    if ($newAppProcessId -ne $updaterReportedProcessId) {
-        Write-Warning "Updater記録PID=$updaterReportedProcessId は現在見つかりません。隔離先スクリプトのコマンドラインと一致したPID=$newAppProcessId を確認対象にします。"
-    }
-
-    $installedHash = (Get-FileHash -LiteralPath $targetScript -Algorithm SHA256).Hash
-    $backupPath = "$targetScript.previous"
-    if ($installedHash -ne $releaseAppHash) { throw "置換後アプリのSHA-256が配布パッケージと一致しません。" }
-    if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) { throw "旧版バックアップ .previous が見つかりません。" }
-    if ((Get-FileHash -LiteralPath $backupPath -Algorithm SHA256).Hash -ne $oldAppHash) {
-        throw "旧版バックアップのSHA-256が更新前ファイルと一致しません。"
-    }
-    if ((Get-FileHash -LiteralPath $pcListPath -Algorithm SHA256).Hash -ne $pcListHashBefore) {
-        throw "更新中にテスト用pc_list.jsonが変更されました。"
-    }
-    if ((Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash -ne $configHashBefore) {
-        throw "更新中にテスト用config.jsonが変更されました。"
-    }
-    $installedText = [IO.File]::ReadAllText($targetScript,[Text.Encoding]::UTF8)
-    if (-not [regex]::IsMatch($installedText,'(?m)^\s*APP_VERSION\s*=\s*"0\.0\.1"')) {
-        throw "置換後アプリのAPP_VERSIONが0.0.1ではありません。"
-    }
-    $newAppProcess.Refresh()
-    if ($newAppProcess.HasExited) { throw "新版アプリが起動直後に終了しました。" }
-
-    Write-TestHost ""
-    Write-TestHost "[PASS] ZIPダウンロード・SHA-256・manifest検証を経由しました。" -ForegroundColor Green
-    Write-TestHost "[PASS] 実Updaterが隔離コピーを新版へ置換しました。" -ForegroundColor Green
-    Write-TestHost "[PASS] .previousに更新前アプリが保持されています。" -ForegroundColor Green
-    Write-TestHost "[PASS] config.json / pc_list.jsonは更新前後で同一です。" -ForegroundColor Green
-    Write-TestHost "[PASS] 新版APP_VERSION=0.0.1、起動PID=$newAppProcessId を確認しました。" -ForegroundColor Green
-    Write-TestHost ""
-    Write-TestHost "新版GUIでE2E-UPDATE-TEST-01 / 02の2台が表示されることを確認してください。"
-    Write-TestHost "実PC操作ボタンは押さないでください。"
-    [void](Read-Host "新版アプリを通常終了してからEnterを押してください")
-
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    while ((Get-Process -Id $newAppProcessId -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $deadline) {
-        Start-Sleep -Milliseconds 500
-    }
-    if (Get-Process -Id $newAppProcessId -ErrorAction SilentlyContinue) {
-        throw "新版テストアプリが終了していません。隔離フォルダーを保持します。PID=$newAppProcessId"
-    }
-
-    $testPassed = $true
-    Write-TestHost "[PASS] 新版テストアプリが正常終了しました。" -ForegroundColor Green
-}
-catch {
-    Write-TestHost ("[FAIL] " + $_.Exception.Message) -ForegroundColor Red
-}
-finally {
-    if ($composeStarted) {
-        try { Invoke-TestCompose -Arguments @("down","--remove-orphans") }
-        catch { Write-Warning "今回作成した疑似Release APIコンテナの停止に失敗しました: $($_.Exception.Message)" }
-    }
-    Write-TestHost ""
-    Write-TestHost "診断・結果確認用の隔離フォルダーを保持しています:" -ForegroundColor Yellow
-    Write-TestHost $tempRoot
-    Write-TestHost "本番アプリ・本番設定・本番distは変更していません。"
-}
-
-if (-not $testPassed) { exit 1 }
-Write-TestHost ""
-Write-TestHost "エンドツーエンド隔離更新テスト完了。" -ForegroundColor Green
-exit 0
-) -and
-                    (
-                        ([int]$_.ProcessId -eq $updaterReportedProcessId) -or
-                        ($_.CommandLine -and $_.CommandLine.IndexOf($targetScript,[StringComparison]::OrdinalIgnoreCase) -ge 0)
-                    )
-                } |
-                Select-Object ProcessId,ParentProcessId,Name,CreationDate,ExecutablePath,CommandLine |
-                Format-List | Out-String
-            )
-            $reportedProcess = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $updaterReportedProcessId" -ErrorAction SilentlyContinue
-            $diagnosticText = @(
-                "CapturedAt=$(Get-Date -Format o)"
-                "TargetScript=$targetScript"
-                "UpdaterReportedProcessId=$updaterReportedProcessId"
-                "ReportedPidProcess:"
-                ($reportedProcess | Select-Object ProcessId,ParentProcessId,Name,CreationDate,ExecutablePath,CommandLine | Format-List | Out-String)
-                "MatchingPowerShellProcesses:"
-                ($processSnapshot -join [Environment]::NewLine)
             ) -join [Environment]::NewLine
             [IO.File]::WriteAllText($processDiagnosticPath,$diagnosticText,(New-Object Text.UTF8Encoding($false)))
         } catch {
