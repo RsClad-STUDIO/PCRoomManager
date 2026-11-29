@@ -2599,6 +2599,17 @@ $statusStrip.Items.Add($Script:StatusLabel) | Out-Null
 $form.Controls.Add($statusStrip)
 
 # -----------------------------------------------------------------
+# BackgroundWorker の完了イベントを WinForms UI スレッドへ戻す
+# -----------------------------------------------------------------
+function Initialize-UiSynchronizationContext {
+    $currentContext = [System.Threading.SynchronizationContext]::Current
+    if ($currentContext -isnot [System.Windows.Forms.WindowsFormsSynchronizationContext]) {
+        $uiContext = New-Object System.Windows.Forms.WindowsFormsSynchronizationContext
+        [System.Threading.SynchronizationContext]::SetSynchronizationContext($uiContext)
+    }
+}
+
+# -----------------------------------------------------------------
 # GitHub Releases オンライン更新
 # -----------------------------------------------------------------
 function Start-ReleaseUpdateCheck {
@@ -2732,6 +2743,7 @@ function Start-ReleaseUpdateCheck {
         Start-ReleaseUpdateDownload -Release $result
     })
     try {
+        Initialize-UiSynchronizationContext
         $worker.RunWorkerAsync($workerArguments)
     } catch {
         $Script:UpdateCheckWorker = $null
@@ -2846,7 +2858,20 @@ function Start-ReleaseUpdateDownload {
                 "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         }
     })
-    $worker.RunWorkerAsync($Release)
+    try {
+        Initialize-UiSynchronizationContext
+        $worker.RunWorkerAsync($Release)
+    } catch {
+        $Script:UpdateDownloadWorker = $null
+        $worker.Dispose()
+        Write-Log "更新ダウンロードを開始できませんでした: $($_.Exception.Message)" -Level ERROR
+        if (-not $Script:AppClosing) {
+            [System.Windows.Forms.MessageBox]::Show(
+                "更新の準備を開始できませんでした。現在の版は変更されていません。" + [Environment]::NewLine + $_.Exception.Message,
+                "更新エラー", [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        }
+    }
 }
 
 # -----------------------------------------------------------------
