@@ -13,6 +13,42 @@ $replacementStarted = $false
 $stagePath = $null
 $archiveTempRoot = $null
 
+function Write-UpdaterLog {
+    param(
+        [Parameter(Mandatory=$true)][string]$Message,
+        [ValidateSet("INFO","WARN","ERROR")][string]$Level = "INFO"
+    )
+
+    $mutex = $null
+    $locked = $false
+    try {
+        # アプリ本体と同じ Logs\PCRoomManager.log に追記する。
+        $appDirectory = Split-Path -Parent $TargetScriptPath
+        $logDirectory = Join-Path (Split-Path -Parent $appDirectory) "Logs"
+        if (-not (Test-Path -LiteralPath $logDirectory -PathType Container)) {
+            [void](New-Item -ItemType Directory -Path $logDirectory -Force -ErrorAction Stop)
+        }
+        $logPath = Join-Path $logDirectory "PCRoomManager.log"
+        $line = "[{0}][{1}] [Updater] {2}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"),$Level,$Message
+
+        # アプリ本体と同じMutexを使い、同時書き込みを避ける。
+        $mutex = [System.Threading.Mutex]::new($false, "Local\PCRoomManager.Log")
+        try { $locked = $mutex.WaitOne(3000) }
+        catch [System.Threading.AbandonedMutexException] { $locked = $true }
+        if ($locked) {
+            Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8 -ErrorAction Stop
+        }
+    } catch {
+        # ログ失敗で更新処理そのものを中断させない。
+        $null = $_
+    } finally {
+        if ($locked -and $mutex) { try { $mutex.ReleaseMutex() } catch { $null = $_ } }
+        if ($mutex) { $mutex.Dispose() }
+    }
+}
+
+Write-UpdaterLog -Message ("Updater started. Version={0}" -f $ExpectedVersion)
+
 function Show-UpdateFailure {
     param(
         [string]$Message,
@@ -64,6 +100,8 @@ try {
         Start-Sleep -Milliseconds 300
     }
 
+    Write-UpdaterLog -Message "Parent application exited; continuing update."
+
     $stagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-" + [guid]::NewGuid().ToString("N"))
     [void](New-Item -ItemType Directory -Path $stagePath -Force)
     Expand-Archive -LiteralPath $ArchivePath -DestinationPath $stagePath -Force
@@ -85,13 +123,17 @@ try {
         throw "アプリケーション本体のSHA-256検証に失敗しました。"
     }
 
+    Write-UpdaterLog -Message "Package manifest and application SHA-256 validation passed."
+
     # 旧版を保持してから、同じフォルダー内の一時ファイルで置き換える。
+    Write-UpdaterLog -Message "Replacing the application script; previous-version backup will be retained."
     if (Test-Path -LiteralPath $backupPath) {
         Remove-Item -LiteralPath $backupPath -Force
     }
     [IO.File]::Copy($newScriptPath, $tempScriptPath, $true)
     [IO.File]::Replace($tempScriptPath, $TargetScriptPath, $backupPath)
     $replacementStarted = $true
+    Write-UpdaterLog -Message "Application script replacement completed."
 
     $powerShellExe = Join-Path $PSHOME "powershell.exe"
     $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $TargetScriptPath
@@ -102,9 +144,11 @@ try {
         throw "更新後のアプリケーションが起動直後に終了しました。旧版へ戻します。"
     }
 
+    Write-UpdaterLog -Message ("Update completed successfully. NewProcessId={0}" -f $newProcess.Id)
     Write-Output "PCRoomManager $ExpectedVersion updated successfully."
 } catch {
     $failure = $_.Exception.Message
+    Write-UpdaterLog -Level ERROR -Message ("Update failed: {0}" -f $failure)
     if ($replacementStarted -and (Test-Path -LiteralPath $backupPath)) {
         try {
             [IO.File]::Copy($backupPath, $TargetScriptPath, $true)
@@ -112,10 +156,13 @@ try {
             $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $TargetScriptPath
             Start-Process -FilePath $powerShellExe -ArgumentList $arguments -ErrorAction Stop
             $failure += [Environment]::NewLine + "旧バージョンを復元して起動しました。"
+            Write-UpdaterLog -Level WARN -Message "Previous version restored and restart requested."
         } catch {
             $failure += [Environment]::NewLine + "旧バージョンの復元にも失敗しました: $($_.Exception.Message)"
+            Write-UpdaterLog -Level ERROR -Message ("Previous-version rollback failed: {0}" -f $_.Exception.Message)
         }
     } else {
+        Write-UpdaterLog -Level WARN -Message "Update stopped before application replacement; the installed script was not changed."
         if (Test-Path -LiteralPath $tempScriptPath) {
             Remove-Item -LiteralPath $tempScriptPath -Force -ErrorAction SilentlyContinue
         }
