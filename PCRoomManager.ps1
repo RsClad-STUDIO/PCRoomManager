@@ -3227,7 +3227,24 @@ function New-SeatButton {
         $menu.Add_Closed({
             param($menuSender, $menuEventArgs)
             $null = $menuEventArgs
-            $menuSender.Dispose()
+
+            # Closedイベントの処理中にDisposeすると、WinForms側が
+            # イベント終了処理で破棄済みContextMenuStripへアクセスする場合がある。
+            # フォームのメッセージキューへ破棄を登録し、現在のイベント処理後に実行する。
+            $menuToDispose = $menuSender
+            if ($null -ne $form -and -not $form.IsDisposed -and $form.IsHandleCreated) {
+                $disposeMenu = {
+                    if ($null -ne $menuToDispose -and -not $menuToDispose.IsDisposed) {
+                        $menuToDispose.Dispose()
+                    }
+                }.GetNewClosure()
+                try {
+                    [void]$form.BeginInvoke([System.Action]$disposeMenu)
+                }
+                catch {
+                    # フォーム終了と競合した場合はプロセス終了時の解放に任せる。
+                }
+            }
         })
         $menu.Show($eventSource, $e.Location)
     })
