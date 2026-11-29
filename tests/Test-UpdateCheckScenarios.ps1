@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$InformationPreference = "Continue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appPath = Join-Path $repoRoot "PCRoomManager.ps1"
 $composePath = [IO.Path]::GetFullPath((Join-Path $repoRoot $ComposeFile))
@@ -44,21 +45,28 @@ function Invoke-EmbeddedUpdateCheck {
 }
 
 function Invoke-MockScenario {
-    param([Parameter(Mandatory=$true)][string]$Scenario)
+    param(
+        [Parameter(Mandatory=$true)][string]$Scenario,
+        [int]$TimeoutSeconds = 30
+    )
     $env:MOCK_SCENARIO = $Scenario
-    Write-Host "[INFO] 疑似APIを $Scenario に切り替えます。"
+    Write-Information -MessageData "[INFO] 疑似APIを $Scenario に切り替えます。"
     & docker compose -f $composePath up -d --build --force-recreate
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose起動に失敗しました (scenario=$Scenario / exit=$LASTEXITCODE)" }
 
-    $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $lastHealthError = $null
     do {
         Start-Sleep -Milliseconds 500
         try {
             $health = Invoke-RestMethod -Uri "http://127.0.0.1:8080/healthz" -TimeoutSec 2
             if ($health.status -eq "ok" -and $health.scenario -eq $Scenario) { return }
-        } catch { }
+        } catch {
+            $lastHealthError = $_.Exception.Message
+        }
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "疑似APIの起動確認がタイムアウトしました (expected=$Scenario)"
+    $detail = if ($lastHealthError) { "; 最終エラー=$lastHealthError" } else { "" }
+    throw "疑似APIの起動確認がタイムアウトしました (expected=$Scenario)$detail"
 }
 
 $tokens = $null
@@ -96,8 +104,8 @@ $cases = @(
 try {
     foreach ($case in $cases) {
         try {
-            Invoke-MockScenario -Scenario $case.Name
-            Write-Host "[INFO] アプリ本体と同じ更新確認スクリプトを専用Runspaceで実行します。"
+            Invoke-MockScenario -Scenario $case.Name -TimeoutSeconds $StartupTimeoutSeconds
+            Write-Information -MessageData "[INFO] アプリ本体と同じ更新確認スクリプトを専用Runspaceで実行します。"
             $result = Invoke-EmbeddedUpdateCheck -ScriptText $checkScript -Argument @{
                 ReleaseApiUrl = $ReleaseApiUrl
                 CurrentVersion = "0.0.0-dev"
@@ -121,22 +129,22 @@ try {
             }
 
             if ($passed) {
-                Write-Host "[PASS] $($case.Name): $detail"
+                Write-Information -MessageData "[PASS] $($case.Name): $detail"
                 $results.Add([pscustomobject]@{ Scenario=$case.Name; Result="PASS"; Detail=$detail })
             } else {
-                Write-Host "[FAIL] $($case.Name): 期待値と一致しません。$detail"
+                Write-Information -MessageData "[FAIL] $($case.Name): 期待値と一致しません。$detail"
                 $results.Add([pscustomobject]@{ Scenario=$case.Name; Result="FAIL"; Detail=$detail })
             }
         } catch {
             $detail = $_.Exception.Message
-            Write-Host "[FAIL] $($case.Name): $detail"
+            Write-Information -MessageData "[FAIL] $($case.Name): $detail"
             $results.Add([pscustomobject]@{ Scenario=$case.Name; Result="FAIL"; Detail=$detail })
         }
     }
 } finally {
     try {
-        Write-Host "[INFO] 疑似APIを元のシナリオ $($originalHealth.scenario) に戻します。"
-        Invoke-MockScenario -Scenario ([string]$originalHealth.scenario)
+        Write-Information -MessageData "[INFO] 疑似APIを元のシナリオ $($originalHealth.scenario) に戻します。"
+        Invoke-MockScenario -Scenario ([string]$originalHealth.scenario) -TimeoutSeconds $StartupTimeoutSeconds
     } catch {
         Write-Warning "疑似APIの元状態への復元に失敗しました: $($_.Exception.Message)"
     }
@@ -144,10 +152,10 @@ try {
     else { Remove-Item Env:MOCK_SCENARIO -ErrorAction SilentlyContinue }
 }
 
-Write-Host ""
-Write-Host "===== 更新確認APIシナリオテスト結果 ====="
+Write-Information -MessageData ""
+Write-Information -MessageData "===== 更新確認APIシナリオテスト結果 ====="
 $results | Format-Table -AutoSize
 $failed = @($results | Where-Object { $_.Result -ne "PASS" })
-Write-Host ("結果: {0} PASS / {1} FAIL" -f ($results.Count - $failed.Count), $failed.Count)
+Write-Information -MessageData ("結果: {0} PASS / {1} FAIL" -f ($results.Count - $failed.Count), $failed.Count)
 if ($failed.Count -gt 0) { throw "一括テストに失敗したシナリオがあります。" }
-Write-Host "[PASS] 5シナリオすべて成功。ダウンロードRunspace・Updaterは起動していません。"
+Write-Information -MessageData "[PASS] 5シナリオすべて成功。ダウンロードRunspace・Updaterは起動していません。"
