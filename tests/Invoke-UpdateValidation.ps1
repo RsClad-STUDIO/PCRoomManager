@@ -69,7 +69,7 @@ foreach ($testPath in $testPaths) {
     & $powerShellExe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $testPath
     $exitCode = $LASTEXITCODE
     $passed = ($exitCode -eq 0)
-    $results.Add([pscustomobject]@{
+    $null = $results.Add([pscustomobject]@{
         Test = $testName
         Result = if ($passed) { "PASS" } else { "FAIL" }
         ExitCode = $exitCode
