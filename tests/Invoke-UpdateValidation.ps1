@@ -1,8 +1,41 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
-param()
+param(
+    [switch]$AnalyzerWorker,
+    [string]$AnalyzerPath,
+    [switch]$ExcludeTestEventRule
+)
 
 $ErrorActionPreference = "Stop"
+
+# PSScriptAnalyzerは同一プロセス内で並列実行すると、
+# Cmdletの出力スレッド制約に抵触する既知の制約があるため、
+# AnalyzerWorkerモードでは1ファイルを独立したPowerShellプロセスで検査する。
+if ($AnalyzerWorker) {
+    try {
+        if ([string]::IsNullOrWhiteSpace($AnalyzerPath)) {
+            throw "AnalyzerPathが指定されていません。"
+        }
+        if (-not (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue)) {
+            throw "PSScriptAnalyzerが見つかりません。"
+        }
+        if ($ExcludeTestEventRule) {
+            $workerFindings = @(Invoke-ScriptAnalyzer -Path $AnalyzerPath -ExcludeRule "PSUseShouldProcessForStateChangingFunctions")
+        } else {
+            $workerFindings = @(Invoke-ScriptAnalyzer -Path $AnalyzerPath)
+        }
+        if ($workerFindings.Count -eq 0) {
+            [Console]::Out.WriteLine("[]")
+        } else {
+            [Console]::Out.WriteLine((ConvertTo-Json -InputObject $workerFindings -Depth 8 -Compress))
+        }
+        exit 0
+    }
+    catch {
+        [Console]::Error.WriteLine($_.ToString())
+        exit 1
+    }
+}
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $testPaths = @(
     (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
@@ -50,23 +83,47 @@ Write-Output ""
 Write-Output "===== PSScriptAnalyzer検証 ====="
 if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
     $analyzerResults = New-Object System.Collections.Generic.List[object]
+    $powerShellExe = Join-Path $PSHOME "powershell.exe"
     foreach ($path in ($scriptPaths | Select-Object -Unique)) {
-        # Test harness fixture helpers intentionally mutate isolated temp state;
-        # ShouldProcess is not meaningful for these private test-only functions.
+        # ファイルごとに独立プロセスで実行し、Analyzerの静的状態や
+        # 呼び出し元Runspaceのスレッド状態が相互干渉しないようにする。
+        $workerArguments = @(
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy", "Bypass",
+            "-File", $PSCommandPath,
+            "-AnalyzerWorker",
+            "-AnalyzerPath", $path
+        )
         if ((Split-Path -Leaf $path) -eq "Test-UpdateEventIntegration.ps1") {
-            $findings = @(Invoke-ScriptAnalyzer -Path $path -ExcludeRule "PSUseShouldProcessForStateChangingFunctions")
-        } else {
-            $findings = @(Invoke-ScriptAnalyzer -Path $path)
+            # テスト用fixture関数ではShouldProcessの規約は適用しない。
+            $workerArguments += "-ExcludeTestEventRule"
         }
-        foreach ($finding in $findings) {
-            $null = $analyzerResults.Add($finding)
+
+        $workerOutput = @(& $powerShellExe @workerArguments 2>&1)
+        $workerExitCode = $LASTEXITCODE
+        if ($workerExitCode -ne 0) {
+            $details = ($workerOutput | Out-String).Trim()
+            throw ("PSScriptAnalyzer実行に失敗しました: {0}{1}{2}" -f $path,[Environment]::NewLine,$details)
+        }
+
+        $jsonText = ($workerOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+        if ([string]::IsNullOrWhiteSpace($jsonText)) {
+            throw ("PSScriptAnalyzerの結果が空です: {0}" -f $path)
+        }
+        if ($jsonText.Trim() -ne "[]") {
+            $findings = @(ConvertFrom-Json -InputObject $jsonText)
+            foreach ($finding in $findings) {
+                $null = $analyzerResults.Add($finding)
+            }
         }
     }
     if ($analyzerResults.Count -gt 0) {
         $analyzerResults | Format-Table -AutoSize
         throw ("PSScriptAnalyzerで {0} 件の指摘が見つかりました。" -f $analyzerResults.Count)
     }
-    Write-Output "[PASS] PSScriptAnalyzer: 指摘なし"
+    Write-Output "[PASS] PSScriptAnalyzer: 指摘なし（ファイル別プロセス実行）"
 } else {
     Write-Warning "PSScriptAnalyzerが見つからないため、この検証のみスキップしました。"
 }
