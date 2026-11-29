@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$ReleaseApiUrl = "http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest",
-    [string]$ComposeFile = (Join-Path $PSScriptRoot "mock-release\\compose.yaml"),
+    [string]$ComposeFile = "tests\\mock-release\\compose.yaml",
     [int]$StartupTimeoutSeconds = 30
 )
 
