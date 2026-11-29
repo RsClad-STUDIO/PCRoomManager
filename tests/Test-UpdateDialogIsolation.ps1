@@ -166,7 +166,7 @@ finally {
             Invoke-MockCompose -Arguments @("up","-d","--build","--force-recreate")
             [void](Wait-MockApi -ExpectedScenario $originalScenario -ExpectedVersion $originalVersion)
         } catch { Write-Warning "疑似APIの元状態への復元に失敗しました: $($_.Exception.Message)" }
-    } else {
+    } elseif (-not $mockContainerExisted) {
         try { Invoke-MockCompose -Arguments @("down") } catch { Write-Warning "テスト用Dockerコンテナの停止に失敗しました: $($_.Exception.Message)" }
     }
     if ($hadScenarioEnv) { $env:MOCK_SCENARIO = $originalScenarioEnv } else { Remove-Item Env:MOCK_SCENARIO -ErrorAction SilentlyContinue }
