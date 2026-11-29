@@ -84,7 +84,7 @@ $testPassed = $false
 function Invoke-TestCompose {
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='隔離テスト専用のDocker Compose操作です。固有のComposeプロジェクト名と一時Composeファイルに対象を限定します。')]
     param([string[]]$Arguments)
-    & docker compose -p $projectName -f $composeFile @Arguments
+    & docker compose --project-name $projectName --file $composeFile @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "専用Docker Composeの実行に失敗しました: $($Arguments -join ' ') (ExitCode=$LASTEXITCODE)"
     }
@@ -218,8 +218,9 @@ services:
 
     Write-TestHost ""
     Write-TestHost "更新確認ダイアログが表示されたら、今回は「はい(Y)」を選択してください。" -ForegroundColor Yellow
-    Write-TestHost "更新後の画面が表示されるまで、このコンソールを閉じないでください。"
-    [void](Read-Host "更新確認ダイアログで「はい」を選択した後、元のテストアプリが閉じたらEnterを押してください")
+    Write-TestHost "新版GUIが表示されても、最初のEnterを押すまでは閉じないでください。" -ForegroundColor Yellow
+    Write-TestHost "旧版アプリが閉じたことを確認したらEnterを押してください。新版の起動確認後に、終了を依頼します。"
+    [void](Read-Host "更新確認ダイアログで「はい」を選択し、旧版アプリが閉じたらEnterを押してください")
 
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
     do {
@@ -323,6 +324,7 @@ services:
     Write-TestHost ""
     Write-TestHost "新版GUIでE2E-UPDATE-TEST-01 / 02の2台が表示されることを確認してください。"
     Write-TestHost "実PC操作ボタンは押さないでください。"
+    Write-TestHost "起動確認は完了しました。ここで初めて新版アプリを通常終了してください。" -ForegroundColor Yellow
     [void](Read-Host "新版アプリを通常終了してからEnterを押してください")
 
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
