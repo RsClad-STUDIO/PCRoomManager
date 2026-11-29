@@ -23,7 +23,7 @@ $functionNodes = @($ast.FindAll({
 if ($functionNodes.Count -ne 1) {
     throw "Invoke-UpdateHandoffを一意に取得できません: $($functionNodes.Count) 件"
 }
-Invoke-Expression $functionNodes[0].Extent.Text
+. ([scriptblock]::Create($functionNodes[0].Extent.Text))
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Handoff-Test-" + [guid]::NewGuid().ToString("N"))
 $passed = 0
@@ -33,13 +33,14 @@ function Write-TestResult {
     param([string]$Name,[bool]$Success,[string]$Detail)
     if ($Success) {
         $script:passed++
-        Write-Host ("[PASS] {0}: {1}" -f $Name,$Detail) -ForegroundColor Green
+        Write-Output ("[PASS] {0}: {1}" -f $Name,$Detail) -ForegroundColor Green
     } else {
         $script:failed++
         Write-Host ("[FAIL] {0}: {1}" -f $Name,$Detail) -ForegroundColor Red
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='隔離テスト用の一時ファイル・ディレクトリだけを作成します。')]
 function New-HandoffFixture {
     param([string]$Name)
     $root = Join-Path $testRoot $Name
@@ -57,7 +58,7 @@ function New-HandoffFixture {
     return $paths
 }
 
-function New-HandoffState {
+function Get-HandoffState {
     return @{
         StartCount = 0
         CloseCount = 0
@@ -70,8 +71,9 @@ function New-HandoffState {
     }
 }
 
-function New-HandoffParameters {
-    param([hashtable]$Fixture,[hashtable]$State)
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='隔離テスト用の引数セットを構築するだけで、システム状態は変更しません。')]
+function Get-HandoffParameterSet {
+    param([hashtable]$Fixture)
     return @{
         PowerShellPath = $Fixture.PowerShellPath
         UpdaterPath = $Fixture.UpdaterPath
@@ -105,8 +107,8 @@ try {
 
     # 操作中はUpdaterを起動せず、検証済みパッケージを破棄する。
     $fixture = New-HandoffFixture -Name "action-running"
-    $state = New-HandoffState
-    $parameters = New-HandoffParameters -Fixture $fixture -State $state
+    $state = Get-HandoffState
+    $parameters = Get-HandoffParameterSet -Fixture $fixture
     $parameters.ActionRunning = $true
     $result = Invoke-UpdateHandoff @parameters
     $ok = ($result.Blocked -and -not $result.Started -and $state.StartCount -eq 0 -and $state.CloseCount -eq 0 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
@@ -184,7 +186,7 @@ finally {
     }
 }
 
-Write-Host ""
+Write-Output ""
 Write-Host ("===== UI→Updater引き継ぎ隔離テスト結果: {0} PASS / {1} FAIL =====" -f $passed,$failed)
 if ($failed -gt 0) { throw "UI→Updater引き継ぎ隔離テストに失敗しました。" }
-Write-Host "[INFO] Start-Processはテスト用コールバックで置き換えました。実Updater・実アプリは起動していません。"
+Write-Output "[INFO] Start-Processはテスト用コールバックで置き換えました。実Updater・実アプリは起動していません。"
