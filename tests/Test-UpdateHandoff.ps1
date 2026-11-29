@@ -117,9 +117,9 @@ try {
     $appClosingState = $modalState
     $modalForm = New-Object System.Windows.Forms.Form
     $modalForm.Add_FormClosing({
-        param($sender,$eventArgs)
-        $null = $sender
-        if (-not $eventArgs.Cancel) { $appClosingState.Allowed = $true }
+        param($formSender,$formEventArgs)
+        $null = $formSender
+        if (-not $formEventArgs.Cancel) { $appClosingState.Allowed = $true }
     }.GetNewClosure())
     $closeApplication = {
         $modalForm.Close()
