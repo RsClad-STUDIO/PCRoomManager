@@ -60,7 +60,6 @@ Assert-Phase3 "Ping timeout時はARP情報より未確認を優先" ((-not $time
 
 Write-Output ""
 Write-Output "===== 座席レイアウト保存・再読込 ====="
-Add-Type -AssemblyName System.Windows.Forms
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Phase3Logic-" + [guid]::NewGuid().ToString("N"))
 try {
     [void](New-Item -ItemType Directory -Path $testRoot -Force)
@@ -73,14 +72,17 @@ try {
     $script:SeatButtons = New-Object System.Collections.ArrayList
     [ordered]@{ ProtectEnabled = $false; TeacherPCs = @("TEACHER-01"); WindowWidth = 1100; WindowHeight = 780 } |
         ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $script:ConfigPath -Encoding UTF8
-    $buttonA = New-Object System.Windows.Forms.Button
-    $buttonA.Tag = [pscustomobject]@{ Name = "NORMAL-01"; IP = "192.0.2.10"; MAC = "02-00-00-00-00-10" }
-    $buttonA.Location = [System.Drawing.Point]::new(20,110)
-    $buttonA.Size = [System.Drawing.Size]::new(100,60)
-    $buttonB = New-Object System.Windows.Forms.Button
-    $buttonB.Tag = [pscustomobject]@{ Name = "TEACHER-01"; IP = "192.0.2.11"; MAC = "02-00-00-00-00-11" }
-    $buttonB.Location = [System.Drawing.Point]::new(150,110)
-    $buttonB.Size = [System.Drawing.Size]::new(100,60)
+    # Save-PcListLayoutが参照する座席プロパティだけを持つ軽量テストダブル。
+    $buttonA = [pscustomobject]@{
+        Left = 20; Top = 110; Width = 100; Height = 60
+        Tag = [pscustomobject]@{ Name = "NORMAL-01"; IP = "192.0.2.10"; MAC = "02-00-00-00-00-10" }
+        Location = [pscustomobject]@{ X = 20; Y = 110 }
+    }
+    $buttonB = [pscustomobject]@{
+        Left = 150; Top = 110; Width = 100; Height = 60
+        Tag = [pscustomobject]@{ Name = "TEACHER-01"; IP = "192.0.2.11"; MAC = "02-00-00-00-00-11" }
+        Location = [pscustomobject]@{ X = 150; Y = 110 }
+    }
     [void]$script:SeatButtons.Add($buttonA)
     [void]$script:SeatButtons.Add($buttonB)
     $firstSave = Save-PcListLayout
@@ -93,7 +95,9 @@ try {
     $savedConfig = Get-Content -LiteralPath $script:ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-Phase3 "ProtectEnabled=falseを維持する" ($savedConfig.ProtectEnabled -eq $false)
     Assert-Phase3 "TeacherPCsを維持する" (@($savedConfig.TeacherPCs) -contains "TEACHER-01")
-    $buttonA.Location = [System.Drawing.Point]::new(44,166)
+    $buttonA.Left = 44
+    $buttonA.Top = 166
+    $buttonA.Location = [pscustomobject]@{ X = 44; Y = 166 }
     $secondSave = Save-PcListLayout
     $reloaded = @(Get-Content -LiteralPath $script:PcListPath -Raw -Encoding UTF8 | ConvertFrom-Json)
     $reloadedA = @($reloaded | Where-Object { $_.Name -eq "NORMAL-01" }) | Select-Object -First 1
