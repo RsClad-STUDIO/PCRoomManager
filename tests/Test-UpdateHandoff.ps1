@@ -110,31 +110,41 @@ function Get-HandoffParameterSet {
 try {
     [void](New-Item -ItemType Directory -Path $testRoot -Force)
 
-    # ShowDialog中はClose()の呼び出し元へ戻った時点でVisible/IsDisposedが
-    # まだ更新されない。実アプリと同じFormClosingハンドラーの確定フラグを検証する。
+    # 実アプリと同じ共有参照型状態をFormClosingとGetNewClosure()で共有し、
+    # Timer Tickから終了コールバックを実行してShowDialogの終了まで検証する。
     Add-Type -AssemblyName System.Windows.Forms
-    $modalState = @{ AppClosing=$false; VisibleAfterDialog=$true; IsDisposedAfterDialog=$false }
+    $modalState = @{ Allowed=$false; CallbackResult=$false; VisibleAfterDialog=$true; IsDisposedAfterDialog=$false }
+    $appClosingState = $modalState
     $modalForm = New-Object System.Windows.Forms.Form
     $modalForm.Add_FormClosing({
         param($sender,$eventArgs)
         $null = $sender
-        if (-not $eventArgs.Cancel) { $modalState.AppClosing = $true }
+        if (-not $eventArgs.Cancel) { $appClosingState.Allowed = $true }
     }.GetNewClosure())
+    $closeApplication = {
+        $modalForm.Close()
+        return [bool]$appClosingState.Allowed
+    }.GetNewClosure()
     $modalTimer = New-Object System.Windows.Forms.Timer
     $modalTimer.Interval = 100
     $modalTimer.Add_Tick({
         $modalTimer.Stop()
-        $modalForm.Close()
-        $modalState.AppClosingAfterClose = [bool]$modalState.AppClosing
+        $modalState.CallbackResult = [bool](& $closeApplication)
     }.GetNewClosure())
     $modalForm.Add_Shown({ $modalTimer.Start() })
     [void]$modalForm.ShowDialog()
     $modalState.VisibleAfterDialog = [bool]$modalForm.Visible
     $modalState.IsDisposedAfterDialog = [bool]$modalForm.IsDisposed
     $modalTimer.Dispose()
-    $modalCloseAccepted = ($modalState.AppClosingAfterClose -and -not $modalState.VisibleAfterDialog)
-    Write-TestResult -Name "modal-form-close" -Success $modalCloseAccepted -Detail ("FormClosing許可={0}, ShowDialog終了後Visible={1}, IsDisposed={2}" -f $modalState.AppClosingAfterClose,$modalState.VisibleAfterDialog,$modalState.IsDisposedAfterDialog)
-    if (-not $modalCloseAccepted) { throw "モーダルフォームの終了許可またはShowDialog終了を確認できません。" }
+    $appSource = Get-Content -LiteralPath $appPath -Raw
+    $productionWiringPresent = (
+        $appSource.Contains('$appClosingState = $Script:AppClosingState') -and
+        $appSource.Contains('return [bool]$appClosingState.Allowed') -and
+        $appSource.Contains('$Script:AppClosingState.Allowed = $true')
+    )
+    $modalCloseAccepted = ($modalState.CallbackResult -and -not $modalState.VisibleAfterDialog -and $productionWiringPresent)
+    Write-TestResult -Name "modal-form-close" -Success $modalCloseAccepted -Detail ("終了コールバック={0}, FormClosing許可={1}, ShowDialog終了後Visible={2}, IsDisposed={3}, 本体配線={4}" -f $modalState.CallbackResult,$modalState.Allowed,$modalState.VisibleAfterDialog,$modalState.IsDisposedAfterDialog,$productionWiringPresent)
+    if (-not $modalCloseAccepted) { throw "共有状態を使った終了コールバックまたはShowDialog終了を確認できません。" }
 
     # 操作中はUpdaterを起動せず、検証済みパッケージを破棄する。
     $fixture = New-HandoffFixture -Name "action-running"
