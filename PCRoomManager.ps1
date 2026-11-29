@@ -2605,286 +2605,321 @@ $form.Controls.Add($statusStrip)
 # -----------------------------------------------------------------
 # GitHub Releases オンライン更新
 # -----------------------------------------------------------------
+function Start-UpdateRunspaceTask {
+    param(
+        [Parameter(Mandatory=$true)][string]$ScriptText,
+        [Parameter(Mandatory=$true)]$Argument,
+        [Parameter(Mandatory=$true)][string]$TaskName
+    )
+    $runspace = $null
+    $powerShell = $null
+    try {
+        $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+        $runspace.ApartmentState = [System.Threading.ApartmentState]::MTA
+        $runspace.ThreadOptions = [System.Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
+        $runspace.Open()
+        $powerShell = [PowerShell]::Create()
+        $powerShell.Runspace = $runspace
+        [void]$powerShell.AddScript($ScriptText).AddArgument($Argument)
+        $asyncResult = $powerShell.BeginInvoke()
+        return @{
+            Name = $TaskName
+            Runspace = $runspace
+            PowerShell = $powerShell
+            AsyncResult = $asyncResult
+        }
+    } catch {
+        if ($powerShell) { $powerShell.Dispose() }
+        if ($runspace) { $runspace.Dispose() }
+        throw
+    }
+}
+
+function Stop-UpdateRunspaceTask {
+    param($Task)
+    if (-not $Task) { return }
+    try {
+        if ($Task.PowerShell -and $Task.AsyncResult -and -not $Task.AsyncResult.IsCompleted) {
+            $null = $Task.PowerShell.BeginStop($null, $null)
+        }
+    } catch { $null = $_ }
+    try { if ($Task.PowerShell) { $Task.PowerShell.Dispose() } } catch { $null = $_ }
+    try { if ($Task.Runspace) { $Task.Runspace.Dispose() } } catch { $null = $_ }
+}
+
 function Start-ReleaseUpdateCheck {
-    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。更新確認は起動後のバックグラウンド処理であり、ユーザーへの更新確認は完了コールバックで行うため、ShouldProcessは適用しません。')]
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。更新確認は起動後の専用Runspaceで行い、ユーザーへの更新確認はUIスレッドで行うため、ShouldProcessは適用しません。')]
     param()
     if ($Script:UpdateCheckWorker -or $Script:AppClosing) { return }
-    $worker = New-Object System.ComponentModel.BackgroundWorker
-    $Script:UpdateCheckWorker = $worker
-    $state = [hashtable]::Synchronized(@{ Completed = $false; Result = $null })
-    $Script:UpdateCheckState = $state
+
+    $checkScript = @'
+param($inputData)
+$stage = "APIへの接続"
+$httpStatus = $null
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $request = [Net.HttpWebRequest]::Create([string]$inputData.ReleaseApiUrl)
+    $request.Method = "GET"
+    $request.UserAgent = "PCRoomManager"
+    $request.Accept = "application/vnd.github+json"
+    $request.Timeout = 7000
+    $request.ReadWriteTimeout = 7000
+    $response = $null
+    $reader = $null
+    try {
+        $response = $request.GetResponse()
+        $httpStatus = [int]$response.StatusCode
+        $stage = "API応答の読み取り"
+        $reader = New-Object System.IO.StreamReader($response.GetResponseStream(), [Text.Encoding]::UTF8)
+        $json = $reader.ReadToEnd()
+    } finally {
+        if ($reader) { $reader.Dispose() }
+        if ($response) { $response.Dispose() }
+    }
+    $stage = "JSON解析"
+    $release = ConvertFrom-Json -InputObject $json
+    $tag = [string]$release.tag_name
+    if ($tag -notmatch '^v(?<Version>\d+\.\d+\.\d+)$') {
+        return @{ Available=$false; Error="Release tag format is unsupported."; Stage=$stage; HttpStatusCode=$httpStatus }
+    }
+    $latestVersionText = $Matches.Version
+    $latestVersion = [version]$latestVersionText
+    $stage = "バージョン判定"
+    $currentText = [string]$inputData.CurrentVersion
+    if ($currentText -notmatch '^(?<Version>\d+\.\d+\.\d+)') {
+        return @{ Available=$false; Error="Current application version is invalid."; Stage=$stage; HttpStatusCode=$httpStatus }
+    }
+    if ($latestVersion -le [version]$Matches.Version) {
+        return @{ Available=$false; Current=$currentText; Version=$latestVersionText; HttpStatusCode=$httpStatus }
+    }
+    $stage = "更新アセット確認"
+    $zipName = "PCRoomManager-$tag.zip"
+    $zipAsset = @($release.assets | Where-Object { $_.name -eq $zipName } | Select-Object -First 1)
+    $hashAsset = @($release.assets | Where-Object { $_.name -eq "$zipName.sha256" } | Select-Object -First 1)
+    if ($zipAsset.Count -eq 0 -or $hashAsset.Count -eq 0) {
+        return @{ Available=$false; Error="Release package assets are missing."; Stage=$stage; HttpStatusCode=$httpStatus }
+    }
+    return @{
+        Available=$true
+        Current=$currentText
+        Version=$latestVersionText
+        Tag=$tag
+        Body=[string]$release.body
+        HttpStatusCode=$httpStatus
+        ZipName=$zipName
+        ZipUrl=[string]$zipAsset[0].browser_download_url
+        HashUrl=[string]$hashAsset[0].browser_download_url
+    }
+} catch {
+    return @{ Available=$false; Error=$_.Exception.Message; Stage=$stage; HttpStatusCode=$httpStatus }
+}
+'@
+
     Write-Log "オンライン更新確認を開始: $($Script:CONST.RELEASE_API_URL)" -Level INFO
-    # BackgroundWorkerの別スレッドへ必要な値を明示的に渡す。
-    $workerArguments = @{
+    $arguments = @{
         ReleaseApiUrl = [string]$Script:CONST.RELEASE_API_URL
         CurrentVersion = [string]$Script:CONST.APP_VERSION
-        State = $state
     }
-    $worker.add_DoWork({
-        param($eventSource, $e)
-        $null = $eventSource
-        $stage = "APIへの接続"
-        $httpStatus = $null
-        try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            $request = [Net.HttpWebRequest]::Create([string]$e.Argument.ReleaseApiUrl)
-            $request.Method = "GET"
-            $request.UserAgent = "PCRoomManager"
-            $request.Accept = "application/vnd.github+json"
-            $request.Timeout = 7000
-            $request.ReadWriteTimeout = 7000
-            $response = $null
-            $reader = $null
-            try {
-                $response = $request.GetResponse()
-                $httpStatus = [int]$response.StatusCode
-                $stage = "API応答の読み取り"
-                $reader = New-Object System.IO.StreamReader($response.GetResponseStream(), [Text.Encoding]::UTF8)
-                $json = $reader.ReadToEnd()
-            } finally {
-                if ($reader) { $reader.Dispose() }
-                if ($response) { $response.Dispose() }
-            }
-            $stage = "JSON解析"
-            $release = ConvertFrom-Json -InputObject $json
-            $tag = [string]$release.tag_name
-            if ($tag -notmatch '^v(?<Version>\d+\.\d+\.\d+)$') {
-                $e.Result = @{ Available = $false; Error = "Release tag format is unsupported."; Stage = $stage; HttpStatusCode = $httpStatus }
-                return
-            }
-            $latestVersionText = $Matches.Version
-            $latestVersion = [version]$latestVersionText
-            $stage = "バージョン判定"
-            $currentText = [string]$e.Argument.CurrentVersion
-            if ($currentText -notmatch '^(?<Version>\d+\.\d+\.\d+)') {
-                $e.Result = @{ Available = $false; Error = "Current application version is invalid."; Stage = $stage; HttpStatusCode = $httpStatus }
-                return
-            }
-            if ($latestVersion -le [version]$Matches.Version) {
-                $e.Result = @{ Available = $false; Current = $currentText; Version = $latestVersionText; HttpStatusCode = $httpStatus }
-                return
-            }
-            $stage = "更新アセット確認"
-            $zipName = "PCRoomManager-$tag.zip"
-            $zipAsset = @($release.assets | Where-Object { $_.name -eq $zipName } | Select-Object -First 1)
-            $hashAsset = @($release.assets | Where-Object { $_.name -eq "$zipName.sha256" } | Select-Object -First 1)
-            if ($zipAsset.Count -eq 0 -or $hashAsset.Count -eq 0) {
-                $e.Result = @{ Available = $false; Error = "Release package assets are missing."; Stage = $stage; HttpStatusCode = $httpStatus }
-                return
-            }
-            $e.Result = @{
-                Available = $true
-                Current = $currentText
-                Version = $latestVersionText
-                Tag = $tag
-                Body = [string]$release.body
-                HttpStatusCode = $httpStatus
-                ZipName = $zipName
-                ZipUrl = [string]$zipAsset[0].browser_download_url
-                HashUrl = [string]$hashAsset[0].browser_download_url
-            }
-        } catch {
-            $e.Result = @{ Available = $false; Error = $_.Exception.Message; Stage = $stage; HttpStatusCode = $httpStatus }
-        } finally {
-            $e.Argument.State.Result = $e.Result
-            $e.Argument.State.Completed = $true
-        }
-    })
-    # BackgroundWorkerの完了イベントはPowerShellスクリプトブロックを別Runspaceから呼ぶ場合があるため使用しない。
-    # WinForms TimerのTick（UIスレッド）から共有結果をポーリングする。
-    $timer = New-Object System.Windows.Forms.Timer
-    $Script:UpdateCheckTimer = $timer
-    $timer.Interval = 100
-    $timer.Add_Tick({
-        $worker = $Script:UpdateCheckWorker
-        $state = $Script:UpdateCheckState
-        if (-not $worker -or -not $state -or -not $state.Completed) { return }
-        $Script:UpdateCheckTimer.Stop()
-        $Script:UpdateCheckTimer.Dispose()
-        $Script:UpdateCheckTimer = $null
-        $worker.Dispose()
-        $Script:UpdateCheckWorker = $null
-        $Script:UpdateCheckState = $null
-        if ($Script:AppClosing) { return }
-        $result = $state.Result
-        if (-not $result) {
-            Write-Log "オンライン更新確認の結果を取得できませんでした。" -Level ERROR
-            return
-        }
-        if ($result.ContainsKey('Error') -and $result['Error']) {
-            Write-Log "オンライン更新確認に失敗 (段階: $($result.Stage), HTTP: $($result.HttpStatusCode)): $($result['Error'])" -Level WARN
-            return
-        }
-        if (-not $result.Available) {
-            Write-Log "オンライン更新確認完了: 更新なし (現在: $($Script:CONST.APP_VERSION), 最新: $($result.Version), HTTP: $($result.HttpStatusCode))" -Level INFO
-            return
-        }
-        Write-Log "オンライン更新確認完了: 更新あり (現在: $($result.Current), 最新: $($result.Version), HTTP: $($result.HttpStatusCode))" -Level INFO
-        $message = "新しいバージョンが公開されています。" + [Environment]::NewLine +
-            [Environment]::NewLine + "現在: $($result.Current)" +
-            [Environment]::NewLine + "最新版: $($result.Version)" +
-            [Environment]::NewLine + [Environment]::NewLine + "今すぐ更新しますか？"
-        if ($result.Body) {
-            $notes = ([string]$result.Body).Trim()
-            if ($notes.Length -gt 400) { $notes = $notes.Substring(0, 400) + "..." }
-            if ($notes) { $message += [Environment]::NewLine + [Environment]::NewLine + "リリース内容:" + [Environment]::NewLine + $notes }
-        }
-        $answer = [System.Windows.Forms.MessageBox]::Show(
-            $message, "PCRoomManager 更新確認",
-            [System.Windows.Forms.MessageBoxButtons]::YesNo,
-            [System.Windows.Forms.MessageBoxIcon]::Information)
-        if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-        if ($Script:ActionRunning -or $Script:EditMode) {
-            [System.Windows.Forms.MessageBox]::Show(
-                "コマンド実行中、または構成編集モード中は更新できません。処理を終えてから再起動してください。",
-                "更新できません", [System.Windows.Forms.MessageBoxButtons]::OK,
-                [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
-            return
-        }
-        Start-ReleaseUpdateDownload -Release $result
-    })
     try {
-        $worker.RunWorkerAsync($workerArguments)
+        $Script:UpdateCheckWorker = Start-UpdateRunspaceTask -ScriptText $checkScript -Argument $arguments -TaskName "ReleaseUpdateCheck"
+        $timer = New-Object System.Windows.Forms.Timer
+        $Script:UpdateCheckTimer = $timer
+        $timer.Interval = 100
+        $timer.Add_Tick({
+            $task = $Script:UpdateCheckWorker
+            if (-not $task -or -not $task.AsyncResult.IsCompleted) { return }
+            $Script:UpdateCheckTimer.Stop()
+            $Script:UpdateCheckTimer.Dispose()
+            $Script:UpdateCheckTimer = $null
+            $result = $null
+            try {
+                $output = $task.PowerShell.EndInvoke($task.AsyncResult)
+                if ($output.Count -gt 0) { $result = $output[$output.Count - 1] }
+                if ($task.PowerShell.Streams.Error.Count -gt 0) {
+                    $streamError = ($task.PowerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join "; "
+                    if (-not $result) { $result = @{ Available=$false; Error=$streamError; Stage="Runspace実行"; HttpStatusCode=$null } }
+                }
+            } catch {
+                $result = @{ Available=$false; Error=$_.Exception.Message; Stage="Runspace結果取得"; HttpStatusCode=$null }
+            } finally {
+                Stop-UpdateRunspaceTask -Task $task
+                $Script:UpdateCheckWorker = $null
+            }
+            if ($Script:AppClosing) { return }
+            if (-not $result) {
+                Write-Log "オンライン更新確認の結果を取得できませんでした。" -Level ERROR
+                return
+            }
+            if ($result.ContainsKey('Error') -and $result['Error']) {
+                Write-Log "オンライン更新確認に失敗 (段階: $($result.Stage), HTTP: $($result.HttpStatusCode)): $($result['Error'])" -Level WARN
+                return
+            }
+            if (-not $result.Available) {
+                Write-Log "オンライン更新確認完了: 更新なし (現在: $($Script:CONST.APP_VERSION), 最新: $($result.Version), HTTP: $($result.HttpStatusCode))" -Level INFO
+                return
+            }
+            Write-Log "オンライン更新確認完了: 更新あり (現在: $($result.Current), 最新: $($result.Version), HTTP: $($result.HttpStatusCode))" -Level INFO
+            $message = "新しいバージョンが公開されています。" + [Environment]::NewLine +
+                [Environment]::NewLine + "現在: $($result.Current)" +
+                [Environment]::NewLine + "最新版: $($result.Version)" +
+                [Environment]::NewLine + [Environment]::NewLine + "今すぐ更新しますか？"
+            if ($result.Body) {
+                $notes = ([string]$result.Body).Trim()
+                if ($notes.Length -gt 400) { $notes = $notes.Substring(0, 400) + "..." }
+                if ($notes) { $message += [Environment]::NewLine + [Environment]::NewLine + "リリース内容:" + [Environment]::NewLine + $notes }
+            }
+            $answer = [System.Windows.Forms.MessageBox]::Show(
+                $message, "PCRoomManager 更新確認",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Information)
+            if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            if ($Script:ActionRunning -or $Script:EditMode) {
+                [System.Windows.Forms.MessageBox]::Show(
+                    "コマンド実行中、または構成編集モード中は更新できません。処理を終えてから再起動してください。",
+                    "更新できません", [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                return
+            }
+            Start-ReleaseUpdateDownload -Release $result
+        })
         $timer.Start()
     } catch {
         if ($Script:UpdateCheckTimer) { $Script:UpdateCheckTimer.Stop(); $Script:UpdateCheckTimer.Dispose(); $Script:UpdateCheckTimer = $null }
+        Stop-UpdateRunspaceTask -Task $Script:UpdateCheckWorker
         $Script:UpdateCheckWorker = $null
-        $Script:UpdateCheckState = $null
-        $worker.Dispose()
         Write-Log "オンライン更新確認を開始できませんでした: $($_.Exception.Message)" -Level ERROR
     }
 }
 
 function Start-ReleaseUpdateDownload {
-    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。更新パッケージの取得・検証は専用Runspaceで行い、更新実行は別プロセスへ引き継ぐため、ShouldProcessは適用しません。')]
     param([Parameter(Mandatory=$true)][hashtable]$Release)
     if ($Script:UpdateDownloadWorker -or $Script:AppClosing) { return }
-    $worker = New-Object System.ComponentModel.BackgroundWorker
-    $Script:UpdateDownloadWorker = $worker
-    $state = [hashtable]::Synchronized(@{ Completed = $false; Result = $null })
-    $Script:UpdateDownloadState = $state
-    Set-StatusMessage "アプリケーション更新をダウンロードしています..."
-    $worker.add_DoWork({
-        param($eventSource, $e)
-        $null = $eventSource
-        $info = $e.Argument.Release
-        $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
-        try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            [void](New-Item -ItemType Directory -Path $tempRoot -Force)
-            function Save-RemoteUpdateFile {
-                param([string]$Url,[string]$Path)
-                $request = [Net.HttpWebRequest]::Create($Url)
-                $request.Method = "GET"
-                $request.UserAgent = "PCRoomManager"
-                $request.Timeout = 30000
-                $request.ReadWriteTimeout = 30000
-                $response = $null
-                $inputStream = $null
-                $outputStream = $null
-                try {
-                    $response = $request.GetResponse()
-                    $inputStream = $response.GetResponseStream()
-                    $outputStream = [IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-                    $inputStream.CopyTo($outputStream)
-                } finally {
-                    if ($outputStream) { $outputStream.Dispose() }
-                    if ($inputStream) { $inputStream.Dispose() }
-                    if ($response) { $response.Dispose() }
-                }
-            }
-            $zipPath = Join-Path $tempRoot $info.ZipName
-            $hashPath = "$zipPath.sha256"
-            Save-RemoteUpdateFile -Url $info.ZipUrl -Path $zipPath
-            Save-RemoteUpdateFile -Url $info.HashUrl -Path $hashPath
-            $hashText = [IO.File]::ReadAllText($hashPath).Trim()
-            if ($hashText -notmatch '^(?<Hash>[A-Fa-f0-9]{64})(?:\s+.*)?$') { throw "SHA-256ファイルの形式が不正です。" }
-            $expectedHash = $Matches.Hash.ToUpperInvariant()
-            $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()
-            if ($actualHash -ne $expectedHash) { throw "更新ZIPのSHA-256が一致しません。" }
 
-            $packagePath = Join-Path $tempRoot "package"
-            Expand-Archive -LiteralPath $zipPath -DestinationPath $packagePath -Force
-            $manifestPath = Join-Path $packagePath "release-manifest.json"
-            $appPath = Join-Path $packagePath "PCRoomManager.ps1"
-            $updaterPath = Join-Path $packagePath "Update-Application.ps1"
-            foreach ($required in @($manifestPath,$appPath,$updaterPath)) {
-                if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "更新パッケージに必要なファイルがありません。" }
-            }
-            $manifest = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8)
-            if ([string]$manifest.version -ne [string]$info.Version -or [string]$manifest.appFile -ne "PCRoomManager.ps1") {
-                throw "更新パッケージのバージョン情報が一致しません。"
-            }
-            $appHash = (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash
-            if ($appHash -ne [string]$manifest.appSha256) { throw "アプリケーション本体の検証に失敗しました。" }
-            $e.Result = @{ Success=$true; TempRoot=$tempRoot; ZipPath=$zipPath; UpdaterPath=$updaterPath; Version=$info.Version }
-        } catch {
-            $e.Result = @{ Success=$false; TempRoot=$tempRoot; Error=$_.Exception.Message }
-        } finally {
-            $e.Argument.State.Result = $e.Result
-            $e.Argument.State.Completed = $true
-        }
-    })
-    # 完了処理はWinForms TimerのTick（UIスレッド）で行い、BackgroundWorker完了イベントは使用しない。
-    $timer = New-Object System.Windows.Forms.Timer
-    $Script:UpdateDownloadTimer = $timer
-    $timer.Interval = 100
-    $timer.Add_Tick({
-        $worker = $Script:UpdateDownloadWorker
-        $state = $Script:UpdateDownloadState
-        if (-not $worker -or -not $state -or -not $state.Completed) { return }
-        $Script:UpdateDownloadTimer.Stop()
-        $Script:UpdateDownloadTimer.Dispose()
-        $Script:UpdateDownloadTimer = $null
-        $worker.Dispose()
-        $Script:UpdateDownloadWorker = $null
-        $Script:UpdateDownloadState = $null
-        $result = $state.Result
-        if ($Script:AppClosing) {
-            if ($result -and $result.TempRoot -and (Test-Path -LiteralPath $result.TempRoot)) {
-                Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
-            }
-            return
-        }
-        if (-not $result) {
-            Write-Log "更新ダウンロードの結果を取得できませんでした。" -Level ERROR
-            [System.Windows.Forms.MessageBox]::Show("更新の準備結果を取得できませんでした。現在の版は変更されていません。",
-                "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
-            return
-        }
-        if (-not $result.Success) {
-            if ($result.TempRoot -and (Test-Path -LiteralPath $result.TempRoot)) {
-                Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
-            }
-            Write-Log "更新パッケージ検証に失敗: $($result.Error)" -Level ERROR
-            [System.Windows.Forms.MessageBox]::Show("更新の準備に失敗しました。現在の版は変更されていません。" + [Environment]::NewLine + $result.Error,
-                "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
-            return
-        }
-        if ($Script:ActionRunning -or $Script:EditMode) {
-            Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
-            return
-        }
+    $downloadScript = @'
+param($info)
+$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    [void](New-Item -ItemType Directory -Path $tempRoot -Force)
+    function Save-RemoteUpdateFile {
+        param([string]$Url,[string]$Path)
+        $request = [Net.HttpWebRequest]::Create($Url)
+        $request.Method = "GET"
+        $request.UserAgent = "PCRoomManager"
+        $request.Timeout = 30000
+        $request.ReadWriteTimeout = 30000
+        $response = $null
+        $inputStream = $null
+        $outputStream = $null
         try {
-            $powerShellExe = Join-Path $PSHOME "powershell.exe"
-            $argumentLine = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f $result.UpdaterPath,$Script:AppScriptPath,$result.ZipPath,$result.Version,$PID)
-            Start-Process -FilePath $powerShellExe -ArgumentList $argumentLine -WindowStyle Hidden -ErrorAction Stop
-            Write-Log "更新処理を別プロセスへ引き継ぎます: $($result.Version)"
-            $form.Close()
-        } catch {
-            Write-Log "更新プロセス起動失敗: $_" -Level ERROR
-            [System.Windows.Forms.MessageBox]::Show("更新プログラムを起動できませんでした。" + [Environment]::NewLine + $_,
-                "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            $response = $request.GetResponse()
+            $inputStream = $response.GetResponseStream()
+            $outputStream = [IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            $inputStream.CopyTo($outputStream)
+        } finally {
+            if ($outputStream) { $outputStream.Dispose() }
+            if ($inputStream) { $inputStream.Dispose() }
+            if ($response) { $response.Dispose() }
         }
-    })
+    }
+    $zipPath = Join-Path $tempRoot $info.ZipName
+    $hashPath = "$zipPath.sha256"
+    Save-RemoteUpdateFile -Url $info.ZipUrl -Path $zipPath
+    Save-RemoteUpdateFile -Url $info.HashUrl -Path $hashPath
+    $hashText = [IO.File]::ReadAllText($hashPath).Trim()
+    if ($hashText -notmatch '^(?<Hash>[A-Fa-f0-9]{64})(?:\s+.*)?$') { throw "SHA-256ファイルの形式が不正です。" }
+    $expectedHash = $Matches.Hash.ToUpperInvariant()
+    $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()
+    if ($actualHash -ne $expectedHash) { throw "更新ZIPのSHA-256が一致しません。" }
+
+    $packagePath = Join-Path $tempRoot "package"
+    Expand-Archive -LiteralPath $zipPath -DestinationPath $packagePath -Force
+    $manifestPath = Join-Path $packagePath "release-manifest.json"
+    $appPath = Join-Path $packagePath "PCRoomManager.ps1"
+    $updaterPath = Join-Path $packagePath "Update-Application.ps1"
+    foreach ($required in @($manifestPath,$appPath,$updaterPath)) {
+        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "更新パッケージに必要なファイルがありません。" }
+    }
+    $manifest = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8)
+    if ([string]$manifest.version -ne [string]$info.Version -or [string]$manifest.appFile -ne "PCRoomManager.ps1") {
+        throw "更新パッケージのバージョン情報が一致しません。"
+    }
+    $appHash = (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash
+    if ($appHash -ne [string]$manifest.appSha256) { throw "アプリケーション本体の検証に失敗しました。" }
+    return @{ Success=$true; TempRoot=$tempRoot; ZipPath=$zipPath; UpdaterPath=$updaterPath; Version=$info.Version }
+} catch {
+    return @{ Success=$false; TempRoot=$tempRoot; Error=$_.Exception.Message }
+}
+'@
+
+    Set-StatusMessage "アプリケーション更新をダウンロードしています..."
     try {
-        $worker.RunWorkerAsync(@{ Release = $Release; State = $state })
+        $Script:UpdateDownloadWorker = Start-UpdateRunspaceTask -ScriptText $downloadScript -Argument $Release -TaskName "ReleaseUpdateDownload"
+        $timer = New-Object System.Windows.Forms.Timer
+        $Script:UpdateDownloadTimer = $timer
+        $timer.Interval = 100
+        $timer.Add_Tick({
+            $task = $Script:UpdateDownloadWorker
+            if (-not $task -or -not $task.AsyncResult.IsCompleted) { return }
+            $Script:UpdateDownloadTimer.Stop()
+            $Script:UpdateDownloadTimer.Dispose()
+            $Script:UpdateDownloadTimer = $null
+            $result = $null
+            try {
+                $output = $task.PowerShell.EndInvoke($task.AsyncResult)
+                if ($output.Count -gt 0) { $result = $output[$output.Count - 1] }
+                if ($task.PowerShell.Streams.Error.Count -gt 0 -and -not $result) {
+                    $result = @{ Success=$false; TempRoot=$null; Error=(($task.PowerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join "; ") }
+                }
+            } catch {
+                $result = @{ Success=$false; TempRoot=$null; Error=$_.Exception.Message }
+            } finally {
+                Stop-UpdateRunspaceTask -Task $task
+                $Script:UpdateDownloadWorker = $null
+            }
+            if ($Script:AppClosing) {
+                if ($result -and $result.TempRoot -and (Test-Path -LiteralPath $result.TempRoot)) {
+                    Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                return
+            }
+            if (-not $result) {
+                Write-Log "更新ダウンロードの結果を取得できませんでした。" -Level ERROR
+                [System.Windows.Forms.MessageBox]::Show("更新の準備結果を取得できませんでした。現在の版は変更されていません。",
+                    "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+                return
+            }
+            if (-not $result.Success) {
+                if ($result.TempRoot -and (Test-Path -LiteralPath $result.TempRoot)) {
+                    Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                Write-Log "更新パッケージ検証に失敗: $($result.Error)" -Level ERROR
+                [System.Windows.Forms.MessageBox]::Show("更新の準備に失敗しました。現在の版は変更されていません。" + [Environment]::NewLine + $result.Error,
+                    "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+                return
+            }
+            if ($Script:ActionRunning -or $Script:EditMode) {
+                Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+                return
+            }
+            try {
+                $powerShellExe = Join-Path $PSHOME "powershell.exe"
+                $argumentLine = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f $result.UpdaterPath,$Script:AppScriptPath,$result.ZipPath,$result.Version,$PID)
+                Start-Process -FilePath $powerShellExe -ArgumentList $argumentLine -WindowStyle Hidden -ErrorAction Stop
+                Write-Log "更新処理を別プロセスへ引き継ぎます: $($result.Version)"
+                $form.Close()
+            } catch {
+                Write-Log "更新プロセス起動失敗: $_" -Level ERROR
+                [System.Windows.Forms.MessageBox]::Show("更新プログラムを起動できませんでした。" + [Environment]::NewLine + $_,
+                    "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            }
+        })
         $timer.Start()
     } catch {
         if ($Script:UpdateDownloadTimer) { $Script:UpdateDownloadTimer.Stop(); $Script:UpdateDownloadTimer.Dispose(); $Script:UpdateDownloadTimer = $null }
+        Stop-UpdateRunspaceTask -Task $Script:UpdateDownloadWorker
         $Script:UpdateDownloadWorker = $null
-        $Script:UpdateDownloadState = $null
-        $worker.Dispose()
         Write-Log "更新ダウンロードを開始できませんでした: $($_.Exception.Message)" -Level ERROR
         if (-not $Script:AppClosing) {
             [System.Windows.Forms.MessageBox]::Show(
