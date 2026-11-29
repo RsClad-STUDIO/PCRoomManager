@@ -171,7 +171,12 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_json(404, {"message": "Unknown asset"})
             return
-        self.send_bytes(200, payload, content_type, truncate=(SCENARIO == "asset-truncate"))
+        self.send_bytes(
+            200,
+            payload,
+            content_type,
+            truncate=(SCENARIO == "asset-truncate" or (SCENARIO == "zip-truncate" and filename == zip_name)),
+        )
 
 
 if __name__ == "__main__":
