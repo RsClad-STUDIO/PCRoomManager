@@ -2698,7 +2698,7 @@ function Start-ReleaseUpdateCheck {
     $timer.Add_Tick({
         $worker = $Script:UpdateCheckWorker
         $state = $Script:UpdateCheckState
-        if (-not $worker -or -not $state -or -not $state.Completed -or $worker.IsBusy) { return }
+        if (-not $worker -or -not $state -or -not $state.Completed) { return }
         $Script:UpdateCheckTimer.Stop()
         $Script:UpdateCheckTimer.Dispose()
         $Script:UpdateCheckTimer = $null
@@ -2832,7 +2832,7 @@ function Start-ReleaseUpdateDownload {
     $timer.Add_Tick({
         $worker = $Script:UpdateDownloadWorker
         $state = $Script:UpdateDownloadState
-        if (-not $worker -or -not $state -or -not $state.Completed -or $worker.IsBusy) { return }
+        if (-not $worker -or -not $state -or -not $state.Completed) { return }
         $Script:UpdateDownloadTimer.Stop()
         $Script:UpdateDownloadTimer.Dispose()
         $Script:UpdateDownloadTimer = $null
