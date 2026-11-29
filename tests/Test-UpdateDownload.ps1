@@ -1,6 +1,8 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$ReleaseApiUrl = "http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest"
+    [string]$ReleaseApiUrl = "http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest",
+    [ValidateRange(400,599)]
+    [int]$ExpectedApiStatusCode = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,36 +13,65 @@ if (-not (Test-Path -LiteralPath $appPath -PathType Leaf)) {
     throw "PCRoomManager.ps1 が見つかりません: $appPath"
 }
 
-$runspace = $null
-$powerShell = $null
-$result = $null
+function Get-HttpStatusCode {
+    param([Parameter(Mandatory=$true)][string]$Url)
+
+    $request = [Net.HttpWebRequest]::Create($Url)
+    $request.Method = "GET"
+    $request.UserAgent = "PCRoomManager-Download-Test"
+    $request.Accept = "application/vnd.github+json"
+    $request.Timeout = 10000
+    try {
+        $response = $request.GetResponse()
+        try { return [int]$response.StatusCode }
+        finally { $response.Dispose() }
+    } catch [Net.WebException] {
+        if ($_.Exception.Response) {
+            try { return [int]$_.Exception.Response.StatusCode }
+            finally { $_.Exception.Response.Dispose() }
+        }
+        throw
+    }
+}
+
+function Invoke-EmbeddedUpdateScript {
+    param(
+        [Parameter(Mandatory=$true)][string]$ScriptText,
+        [Parameter(Mandatory=$true)][hashtable]$Argument
+    )
+
+    $runspace = $null
+    $powerShell = $null
+    try {
+        $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+        $runspace.ApartmentState = [System.Threading.ApartmentState]::MTA
+        $runspace.Open()
+        $powerShell = [PowerShell]::Create()
+        $powerShell.Runspace = $runspace
+        [void]$powerShell.AddScript($ScriptText).AddArgument($Argument)
+        $output = $powerShell.Invoke()
+        if ($powerShell.Streams.Error.Count -gt 0) {
+            $errors = ($powerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join "; "
+            throw "更新Runspaceでエラーが発生しました: $errors"
+        }
+        if ($output.Count -eq 0) { throw "更新Runspaceから結果を取得できませんでした。" }
+        return $output[$output.Count - 1]
+    } finally {
+        if ($powerShell) {
+            try { $powerShell.Dispose() } catch { $null = $_ }
+        }
+        if ($runspace) {
+            try { $runspace.Close(); $runspace.Dispose() } catch { $null = $_ }
+        }
+    }
+}
+
+$downloadResult = $null
 
 try {
     $apiUri = [Uri]$ReleaseApiUrl
     if ($apiUri.Scheme -ne "http" -or $apiUri.Host -notin @("127.0.0.1", "localhost") -or $apiUri.Port -ne 8080 -or $apiUri.AbsolutePath -ne "/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest") {
         throw "安全確認: Release API URLはローカル疑似サーバーの8080番ポートに限定しています。"
-    }
-    Write-Host "[INFO] ローカル疑似Release APIを確認します: $ReleaseApiUrl"
-    $releaseResponse = Invoke-RestMethod -Uri $ReleaseApiUrl -Method Get -TimeoutSec 10 -Headers @{ Accept = "application/vnd.github+json"; "User-Agent" = "PCRoomManager-Download-Test" }
-
-    $tag = [string]$releaseResponse.tag_name
-    if ($tag -notmatch '^v(?<Version>\d+\.\d+\.\d+)$') {
-        throw "Release tagの形式が不正です: $tag"
-    }
-    $version = $Matches.Version
-    $zipName = "PCRoomManager-$tag.zip"
-
-    $zipAsset = @($releaseResponse.assets | Where-Object { $_.name -eq $zipName } | Select-Object -First 1)
-    $hashAsset = @($releaseResponse.assets | Where-Object { $_.name -eq "$zipName.sha256" } | Select-Object -First 1)
-    if ($zipAsset.Count -eq 0 -or $hashAsset.Count -eq 0) {
-        throw "Release APIにZIPまたはSHA-256アセットがありません。"
-    }
-
-    foreach ($assetUrl in @([string]$zipAsset[0].browser_download_url, [string]$hashAsset[0].browser_download_url)) {
-        $uri = [Uri]$assetUrl
-        if ($uri.Scheme -ne "http" -or $uri.Host -notin @("127.0.0.1", "localhost") -or $uri.Port -ne 8080) {
-            throw "安全確認: アセットURLがローカルHTTPではありません: $assetUrl"
-        }
     }
 
     $tokens = $null
@@ -50,66 +81,96 @@ try {
         throw "PCRoomManager.ps1 のParserエラー: $($parseErrors[0].Message)"
     }
 
-    $assignments = $ast.FindAll({
-        param($node)
-        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-        $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
-        $node.Left.VariablePath.UserPath -eq "downloadScript"
-    }, $true)
+    # アプリ本体の更新確認・ダウンロード用here-stringをASTから取得する。
+    $scriptTexts = @{}
+    foreach ($scriptName in @("checkScript", "downloadScript")) {
+        $assignments = $ast.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $node.Left.VariablePath.UserPath -eq $scriptName
+        }, $true)
 
-    if ($assignments.Count -ne 1) {
-        throw "アプリ内のダウンロード処理の代入文を一意に取得できません: $($assignments.Count) 件"
+        if ($assignments.Count -ne 1) {
+            throw "アプリ内の $scriptName 代入文を一意に取得できません: $($assignments.Count) 件"
+        }
+
+        $stringNodes = @($assignments[0].Right.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $true))
+
+        if ($stringNodes.Count -ne 1) {
+            throw "アプリ内の $scriptName here-stringを一意に取得できません: $($stringNodes.Count) 件"
+        }
+        $scriptTexts[$scriptName] = $stringNodes[0].Value
     }
 
-    # AssignmentStatementAst.Right は PipelineAst で包まれるため、
-    # 右辺配下から here-string の StringConstantExpressionAst を取得する。
-    $stringNodes = @($assignments[0].Right.FindAll({
-        param($node)
-        $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
-    }, $true))
-
-    if ($stringNodes.Count -ne 1) {
-        throw "アプリ内のダウンロード処理 here-string を一意に取得できません: $($stringNodes.Count) 件"
+    Write-Host "[INFO] アプリ本体と同じ更新確認スクリプトを専用Runspaceで実行します。"
+    $checkResult = Invoke-EmbeddedUpdateScript -ScriptText $scriptTexts.checkScript -Argument @{
+        ReleaseApiUrl = $ReleaseApiUrl
+        CurrentVersion = "0.0.0-dev"
     }
 
-    $downloadScript = $stringNodes[0].Value
+    if (-not $checkResult.Available -and $checkResult.Error) {
+        if ($ExpectedApiStatusCode -eq 0) {
+            throw "更新確認APIがエラーを返しました（期待HTTPステータス未指定）: $($checkResult.Error)"
+        }
+
+        $actualStatusCode = Get-HttpStatusCode -Url $ReleaseApiUrl
+        if ($actualStatusCode -ne $ExpectedApiStatusCode) {
+            throw "APIエラーのHTTPステータスが一致しません。期待: $ExpectedApiStatusCode / 実際: $actualStatusCode"
+        }
+        if ($checkResult.Available -ne $false) {
+            throw "APIエラー時に更新可能と判定されました。"
+        }
+
+        Write-Host "[PASS] アプリ本体の更新確認処理がAPIエラーを捕捉"
+        Write-Host "[PASS] 更新可能と誤判定せず処理を終了 (HTTP: $actualStatusCode / 段階: $($checkResult.Stage))"
+        Write-Host "[INFO] ダウンロードRunspace・Updaterは起動していません。既存ファイルは変更していません。"
+        return
+    }
+
+    if ($ExpectedApiStatusCode -ne 0) {
+        throw "指定されたHTTP $ExpectedApiStatusCode が発生しませんでした。"
+    }
+    if (-not $checkResult.Available) {
+        $reason = if ($checkResult.Error) { [string]$checkResult.Error } else { "更新情報を取得できませんでした。" }
+        throw "更新確認に失敗しました: $reason"
+    }
+
+    $version = [string]$checkResult.Version
+    $zipName = [string]$checkResult.ZipName
     $releaseInfo = @{
         Version = $version
         ZipName = $zipName
-        ZipUrl = [string]$zipAsset[0].browser_download_url
-        HashUrl = [string]$hashAsset[0].browser_download_url
+        ZipUrl = [string]$checkResult.ZipUrl
+        HashUrl = [string]$checkResult.HashUrl
+    }
+
+    foreach ($assetUrl in @($releaseInfo.ZipUrl, $releaseInfo.HashUrl)) {
+        $uri = [Uri]$assetUrl
+        if ($uri.Scheme -ne "http" -or $uri.Host -notin @("127.0.0.1", "localhost") -or $uri.Port -ne 8080) {
+            throw "安全確認: アセットURLがローカルHTTPではありません: $assetUrl"
+        }
     }
 
     Write-Host "[INFO] アプリ本体と同じダウンロード・検証スクリプトを専用Runspaceで実行します。"
-    $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
-    $runspace.ApartmentState = [System.Threading.ApartmentState]::MTA
-    $runspace.Open()
+    $downloadResult = Invoke-EmbeddedUpdateScript -ScriptText $scriptTexts.downloadScript -Argument $releaseInfo
 
-    $powerShell = [PowerShell]::Create()
-    $powerShell.Runspace = $runspace
-    [void]$powerShell.AddScript($downloadScript).AddArgument($releaseInfo)
-    $output = $powerShell.Invoke()
-
-    if ($output.Count -gt 0) {
-        $result = $output[$output.Count - 1]
-    }
-    if ($powerShell.Streams.Error.Count -gt 0) {
-        $errors = ($powerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join "; "
-        throw "ダウンロードRunspaceでエラーが発生しました: $errors"
-    }
-    if (-not $result -or -not $result.Success) {
-        $reason = if ($result -and $result.Error) { [string]$result.Error } else { "結果を取得できませんでした。" }
+    if (-not $downloadResult -or -not $downloadResult.Success) {
+        $reason = if ($downloadResult -and $downloadResult.Error) { [string]$downloadResult.Error } else { "結果を取得できませんでした。" }
         throw "更新パッケージの取得・検証に失敗しました: $reason"
     }
 
-    if (-not (Test-Path -LiteralPath $result.ZipPath -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath $downloadResult.ZipPath -PathType Leaf)) {
         throw "検証済みZIPが一時フォルダーに見つかりません。"
     }
-    if (-not (Test-Path -LiteralPath $result.UpdaterPath -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath $downloadResult.UpdaterPath -PathType Leaf)) {
         throw "ZIP内のUpdate-Application.ps1が見つかりません。"
     }
 
-    Write-Host "[PASS] Release APIからアセット情報を取得"
+    Write-Host "[PASS] アプリ本体の更新確認処理でRelease APIからアセット情報を取得"
     Write-Host "[PASS] ZIPとSHA-256ファイルをダウンロード"
     Write-Host "[PASS] ZIPのSHA-256照合"
     Write-Host "[PASS] ZIP展開とrelease-manifest.json検証"
@@ -118,14 +179,8 @@ try {
     Write-Host "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
 }
 finally {
-    if ($powerShell) {
-        try { $powerShell.Dispose() } catch { $null = $_ }
-    }
-    if ($runspace) {
-        try { $runspace.Close(); $runspace.Dispose() } catch { $null = $_ }
-    }
-    if ($result -and $result.TempRoot -and (Test-Path -LiteralPath $result.TempRoot -PathType Container)) {
-        Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    if ($downloadResult -and $downloadResult.TempRoot -and (Test-Path -LiteralPath $downloadResult.TempRoot -PathType Container)) {
+        Remove-Item -LiteralPath $downloadResult.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host "[INFO] テスト用一時ファイルを削除しました。"
     }
 }
