@@ -11,7 +11,7 @@ $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
 $mockRoot = Join-Path $PSScriptRoot "mock-release"
 $version = "0.0.1"
-$apiUrl = "http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest"
+$apiUrl = $null
 
 if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -lt 1) {
     throw "Windows PowerShell 5.1で実行してください。"
@@ -28,14 +28,15 @@ if ($existingMutex) {
     throw "PCRoomManagerが起動しています。通常終了してから実行してください。"
 }
 
-$portProbe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,8080)
+$portProbe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,0)
 try {
     $portProbe.Start()
+    $mockPort = ([System.Net.IPEndPoint]$portProbe.LocalEndpoint).Port
+} finally {
     $portProbe.Stop()
-} catch {
-    try { $portProbe.Stop() } catch { }
-    throw "127.0.0.1:8080 が既に使用されています。既存サービスを変更せず中止しました。"
 }
+if ($mockPort -lt 1) { throw "疑似Release API用の空きポートを取得できませんでした。" }
+$apiUrl = "http://127.0.0.1:$mockPort/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest"
 
 $dockerVersion = & docker compose version 2>&1
 if ($LASTEXITCODE -ne 0) { throw "Docker Compose v2を利用できません: $dockerVersion" }
@@ -76,7 +77,7 @@ function Wait-TestApi {
     do {
         Start-Sleep -Milliseconds 500
         try {
-            $health = Invoke-RestMethod -Uri "http://127.0.0.1:8080/healthz" -TimeoutSec 2
+            $health = Invoke-RestMethod -Uri "http://127.0.0.1:$mockPort/healthz" -TimeoutSec 2
             if ($health.status -eq "ok" -and $health.scenario -eq "normal" -and $health.version -eq $version) {
                 return
             }
@@ -153,10 +154,11 @@ services:
       dockerfile: Dockerfile
     container_name: $containerName
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:$mockPort:$mockPort"
     environment:
       MOCK_VERSION: "$version"
       MOCK_SCENARIO: "normal"
+      MOCK_PORT: "$mockPort"
     volumes:
       - "${dataPath}:/data:ro"
     restart: "no"
@@ -167,8 +169,8 @@ services:
     Wait-TestApi
 
     $releaseApi = Invoke-RestMethod -Uri $apiUrl -TimeoutSec 5
-    $expectedZipUrl = "http://127.0.0.1:8080/assets/$zipName"
-    $expectedHashUrl = "http://127.0.0.1:8080/assets/$zipName.sha256"
+    $expectedZipUrl = "http://127.0.0.1:$mockPort/assets/$zipName"
+    $expectedHashUrl = "http://127.0.0.1:$mockPort/assets/$zipName.sha256"
     if ([string]$releaseApi.tag_name -ne "v$version" -or
         -not (@($releaseApi.assets | Where-Object { $_.browser_download_url -eq $expectedZipUrl }).Count) -or
         -not (@($releaseApi.assets | Where-Object { $_.browser_download_url -eq $expectedHashUrl }).Count)) {
