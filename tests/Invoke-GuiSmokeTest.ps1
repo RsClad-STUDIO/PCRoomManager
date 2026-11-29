@@ -141,10 +141,15 @@ function Wait-MainWindow {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
         $TargetProcess.Refresh()
-        foreach ($window in (Get-ProcessWindows -TargetProcess $TargetProcess)) {
+        # メインフォームは従来どおりデスクトップUIAツリーから取得する。
+        # FromHandleで取得した要素は、WinForms子コントロールの検索結果が
+        # 従来と異なる環境があったため、座席ボタン検索のルートには使用しない。
+        foreach ($window in (Get-DesktopWindows)) {
             try {
-                if ($window.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window -and
-                    $window.Current.Name -eq $mainTitle) { return $window }
+                $current = $window.Current
+                if ($current.ProcessId -eq [int]$TargetProcess.Id -and
+                    $current.ControlType -eq [System.Windows.Automation.ControlType]::Window -and
+                    $current.Name -eq $mainTitle) { return $window }
             } catch { $null = $_ }
         }
         Start-Sleep -Milliseconds 250
