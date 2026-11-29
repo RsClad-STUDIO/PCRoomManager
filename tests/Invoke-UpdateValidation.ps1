@@ -44,7 +44,12 @@ if ($parseFailed) { throw "PowerShell Parser検証に失敗しました。" }
 Write-Output ""
 Write-Output "===== PSScriptAnalyzer検証 ====="
 if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
-    $analyzerResults = @(Invoke-ScriptAnalyzer -Path ($scriptPaths | Select-Object -Unique))
+    $analyzerResults = New-Object System.Collections.Generic.List[object]
+    foreach ($path in ($scriptPaths | Select-Object -Unique)) {
+        foreach ($finding in @(Invoke-ScriptAnalyzer -Path $path)) {
+            $null = $analyzerResults.Add($finding)
+        }
+    }
     if ($analyzerResults.Count -gt 0) {
         $analyzerResults | Format-Table -AutoSize
         throw ("PSScriptAnalyzerで {0} 件の指摘が見つかりました。" -f $analyzerResults.Count)
