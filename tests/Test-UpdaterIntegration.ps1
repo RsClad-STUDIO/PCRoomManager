@@ -201,9 +201,9 @@ try {
     $successMarker = Join-Path $testRoot "success-new.pid"
     $rollbackMarker = Join-Path $testRoot "rollback-new.pid"
 
-    Invoke-UpdaterScenario -Name "success" -NewAppText (New-DummyAppScript -MarkerPath $successMarker -StayAlive $true) -ManifestValid $true -ExpectNewApp $true -NewMarkerPath $successMarker
-    Invoke-UpdaterScenario -Name "rollback" -NewAppText (New-DummyAppScript -MarkerPath $rollbackMarker -StayAlive $false) -ManifestValid $true -ExpectNewApp $false -NewMarkerPath $rollbackMarker
-    Invoke-UpdaterScenario -Name "manifest-mismatch" -NewAppText (New-DummyAppScript -MarkerPath (Join-Path $testRoot "should-not-run.pid") -StayAlive $true) -ManifestValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "should-not-run.pid")
+    Invoke-UpdaterScenario -Name "success" -NewAppText (Get-DummyAppScriptText -MarkerPath $successMarker -StayAlive $true) -ManifestValid $true -ExpectNewApp $true -NewMarkerPath $successMarker
+    Invoke-UpdaterScenario -Name "rollback" -NewAppText (Get-DummyAppScriptText -MarkerPath $rollbackMarker -StayAlive $false) -ManifestValid $true -ExpectNewApp $false -NewMarkerPath $rollbackMarker
+    Invoke-UpdaterScenario -Name "manifest-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "should-not-run.pid") -StayAlive $true) -ManifestValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "should-not-run.pid")
 }
 catch {
     Write-TestResult -Name "harness" -Success $false -Detail $_.Exception.Message
