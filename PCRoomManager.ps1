@@ -89,10 +89,8 @@ $Script:COLOR = @{
 $Script:AppScriptPath  = $PSCommandPath
 $Script:ScriptDir      = Split-Path -Parent $Script:AppScriptPath
 $Script:UpdateCheckWorker = $null
-$Script:UpdateCheckState = $null
 $Script:UpdateCheckTimer = $null
 $Script:UpdateDownloadWorker = $null
-$Script:UpdateDownloadState = $null
 $Script:UpdateDownloadTimer = $null
 $Script:LogDir         = Join-Path (Split-Path -Parent $Script:ScriptDir) $Script:CONST.LOG_DIR
 $Script:LogPath        = Join-Path $Script:LogDir    $Script:CONST.LOG_FILENAME
@@ -1825,7 +1823,7 @@ function Invoke-SeatAction {
             foreach ($target in $Targets) {
                 $ps = $null
                 try {
-                    $ps = [System.Management.Automation.PowerShell]::Create()
+                    $ps = [PowerShell]::Create()
                     $ps.RunspacePool = $pool
                     [void]$ps.AddScript($jobScript)
                     [void]$ps.AddArgument($target)          # $pc
