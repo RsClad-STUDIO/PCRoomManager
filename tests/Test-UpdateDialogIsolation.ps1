@@ -74,15 +74,16 @@ try {
     $mockContainerExisted = ($allContainers.Count -gt 0)
     $running = @(& docker compose -f $composePath ps --status running -q)
     if ($LASTEXITCODE -ne 0) { throw "Docker Composeの稼働状態を確認できません。" }
-    $mockWasRunning = ($running.Count -gt 0)
-    if ($mockContainerExisted -and -not $mockWasRunning) {
+    $containerIsRunning = ($running.Count -gt 0)
+    if ($mockContainerExisted -and -not $containerIsRunning) {
         throw "既存の疑似APIコンテナが停止状態です。既存コンテナを変更しないため、起動せずに中止しました。"
     }
-    if ($mockWasRunning) {
+    if ($containerIsRunning) {
         $originalHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8080/healthz" -TimeoutSec 5
         if ($originalHealth.status -ne "ok") { throw "既存の疑似API状態を確認できません。" }
         $originalScenario = [string]$originalHealth.scenario
         $originalVersion = [string]$originalHealth.version
+        $mockWasRunning = $true
     }
 
     # compose.yamlの読み取り専用distマウント先を用意する。配布物は作成・変更しない。
