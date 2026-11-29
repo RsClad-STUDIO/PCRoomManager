@@ -158,7 +158,7 @@ services:
       MOCK_VERSION: "$version"
       MOCK_SCENARIO: "normal"
     volumes:
-      - "$dataPath:/data:ro"
+      - "${dataPath}:/data:ro"
     restart: "no"
 "@
     [IO.File]::WriteAllText($composeFile,$composeText,(New-Object Text.UTF8Encoding($false)))
