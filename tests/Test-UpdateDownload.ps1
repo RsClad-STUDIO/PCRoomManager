@@ -16,6 +16,10 @@ $powerShell = $null
 $result = $null
 
 try {
+    $apiUri = [Uri]$ReleaseApiUrl
+    if ($apiUri.Scheme -ne "http" -or $apiUri.Host -notin @("127.0.0.1", "localhost") -or $apiUri.Port -ne 8080 -or $apiUri.AbsolutePath -ne "/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest") {
+        throw "安全確認: Release API URLはローカル疑似サーバーの8080番ポートに限定しています。"
+    }
     Write-Host "[INFO] ローカル疑似Release APIを確認します: $ReleaseApiUrl"
     $releaseResponse = Invoke-RestMethod -Uri $ReleaseApiUrl -Method Get -TimeoutSec 10 -Headers @{ Accept = "application/vnd.github+json"; "User-Agent" = "PCRoomManager-Download-Test" }
 
@@ -34,7 +38,7 @@ try {
 
     foreach ($assetUrl in @([string]$zipAsset[0].browser_download_url, [string]$hashAsset[0].browser_download_url)) {
         $uri = [Uri]$assetUrl
-        if ($uri.Scheme -ne "http" -or $uri.Host -notin @("127.0.0.1", "localhost")) {
+        if ($uri.Scheme -ne "http" -or $uri.Host -notin @("127.0.0.1", "localhost") -or $uri.Port -ne 8080) {
             throw "安全確認: アセットURLがローカルHTTPではありません: $assetUrl"
         }
     }
