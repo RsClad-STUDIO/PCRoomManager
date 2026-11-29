@@ -1,0 +1,276 @@
+[CmdletBinding()]
+param(
+    [switch]$KeepTestData,
+    [ValidateRange(10, 120)][int]$StartupTimeoutSeconds = 30
+)
+
+$ErrorActionPreference = "Stop"
+if ($env:OS -ne "Windows_NT") { throw "このGUIテストはWindows上で実行してください。" }
+if ($PSVersionTable.PSVersion.Major -ne 5) { throw "Windows PowerShell 5.1で実行してください。" }
+
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$appSource = Join-Path $repoRoot "PCRoomManager.ps1"
+if (-not (Test-Path -LiteralPath $appSource -PathType Leaf)) {
+    throw "PCRoomManager.ps1 が見つかりません: $appSource"
+}
+
+# 実GitHubへ誤接続しないよう、起動前にFiddler経由のno-update応答を確認する。
+$apiUrl = "https://api.github.com/repos/RsClad-STUDIO/PCRoomManager/releases/latest"
+try {
+    $mockRelease = Invoke-RestMethod -Uri $apiUrl -Method Get -Headers @{
+        "User-Agent" = "PCRoomManager-GUI-Test"
+        "Accept" = "application/vnd.github+json"
+    } -TimeoutSec 8
+} catch {
+    throw "疑似Release APIへ接続できません。Dockerのno-updateシナリオとFiddlerのAutoResponderを確認してください。詳細: $($_.Exception.Message)"
+}
+if ([string]$mockRelease.tag_name -ne "v0.0.0") {
+    throw "Fiddlerの差し替え確認に失敗しました。期待値 v0.0.0 / 実際 $($mockRelease.tag_name)。実GitHubへ接続している可能性があるため中止します。"
+}
+
+$testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-GuiTest-" + [guid]::NewGuid().ToString("N"))
+$appDir = Join-Path $testRoot "PCRoomManager"
+$appPath = Join-Path $appDir "PCRoomManager.ps1"
+$process = $null
+$results = New-Object System.Collections.Generic.List[string]
+$mainTitle = "PC教室 リモート管理"
+$normalPcName = "PCRM-TEST-01"
+$teacherPcName = "PCRM-TEACHER-01"
+
+function Add-TestResult {
+    param([string]$Name)
+    $results.Add($Name)
+    Write-Host "[PASS] $Name" -ForegroundColor Green
+}
+
+function Get-ProcessWindows {
+    param([System.Diagnostics.Process]$TargetProcess)
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
+        [int]$TargetProcess.Id
+    )
+    [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [System.Windows.Automation.TreeScope]::Children, $condition
+    )
+}
+
+function Wait-MainWindow {
+    param([System.Diagnostics.Process]$TargetProcess, [int]$TimeoutSeconds)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $TargetProcess.Refresh()
+        foreach ($window in (Get-ProcessWindows -TargetProcess $TargetProcess)) {
+            try {
+                if ($window.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window -and
+                    $window.Current.Name -eq $mainTitle) { return $window }
+            } catch { $null = $_ }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "メインウィンドウが $TimeoutSeconds 秒以内に見つかりませんでした。"
+}
+
+function Wait-Dialog {
+    param([System.Diagnostics.Process]$TargetProcess, [string]$Title, [int]$TimeoutSeconds = 8)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        foreach ($window in (Get-ProcessWindows -TargetProcess $TargetProcess)) {
+            try {
+                if ($window.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window -and
+                    $window.Current.Name -eq $Title) { return $window }
+            } catch { $null = $_ }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "ダイアログ「$Title」が見つかりませんでした。"
+}
+
+function Find-Button {
+    param([System.Windows.Automation.AutomationElement]$Root, [string]$Name)
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button
+    )
+    $buttons = $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    foreach ($button in $buttons) {
+        try { if ($button.Current.Name -eq $Name) { return $button } } catch { $null = $_ }
+    }
+    throw "ボタンが見つかりません: $Name"
+}
+
+function Invoke-UiButton {
+    param([System.Windows.Automation.AutomationElement]$Button)
+    $pattern = $Button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    ([System.Windows.Automation.InvokePattern]$pattern).Invoke()
+}
+
+function Click-Button {
+    param([System.Windows.Automation.AutomationElement]$Root, [string]$Name)
+    Invoke-UiButton -Button (Find-Button -Root $Root -Name $Name)
+}
+
+function Click-DialogChoice {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [ValidateSet("Yes", "No", "OK", "Cancel")][string]$Choice
+    )
+    $names = switch ($Choice) {
+        "Yes" { @("はい", "Yes") }
+        "No" { @("いいえ", "No") }
+        "OK" { @("OK") }
+        "Cancel" { @("キャンセル", "Cancel") }
+    }
+    foreach ($name in $names) {
+        try {
+            Invoke-UiButton -Button (Find-Button -Root $Dialog -Name $name)
+            return
+        } catch { $null = $_ }
+    }
+    throw "ダイアログ「$($Dialog.Current.Name)」に選択肢 $Choice が見つかりません。"
+}
+
+function Get-ElementNames {
+    param([System.Windows.Automation.AutomationElement]$Root)
+    $all = $Root.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition
+    )
+    $names = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $all) {
+        try { if ($item.Current.Name) { $names.Add([string]$item.Current.Name) } } catch { $null = $_ }
+    }
+    $names -join [Environment]::NewLine
+}
+
+function Find-SeatButton {
+    param([System.Windows.Automation.AutomationElement]$Root, [string]$PcName)
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button
+    )
+    $buttons = $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    foreach ($button in $buttons) {
+        try {
+            if ($button.Current.Name.StartsWith($PcName, [StringComparison]::Ordinal)) { return $button }
+        } catch { $null = $_ }
+    }
+    throw "座席ボタンが見つかりません: $PcName"
+}
+
+try {
+    [void](New-Item -ItemType Directory -Path $appDir -Force)
+    Copy-Item -LiteralPath $appSource -Destination $appPath -Force
+
+    $pcList = @(
+        [ordered]@{ Name = $normalPcName; IP = "192.0.2.10"; MAC = "02-00-00-00-00-10"; X = 20; Y = 110 },
+        [ordered]@{ Name = $teacherPcName; IP = "192.0.2.11"; MAC = "02-00-00-00-00-11"; X = 138; Y = 110 }
+    )
+    $pcList | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $appDir "pc_list.json") -Encoding UTF8
+    [ordered]@{
+        ProtectEnabled = $true
+        TeacherPCs = @($teacherPcName)
+        WindowWidth = 1100
+        WindowHeight = 780
+    } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $appDir "config.json") -Encoding UTF8
+
+    $powerShellExe = Join-Path $PSHOME "powershell.exe"
+    $arguments = @("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", ('"{0}"' -f $appPath))
+    $process = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -WorkingDirectory $appDir -PassThru
+    $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds $StartupTimeoutSeconds
+    Add-TestResult "アプリ起動・メインウィンドウ表示"
+
+    Invoke-UiButton -Button (Find-SeatButton -Root $main -PcName $normalPcName)
+    Click-Button -Root $main -Name "[-] 全解除"
+    Click-Button -Root $main -Name "[+] 全選択"
+    Click-Button -Root $main -Name "[-] 全解除"
+    Add-TestResult "座席選択・全選択・全解除"
+
+    # すべてのリモート操作は共通確認で「いいえ」を選択し、コマンドを実行しない。
+    Invoke-UiButton -Button (Find-SeatButton -Root $main -PcName $normalPcName)
+    foreach ($actionButton in @("[WOL] 電源ON", "[OFF] シャットダウン", "[RST] 再起動", "[OUT] サインアウト")) {
+        $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
+        Click-Button -Root $main -Name $actionButton
+        $dialog = Wait-Dialog -TargetProcess $process -Title "操作実行の確認"
+        if ((Get-ElementNames -Root $dialog) -notmatch [regex]::Escape($normalPcName)) {
+            throw "$actionButton の確認ダイアログに対象PC名が表示されていません。"
+        }
+        Click-DialogChoice -Dialog $dialog -Choice No
+    }
+    Add-TestResult "WOL・シャットダウン・再起動・サインアウトの確認とキャンセル"
+
+    $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
+    Click-Button -Root $main -Name "[MSG] メッセージ送信"
+    $messageDialog = Wait-Dialog -TargetProcess $process -Title "メッセージ送信"
+    $editCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Edit
+    )
+    $editFields = $messageDialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+    if ($editFields.Count -lt 1) { throw "メッセージ入力欄が見つかりません。" }
+    $valuePattern = $editFields[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    ([System.Windows.Automation.ValuePattern]$valuePattern).SetValue("PCRoomManager GUI test - cancel")
+    Click-DialogChoice -Dialog $messageDialog -Choice OK
+    $confirm = Wait-Dialog -TargetProcess $process -Title "操作実行の確認"
+    Click-DialogChoice -Dialog $confirm -Choice No
+    Add-TestResult "メッセージ入力・送信前キャンセル"
+
+    $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
+    Invoke-UiButton -Button (Find-SeatButton -Root $main -PcName $teacherPcName)
+    Click-Button -Root $main -Name "[WOL] 電源ON"
+    $confirm = Wait-Dialog -TargetProcess $process -Title "操作実行の確認"
+    Click-DialogChoice -Dialog $confirm -Choice Yes
+    $teacherDialog = Wait-Dialog -TargetProcess $process -Title "先生用PC保護"
+    if ((Get-ElementNames -Root $teacherDialog) -notmatch [regex]::Escape($teacherPcName)) {
+        throw "先生用PC保護ダイアログに対象PC名が表示されていません。"
+    }
+    Click-DialogChoice -Dialog $teacherDialog -Choice No
+    Add-TestResult "先生用PC保護の確認とキャンセル"
+
+    $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
+    Click-Button -Root $main -Name "[構成編集]"
+    $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
+    Click-Button -Root $main -Name "[+PC] PC追加"
+    $addDialog = Wait-Dialog -TargetProcess $process -Title "PC追加"
+    $editFields = $addDialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+    if ($editFields.Count -lt 3) { throw "PC追加ダイアログの入力欄が3つ見つかりません。" }
+    $values = @("PCRM-TEST-02", "192.0.2.12", "02-00-00-00-00-12")
+    for ($index = 0; $index -lt 3; $index++) {
+        $pattern = $editFields[$index].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        ([System.Windows.Automation.ValuePattern]$pattern).SetValue($values[$index])
+    }
+    Click-DialogChoice -Dialog $addDialog -Choice OK
+    $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
+    $null = Find-SeatButton -Root $main -PcName "PCRM-TEST-02"
+    Click-Button -Root $main -Name "[構成編集] 終了"
+    Start-Sleep -Milliseconds 500
+
+    $savedList = @(Get-Content -LiteralPath (Join-Path $appDir "pc_list.json") -Raw -Encoding UTF8 | ConvertFrom-Json)
+    if (@($savedList | Where-Object { $_.Name -eq "PCRM-TEST-02" }).Count -ne 1) {
+        throw "PC追加後のpc_list.json保存を確認できません。"
+    }
+    Add-TestResult "PC追加・編集モード終了・pc_list.json保存"
+
+    Write-Host ""
+    Write-Host ("GUIテスト完了: {0}項目成功" -f $results.Count) -ForegroundColor Cyan
+    Write-Host "テスト対象は一時フォルダー内のコピーです。リモート操作コマンドはすべて確認画面でキャンセルしています。"
+    if ($KeepTestData) { Write-Host "テストデータ: $testRoot" }
+}
+finally {
+    if ($process) {
+        try {
+            $process.Refresh()
+            if (-not $process.HasExited) {
+                $null = $process.CloseMainWindow()
+                if (-not $process.WaitForExit(5000)) {
+                    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+                }
+            }
+        } catch { $null = $_ }
+    }
+    if (-not $KeepTestData -and (Test-Path -LiteralPath $testRoot)) {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

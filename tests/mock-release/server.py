@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Local mock for the GitHub Releases API and release assets."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+DATA_DIR = Path(os.environ.get("MOCK_DATA_DIR", "/data"))
+VERSION = os.environ.get("MOCK_VERSION") or "0.0.1"
+SCENARIO = (os.environ.get("MOCK_SCENARIO") or "normal").strip().lower()
+HOST = "0.0.0.0"
+PORT = int(os.environ.get("MOCK_PORT") or "8080")
+API_PATH = "/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest"
+
+
+def release_paths():
+    zip_name = f"PCRoomManager-v{VERSION}.zip"
+    return zip_name, DATA_DIR / zip_name, DATA_DIR / f"{zip_name}.sha256"
+
+
+def rewrite_zip(source, mode):
+    output_stream = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(source), "r") as original, zipfile.ZipFile(
+        output_stream, "w", compression=zipfile.ZIP_DEFLATED
+    ) as changed:
+        for name in original.namelist():
+            if mode == "missing-manifest" and name == "release-manifest.json":
+                continue
+            if mode == "missing-app" and name == "PCRoomManager.ps1":
+                continue
+            payload = original.read(name)
+            if name == "release-manifest.json" and mode in (
+                "manifest-version-mismatch", "manifest-hash-mismatch"
+            ):
+                manifest = json.loads(payload.decode("utf-8-sig"))
+                if mode == "manifest-version-mismatch":
+                    manifest["version"] = "9.9.9"
+                else:
+                    manifest["appSha256"] = "0" * 64
+                payload = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+            changed.writestr(name, payload)
+    return output_stream.getvalue()
+
+
+def package_bytes():
+    zip_name, zip_path, hash_path = release_paths()
+    if not zip_path.is_file() or not hash_path.is_file():
+        raise FileNotFoundError(f"Release ZIP or checksum not found in {DATA_DIR}")
+    zip_data = zip_path.read_bytes()
+
+    mutations = (
+        "missing-manifest", "missing-app",
+        "manifest-version-mismatch", "manifest-hash-mismatch"
+    )
+    if SCENARIO == "bad-zip":
+        zip_data = b"This is intentionally not a ZIP archive."
+    elif SCENARIO in mutations:
+        zip_data = rewrite_zip(zip_data, SCENARIO)
+
+    if SCENARIO == "bad-hash":
+        hash_data = f"{'0' * 64}  {zip_name}\n".encode("ascii")
+    elif SCENARIO == "bad-zip" or SCENARIO in mutations:
+        digest = hashlib.sha256(zip_data).hexdigest()
+        hash_data = f"{digest}  {zip_name}\n".encode("ascii")
+    else:
+        hash_data = hash_path.read_bytes()
+    return zip_name, zip_data, hash_data
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        print(f"[mock-release] {self.address_string()} {fmt % args}", flush=True)
+
+    def send_bytes(self, status, payload, content_type="application/octet-stream", truncate=False):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.send_header("Content-Length", str(len(payload) + 128 if truncate else len(payload)))
+        self.end_headers()
+        try:
+            if truncate:
+                self.wfile.write(payload[:max(1, len(payload) // 2)])
+                self.wfile.flush()
+                self.close_connection = True
+            else:
+                self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
+    def send_json(self, status, value):
+        self.send_bytes(status, json.dumps(value, ensure_ascii=False).encode("utf-8"),
+                        "application/vnd.github+json; charset=utf-8")
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/healthz":
+            self.send_json(200, {"status": "ok", "scenario": SCENARIO, "version": VERSION})
+        elif path == API_PATH:
+            self.handle_release_api()
+        elif path.startswith("/assets/"):
+            self.handle_asset(unquote(path[len("/assets/"):]))
+        else:
+            self.send_json(404, {"message": "Not found", "path": path})
+
+    def handle_release_api(self):
+        if SCENARIO == "api-delay":
+            time.sleep(float(os.environ.get("MOCK_API_DELAY_SECONDS") or "10"))
+        if SCENARIO == "api-404":
+            self.send_json(404, {"message": "Not Found"})
+            return
+        if SCENARIO == "api-500":
+            self.send_json(500, {"message": "Mock server error"})
+            return
+        if SCENARIO == "invalid-json":
+            self.send_bytes(200, b'{"tag_name":', "application/json")
+            return
+
+        tag = "v0.0.0" if SCENARIO == "no-update" else f"v{VERSION}"
+        if SCENARIO == "invalid-tag":
+            tag = "latest"
+        assets = []
+        if SCENARIO not in ("missing-assets", "no-update"):
+            zip_name, _, _ = release_paths()
+            assets = [
+                {"name": zip_name, "browser_download_url": f"http://127.0.0.1:{PORT}/assets/{zip_name}"},
+                {"name": f"{zip_name}.sha256", "browser_download_url": f"http://127.0.0.1:{PORT}/assets/{zip_name}.sha256"},
+            ]
+        self.send_json(200, {
+            "url": f"http://127.0.0.1:{PORT}{API_PATH}",
+            "html_url": "https://github.com/RsClad-STUDIO/PCRoomManager/releases",
+            "tag_name": tag,
+            "name": f"PCRoomManager {tag}",
+            "body": "Local mock release. This is test data, not a published GitHub Release.",
+            "draft": False,
+            "prerelease": False,
+            "assets": assets,
+        })
+
+    def handle_asset(self, filename):
+        if not filename or Path(filename).name != filename:
+            self.send_json(400, {"message": "Invalid asset path"})
+            return
+        if SCENARIO == "asset-delay":
+            time.sleep(float(os.environ.get("MOCK_ASSET_DELAY_SECONDS") or "35"))
+        if SCENARIO == "asset-404":
+            self.send_json(404, {"message": "Asset not found"})
+            return
+        if SCENARIO == "asset-500":
+            self.send_json(500, {"message": "Mock asset server error"})
+            return
+        try:
+            zip_name, zip_data, hash_data = package_bytes()
+        except (OSError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+            self.send_json(500, {"message": str(exc)})
+            return
+        if filename == zip_name:
+            payload, content_type = zip_data, "application/zip"
+        elif filename == f"{zip_name}.sha256":
+            payload, content_type = hash_data, "text/plain; charset=utf-8"
+        else:
+            self.send_json(404, {"message": "Unknown asset"})
+            return
+        self.send_bytes(200, payload, content_type, truncate=(SCENARIO == "asset-truncate"))
+
+
+if __name__ == "__main__":
+    print(f"Mock release server on {HOST}:{PORT}; version={VERSION}; scenario={SCENARIO}; data={DATA_DIR}",
+          flush=True)
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

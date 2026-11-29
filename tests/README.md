@@ -1,0 +1,162 @@
+# PCRoomManager ローカル疑似テスト
+
+実機テスト前にオンライン更新とWindows Forms GUIをローカルで検証する補助環境です。
+
+- GitHub Releasesへテスト用Releaseを公開しません。
+- アプリ本体の更新元URLは変更しません。
+- Fiddler ClassicのAutoResponderでGitHub APIの応答だけをローカルDockerへリダイレクトします。
+- GUIテストは一時フォルダーへコピーしたアプリで実施します。
+- GUIテストではリモート操作の確認ダイアログを「いいえ」で閉じるため、WOL・シャットダウン等のコマンドは実行しません。
+- GitHub Actionsは使用しません。
+
+## 1. 疑似Releaseサーバー
+
+リポジトリのルートでテスト用パッケージを作成します。
+
+~~~powershell
+.\Build-Release.ps1 -Version 0.0.1
+~~~
+
+distフォルダーにZIPとSHA-256ファイルが作成されます。
+
+### Docker起動：GUIテスト用（更新なし）
+
+別のPowerShellで実行します。
+
+~~~powershell
+$env:MOCK_VERSION = "0.0.0"
+$env:MOCK_SCENARIO = "no-update"
+docker compose -f .\tests\mock-release\compose.yaml up --build
+~~~
+
+### Docker起動：更新正常系テスト用
+
+~~~powershell
+$env:MOCK_VERSION = "0.0.1"
+$env:MOCK_SCENARIO = "normal"
+docker compose -f .\tests\mock-release\compose.yaml up --build
+~~~
+
+起動確認:
+
+~~~powershell
+Invoke-RestMethod http://127.0.0.1:8080/healthz
+~~~
+
+停止はDockerを起動したターミナルでCtrl+C、または次のコマンドです。
+
+~~~powershell
+docker compose -f .\tests\mock-release\compose.yaml down
+~~~
+
+## 2. Fiddler Classic設定
+
+1. Fiddler Classicを起動します。
+2. Tools > Options > HTTPSを開きます。
+3. Capture HTTPS CONNECTs と Decrypt HTTPS traffic を有効にします。
+4. Fiddlerのルート証明書を信頼する確認が出た場合は、Fiddler自身が提示する証明書であることを確認してインストールします。
+5. AutoResponderタブを開き、Enable rulesを有効にします。
+6. 次のルールを追加します。
+
+**Match**
+
+~~~text
+EXACT:https://api.github.com/repos/RsClad-STUDIO/PCRoomManager/releases/latest
+~~~
+
+**Action**
+
+~~~text
+*redir:http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest
+~~~
+
+7. 未一致リクエストは通常どおり通す設定にします。
+
+このルールはGitHub APIの最新Release要求だけをDockerへリダイレクトします。疑似APIが返すZIP・SHA-256のURLは127.0.0.1:8080なので、その後のダウンロードもDockerから行われます。
+
+> HTTPS復号を有効にすると、Fiddlerは対象HTTPS通信を中継・復号します。テスト後は復号設定を元に戻してください。証明書エラーを一律無視する設定は有効にしないでください。
+
+## 3. GUI操作テスト
+
+Dockerをno-updateシナリオで起動し、FiddlerのAutoResponderルールを有効にしてから、リポジトリのルートで実行します。
+
+~~~powershell
+.\tests\Invoke-GuiSmokeTest.ps1
+~~~
+
+起動前にスクリプト自身がGitHub API URLへアクセスし、v0.0.0の疑似応答が返ることを確認します。差し替えが効いていない場合は、実GitHubへ接続する前にテストを中止します。
+
+テストではアプリを%TEMP%配下へコピーし、専用のpc_list.jsonとconfig.jsonを使用します。元の設定ファイルは変更しません。
+
+自動テスト項目:
+
+- アプリ起動・メインウィンドウ表示
+- 座席選択、全選択、全解除
+- WOL、シャットダウン、再起動、サインアウトの共通確認ダイアログとキャンセル
+- メッセージ入力と送信前キャンセル
+- 先生用PC保護ダイアログとキャンセル
+- PC追加、編集モード終了、テスト用pc_list.jsonの保存
+
+すべてのリモート操作は実行前の確認画面でキャンセルします。GUI操作の自動化にはWindows UI Automationを使用します。
+
+テスト用一時フォルダーを残す場合:
+
+~~~powershell
+.\tests\Invoke-GuiSmokeTest.ps1 -KeepTestData
+~~~
+
+## 4. 更新機能の疑似テストシナリオ
+
+Dockerを停止し、環境変数を変更して再起動します。Fiddlerのルールは同じです。
+
+| MOCK_SCENARIO | 再現する状態 | 期待結果 |
+| --- | --- | --- |
+| normal | 新バージョン・正常ZIP・正常ハッシュ | 更新確認が表示される |
+| no-update | 現在と同じバージョン | 更新確認を表示しない |
+| api-404 | APIが404 | 通常起動を継続 |
+| api-500 | APIが500 | 通常起動を継続 |
+| api-delay | API応答が7秒超遅延 | 更新確認をスキップ |
+| invalid-json | JSON破損 | 更新確認をスキップ |
+| invalid-tag | タグ形式不正 | 更新確認をスキップ |
+| missing-assets | ZIP / SHA-256情報なし | 更新確認をスキップ |
+| asset-404 | ダウンロード404 | 更新準備失敗を表示 |
+| asset-500 | ダウンロード500 | 更新準備失敗を表示 |
+| asset-delay | アセット応答が30秒超遅延 | ダウンロード失敗を表示 |
+| asset-truncate | Content-Lengthより短い応答 | ダウンロード失敗を表示 |
+| bad-hash | ZIPとSHA-256が不一致 | ハッシュ検証失敗 |
+| bad-zip | ハッシュは一致するがZIP破損 | 展開失敗 |
+| missing-manifest | マニフェストなし | パッケージ検証失敗 |
+| missing-app | アプリ本体なし | パッケージ検証失敗 |
+| manifest-version-mismatch | マニフェストの版が不一致 | パッケージ検証失敗 |
+| manifest-hash-mismatch | アプリ本体ハッシュが不一致 | パッケージ検証失敗 |
+
+例:
+
+~~~powershell
+$env:MOCK_VERSION = "0.0.1"
+$env:MOCK_SCENARIO = "bad-hash"
+docker compose -f .\tests\mock-release\compose.yaml up --build
+~~~
+
+シナリオ変更時は、起動中のコンテナを停止してから再起動してください。
+
+## 5. 現時点で自動化していない確認
+
+以下はGUI自動化または更新統合テストの次段階で確認します。
+
+- 座席ドラッグ移動とUndo
+- 右クリックメニューによるPC削除とUndo
+- 更新確認で「はい」を選んだ後のUpdater起動・置換・再起動
+- 更新後起動失敗時のロールバック
+- Updaterの一時フォルダー後始末
+- 30秒応答なし通知・結果不明状態
+- 実際のネットワーク機器や管理対象PCに対するリモート操作
+
+これらは未検証のまま完了扱いにしません。最後の実機テストで確認します。
+
+## 6. 注意事項
+
+- このテスト環境はローカルPC上での検証用です。Dockerの8080番ポートを外部公開しないでください。
+- テスト用ZIPはBuild-Release.ps1で作成します。GitHub Releaseへの公開は不要です。
+- FiddlerのHTTPS復号・AutoResponderはテスト対象の通信に限定して使用し、テスト後は無効化してください。
+- GUIテストはWindows PowerShell 5.1の対話デスクトップ上で実行してください。ロック画面・リモートセッション切断中など、UI Automationが操作できない状態では実行できません。
