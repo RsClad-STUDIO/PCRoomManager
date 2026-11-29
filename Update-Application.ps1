@@ -162,7 +162,11 @@ try {
             Write-UpdaterLog -Level ERROR -Message ("Previous-version rollback failed: {0}" -f $_.Exception.Message)
         }
     } else {
-        Write-UpdaterLog -Level WARN -Message "Update stopped before application replacement; the installed script was not changed."
+        if ($replacementStarted) {
+            Write-UpdaterLog -Level ERROR -Message "Application replacement occurred but the previous-version backup is missing; automatic rollback was not possible."
+        } else {
+            Write-UpdaterLog -Level WARN -Message "Update stopped before application replacement; the installed script was not changed."
+        }
         if (Test-Path -LiteralPath $tempScriptPath) {
             Remove-Item -LiteralPath $tempScriptPath -Force -ErrorAction SilentlyContinue
         }
