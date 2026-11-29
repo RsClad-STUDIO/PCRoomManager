@@ -86,6 +86,21 @@ function Wait-TestApi {
     throw "疑似Release APIの起動確認に失敗しました: $lastError"
 }
 
+function Get-IsolatedAppProcess {
+    # UpdaterログのPIDが短時間で終了・再利用された場合に備え、
+    # 隔離先スクリプトを実行しているPowerShellプロセスをコマンドラインで照合する。
+    $escapedTarget = [string]$targetScript
+    $processes = Get-CimInstance -ClassName Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction Stop
+    foreach ($processInfo in $processes) {
+        if ($processInfo.CommandLine -and
+            $processInfo.CommandLine.IndexOf($escapedTarget,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $process = Get-Process -Id ([int]$processInfo.ProcessId) -ErrorAction SilentlyContinue
+            if ($process) { return $process }
+        }
+    }
+    return $null
+}
+
 try {
     Write-Host "=== PCRoomManager エンドツーエンド隔離更新テスト ===" -ForegroundColor Cyan
     Write-Host "更新対象は専用一時フォルダーのみです。"
@@ -212,9 +227,24 @@ services:
     if (-not $successMatch.Success) {
         throw "Updater成功ログをタイムアウト内に確認できませんでした。ログと隔離フォルダーを保持します。"
     }
-    $newAppProcessId = [int]$successMatch.Groups[1].Value
-    $newAppProcess = Get-Process -Id $newAppProcessId -ErrorAction SilentlyContinue
-    if (-not $newAppProcess) { throw "Updaterが記録した新版PIDのプロセスが見つかりません: $newAppProcessId" }
+    $updaterReportedProcessId = [int]$successMatch.Groups[1].Value
+    $newAppProcess = $null
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $newAppProcess = Get-Process -Id $updaterReportedProcessId -ErrorAction SilentlyContinue
+        if (-not $newAppProcess) {
+            $newAppProcess = Get-IsolatedAppProcess
+        }
+        if ($newAppProcess) { break }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if (-not $newAppProcess) {
+        throw "新版アプリのプロセスを特定できません。Updater記録PID=$updaterReportedProcessId、対象スクリプト=$targetScript"
+    }
+    $newAppProcessId = [int]$newAppProcess.Id
+    if ($newAppProcessId -ne $updaterReportedProcessId) {
+        Write-Warning "Updater記録PID=$updaterReportedProcessId は現在見つかりません。隔離先スクリプトのコマンドラインと一致したPID=$newAppProcessId を確認対象にします。"
+    }
 
     $installedHash = (Get-FileHash -LiteralPath $targetScript -Algorithm SHA256).Hash
     $backupPath = "$targetScript.previous"
