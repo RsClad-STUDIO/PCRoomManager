@@ -94,6 +94,7 @@ $hadScenarioEnv = Test-Path Env:MOCK_SCENARIO
 $originalScenarioEnv = $env:MOCK_SCENARIO
 $results = New-Object System.Collections.Generic.List[object]
 $cases = @(
+    @{ Name="normal"; Expected="Available"; Stage="更新アセット確認" },
     @{ Name="invalid-json"; Expected="Error"; Stage="JSON解析" },
     @{ Name="invalid-tag"; Expected="Error"; Stage="JSON解析" },
     @{ Name="missing-assets"; Expected="Error"; Stage="更新アセット確認" },
@@ -114,6 +115,11 @@ try {
             $passed = $false
             $detail = ""
             switch ($case.Expected) {
+                "Available" {
+                    $passed = ($result.Available -eq $true -and -not $result.Error -and $result.Version -eq "0.0.1" -and
+                        $result.ZipUrl -like "http://127.0.0.1:8080/assets/*" -and $result.HashUrl -like "http://127.0.0.1:8080/assets/*")
+                    $detail = "Available=$($result.Available); Version=$($result.Version); HTTP=$($result.HttpStatusCode); Assets=$([bool]$result.ZipUrl -and [bool]$result.HashUrl)"
+                }
                 "Error" {
                     $passed = ($result.Available -eq $false -and [bool]$result.Error -and $result.Stage -eq $case.Stage)
                     $detail = "Error=$($result.Error); Stage=$($result.Stage)"
