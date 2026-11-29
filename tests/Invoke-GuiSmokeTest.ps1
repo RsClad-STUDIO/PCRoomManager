@@ -318,10 +318,16 @@ function Find-SeatButton {
     $buttons = $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
     foreach ($button in $buttons) {
         try {
-            if ($button.Current.Name.StartsWith($PcName, [StringComparison]::Ordinal)) { return $button }
+            $accessibleName = [string]$button.Current.Name
+            # 先生用PCは表示名の先頭に [T] と改行が付くため、識別表示を除去してPC名を照合する。
+            $normalizedName = $accessibleName -replace '^\[T\]\s*', ''
+            if ($normalizedName.StartsWith($PcName, [StringComparison]::Ordinal)) { return $button }
         } catch { $null = $_ }
     }
-    throw "座席ボタンが見つかりません: $PcName"
+    $availableNames = @($buttons | ForEach-Object {
+        try { [string]$_.Current.Name } catch { '' }
+    }) -join ' / '
+    throw "座席ボタンが見つかりません: $PcName。検出したボタン名: $availableNames"
 }
 
 try {
