@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory=$true)][string]$TargetScriptPath,
     [Parameter(Mandatory=$true)][string]$ArchivePath,
     [Parameter(Mandatory=$true)][string]$ExpectedVersion,
-    [Parameter(Mandatory=$true)][int]$ParentProcessId
+    [Parameter(Mandatory=$true)][int]$ParentProcessId,
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,6 +15,7 @@ $archiveTempRoot = $null
 
 function Show-UpdateFailure {
     param([string]$Message)
+    if ($NonInteractive) { return }
     try {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show(
