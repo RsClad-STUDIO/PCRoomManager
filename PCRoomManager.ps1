@@ -1825,7 +1825,7 @@ function Invoke-SeatAction {
             foreach ($target in $Targets) {
                 $ps = $null
                 try {
-                    $ps = [PowerShell]::Create()
+                    $ps = [System.Management.Automation.PowerShell]::Create()
                     $ps.RunspacePool = $pool
                     [void]$ps.AddScript($jobScript)
                     [void]$ps.AddArgument($target)          # $pc
@@ -3280,6 +3280,19 @@ $form.Add_FormClosing({
     $Script:AppClosing = $true
     $pingTimer.Stop()
     $pingTimer.Dispose()
+    # 更新処理の専用Runspaceは終了要求を送り、UIタイマーを停止する。
+    foreach ($updateTimer in @($Script:UpdateCheckTimer, $Script:UpdateDownloadTimer)) {
+        if ($updateTimer) {
+            try { $updateTimer.Stop(); $updateTimer.Dispose() } catch { $null = $_ }
+        }
+    }
+    $Script:UpdateCheckTimer = $null
+    $Script:UpdateDownloadTimer = $null
+    foreach ($updateTask in @($Script:UpdateCheckWorker, $Script:UpdateDownloadWorker)) {
+        if ($updateTask -and $updateTask.PowerShell -and $updateTask.AsyncResult -and -not $updateTask.AsyncResult.IsCompleted) {
+            try { $null = $updateTask.PowerShell.BeginStop($null, $null) } catch { $null = $_ }
+        }
+    }
     if ($Script:ToolTip) { try { $Script:ToolTip.Dispose() } catch { $null = $_ } }
     # 背景画像のリソース解放
     if ($form.BackgroundImage) {
