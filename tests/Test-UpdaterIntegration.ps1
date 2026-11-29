@@ -2,6 +2,7 @@
 param()
 
 $ErrorActionPreference = "Stop"
+$InformationPreference = "Continue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
 if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf)) {
@@ -20,10 +21,10 @@ function Write-TestResult {
     param([string]$Name,[bool]$Success,[string]$Detail)
     if ($Success) {
         $script:passed++
-        Write-Host ("[PASS] {0}: {1}" -f $Name,$Detail) -ForegroundColor Green
+        Write-Information -MessageData ("[PASS] {0}: {1}" -f $Name,$Detail)
     } else {
         $script:failed++
-        Write-Host ("[FAIL] {0}: {1}" -f $Name,$Detail) -ForegroundColor Red
+        Write-Information -MessageData ("[FAIL] {0}: {1}" -f $Name,$Detail)
     }
 }
 
@@ -43,6 +44,7 @@ function Wait-ForFile {
 }
 
 function Stop-TestedApp {
+    [CmdletBinding(SupportsShouldProcess=$true)]
     param([string]$MarkerPath)
     if (Test-Path -LiteralPath $MarkerPath -PathType Leaf) {
         $rawPid = [IO.File]::ReadAllText($MarkerPath).Trim()
@@ -50,13 +52,17 @@ function Stop-TestedApp {
         if ([int]::TryParse($rawPid,[ref]$processId)) {
             try {
                 $process = Get-Process -Id $processId -ErrorAction Stop
-                if ($process.Id -ne $PID) { Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue }
-            } catch {}
+                if ($process.Id -ne $PID -and $PSCmdlet.ShouldProcess("PID $processId","Stop test application")) {
+                    Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
+                }
+            } catch {
+                Write-Debug ("テストアプリの停止処理をスキップしました: " + $_.Exception.Message)
+            }
         }
     }
 }
 
-function New-DummyAppScript {
+function Get-DummyAppScriptText {
     param([string]$MarkerPath,[bool]$StayAlive)
     $quotedMarker = "'" + $MarkerPath.Replace("'","''") + "'"
     $scriptText = '$markerPath = ' + $quotedMarker + [Environment]::NewLine +
@@ -91,7 +97,7 @@ function Invoke-UpdaterScenario {
     $oldMarker = Join-Path $scenarioRoot "old-app.pid"
     $stdoutPath = Join-Path $scenarioRoot "updater.stdout.txt"
     $stderrPath = Join-Path $scenarioRoot "updater.stderr.txt"
-    $oldAppText = New-DummyAppScript -MarkerPath $oldMarker -StayAlive $true
+    $oldAppText = Get-DummyAppScriptText -MarkerPath $oldMarker -StayAlive $true
     [IO.File]::WriteAllText($targetScript,$oldAppText,(New-Object Text.UTF8Encoding($true)))
     [IO.File]::WriteAllText($newScript,$NewAppText,(New-Object Text.UTF8Encoding($true)))
     Copy-Item -LiteralPath $updaterSource -Destination $packageUpdater -Force
@@ -204,7 +210,11 @@ catch {
 }
 finally {
     foreach ($processId in (@($script:StartedAppIds.ToArray()) + @($script:ParentIds.ToArray()) + @($script:UpdaterIds.ToArray()))) {
-        try { Stop-Process -Id ([int]$processId) -Force -ErrorAction SilentlyContinue } catch {}
+        try {
+            Stop-Process -Id ([int]$processId) -Force -ErrorAction SilentlyContinue
+        } catch {
+            Write-Debug ("テストプロセスの後始末に失敗しました (PID=$processId): " + $_.Exception.Message)
+        }
     }
     foreach ($archiveRoot in $script:ArchiveRoots) {
         if (Test-Path -LiteralPath $archiveRoot -PathType Container) { Remove-Item -LiteralPath $archiveRoot -Recurse -Force -ErrorAction SilentlyContinue }
@@ -214,7 +224,7 @@ finally {
     }
 }
 
-Write-Host ""
-Write-Host ("===== Updater隔離テスト結果: {0} PASS / {1} FAIL =====" -f $passed,$failed)
+Write-Information -MessageData ""
+Write-Information -MessageData ("===== Updater隔離テスト結果: {0} PASS / {1} FAIL =====" -f $passed,$failed)
 if ($failed -gt 0 -or $passed -ne 3) { exit 1 }
 exit 0
