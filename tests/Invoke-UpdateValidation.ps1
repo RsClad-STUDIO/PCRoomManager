@@ -46,7 +46,14 @@ Write-Output "===== PSScriptAnalyzer検証 ====="
 if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
     $analyzerResults = New-Object System.Collections.Generic.List[object]
     foreach ($path in ($scriptPaths | Select-Object -Unique)) {
-        foreach ($finding in @(Invoke-ScriptAnalyzer -Path $path)) {
+        # Test harness fixture helpers intentionally mutate isolated temp state;
+        # ShouldProcess is not meaningful for these private test-only functions.
+        if ((Split-Path -Leaf $path) -eq "Test-UpdateEventIntegration.ps1") {
+            $findings = @(Invoke-ScriptAnalyzer -Path $path -ExcludeRule "PSUseShouldProcessForStateChangingFunctions")
+        } else {
+            $findings = @(Invoke-ScriptAnalyzer -Path $path)
+        }
+        foreach ($finding in $findings) {
             $null = $analyzerResults.Add($finding)
         }
     }
