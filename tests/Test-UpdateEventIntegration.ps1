@@ -187,6 +187,21 @@ try {
     $status = Invoke-ReleaseUpdateCheckCompletion -Result $release -ConfirmUpdate $callbacks.ConfirmUpdate -StartDownload $callbacks.StartDownload -WriteLog $callbacks.WriteLog -ShowMessage $callbacks.ShowMessage
     Write-TestResult -Name "user-cancel" -Success ($status -eq "Cancelled" -and $state.ConfirmCount -eq 1 -and $state.DownloadCount -eq 0) -Detail "キャンセル時にダウンロード開始なし"
 
+    # 更新なし・更新確認エラーでは承認やダウンロードを開始しない。
+    foreach ($mode in @("no-update","check-failed")) {
+        $state = New-CallbackState
+        $callbacks = New-CheckCallbacks -State $state
+        $result = if ($mode -eq "no-update") {
+            @{ Available=$false; Version="1.0.0"; HttpStatusCode=200 }
+        } else {
+            @{ Available=$false; Error="simulated API failure"; Stage="APIへの接続"; HttpStatusCode=500 }
+        }
+        $status = Invoke-ReleaseUpdateCheckCompletion -Result $result -ConfirmUpdate $callbacks.ConfirmUpdate -StartDownload $callbacks.StartDownload -WriteLog $callbacks.WriteLog -ShowMessage $callbacks.ShowMessage
+        $expectedStatus = if ($mode -eq "no-update") { "NoUpdate" } else { "CheckFailed" }
+        $ok = ($status -eq $expectedStatus -and $state.ConfirmCount -eq 0 -and $state.DownloadCount -eq 0)
+        Write-TestResult -Name $mode -Success $ok -Detail "承認・ダウンロードを開始せず安全に終了"
+    }
+
     # 更新承認後に操作中／編集モードを検出した場合、ダウンロードを開始しない。
     foreach ($mode in @("action-running","edit-mode")) {
         $state = New-CallbackState
