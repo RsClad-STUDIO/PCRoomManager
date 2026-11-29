@@ -17,6 +17,7 @@ $scriptPaths = @(
     (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdateHandoff.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdaterIntegration.ps1"),
+    (Join-Path $PSScriptRoot "Test-ReleasePackage.ps1"),
     $PSCommandPath
 )
 
