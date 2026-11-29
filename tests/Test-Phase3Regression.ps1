@@ -88,7 +88,8 @@ try {
     [void]$script:SeatButtons.Add($buttonB)
     $firstSave = Save-PcListLayout
     Assert-Phase3 "座席レイアウト保存がSuccess" ($firstSave.Status -eq "Success")
-    $saved = @(Get-Content -LiteralPath $script:PcListPath -Raw -Encoding UTF8 | ConvertFrom-Json)
+    $saved = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $script:PcListPath -Raw -Encoding UTF8)
+    if ($saved -isnot [System.Array]) { $saved = @($saved) }
     $savedA = @($saved | Where-Object { $_.Name -eq "NORMAL-01" }) | Select-Object -First 1
     $savedB = @($saved | Where-Object { $_.Name -eq "TEACHER-01" }) | Select-Object -First 1
     Assert-Phase3 "2台分のPC情報がJSONへ保存される" ($saved.Count -eq 2)
@@ -100,7 +101,8 @@ try {
     $buttonA.Top = 166
     $buttonA.Location = [pscustomobject]@{ X = 44; Y = 166 }
     $secondSave = Save-PcListLayout
-    $reloaded = @(Get-Content -LiteralPath $script:PcListPath -Raw -Encoding UTF8 | ConvertFrom-Json)
+    $reloaded = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $script:PcListPath -Raw -Encoding UTF8)
+    if ($reloaded -isnot [System.Array]) { $reloaded = @($reloaded) }
     $reloadedA = @($reloaded | Where-Object { $_.Name -eq "NORMAL-01" }) | Select-Object -First 1
     Assert-Phase3 "座席移動後の再保存がSuccess" ($secondSave.Status -eq "Success")
     Assert-Phase3 "再読込後に変更座標が維持される" ($reloadedA.X -eq 44 -and $reloadedA.Y -eq 166)
