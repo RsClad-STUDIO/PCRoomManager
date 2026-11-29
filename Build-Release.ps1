@@ -24,6 +24,10 @@ $appText = [regex]::Replace($appText, $versionPattern, ('$1"' + $Version + '"'))
 
 try {
     [void](New-Item -ItemType Directory -Path $distPath -Force)
+    $checksumPath = "$zipPath.sha256"
+    if ((Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath $checksumPath)) {
+        throw "同じバージョンの成果物が既に存在します。既存ファイルを保護するため上書きしません: $zipName"
+    }
     [void](New-Item -ItemType Directory -Path $packagePath -Force)
     $releaseAppPath = Join-Path $packagePath "PCRoomManager.ps1"
     [IO.File]::WriteAllText($releaseAppPath, $appText, (New-Object Text.UTF8Encoding($true)))
@@ -43,11 +47,9 @@ try {
         (New-Object Text.UTF8Encoding($false))
     )
 
-    if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
     Compress-Archive -Path (Join-Path $packagePath "*") -DestinationPath $zipPath -CompressionLevel Optimal
 
     $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    $checksumPath = "$zipPath.sha256"
     [IO.File]::WriteAllText(
         $checksumPath,
         "$zipHash  $zipName" + [Environment]::NewLine,
