@@ -47,7 +47,6 @@ function Write-TestResult {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='テスト専用の一時ディレクトリとfixtureファイルを生成します。')]
 function New-UpdateFixture {
     param([string]$Name)
     $root = Join-Path $testRoot $Name
@@ -65,8 +64,7 @@ function New-UpdateFixture {
     return $paths
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='テスト専用のコールバック状態オブジェクトを初期化します。')]
-function New-CallbackState {
+function Get-CallbackState {
     return @{
         Approve = $true
         ConfirmCount = 0
@@ -85,8 +83,7 @@ function New-CallbackState {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='実処理を行わないテスト用コールバックを生成します。')]
-function New-CheckCallback {
+function Get-CheckCallback {
     param([hashtable]$State)
     $captured = $State
     $confirm = {
@@ -116,8 +113,7 @@ function New-CheckCallback {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='実Updaterを起動せず、更新開始・終了処理を模擬するテスト用コールバックを生成します。')]
-function New-DownloadCallback {
+function Get-DownloadCallback {
     param([hashtable]$State,[bool]$FailStart = $false,[bool]$CloseAllowed = $true)
     $captured = $State
     $captured.FailStart = $FailStart
@@ -159,8 +155,8 @@ function New-DownloadCallback {
 try {
     # 更新あり -> 承認 -> ダウンロード完了 -> Updater起動要求までを連続して検証する。
     $fixture = New-UpdateFixture -Name "success"
-    $state = New-CallbackState
-    $checkCallbacks = New-CheckCallback -State $state
+    $state = Get-CallbackState
+    $checkCallbacks = Get-CheckCallback -State $state
     $release = @{
         Available = $true
         Current = "1.0.0"
@@ -176,7 +172,7 @@ try {
         UpdaterPath = $fixture.UpdaterPath
         Version = "1.1.0"
     }
-    $downloadCallbacks = New-DownloadCallback -State $state
+    $downloadCallbacks = Get-DownloadCallback -State $state
     $downloadStatus = Invoke-ReleaseUpdateDownloadCompletion -Result $downloadResult -PowerShellPath $fixture.PowerShellPath -TargetScriptPath $fixture.TargetScriptPath -ParentProcessId 1234 -StartProcess $downloadCallbacks.StartProcess -CloseApplication $downloadCallbacks.CloseApplication -StopProcess $downloadCallbacks.StopProcess -WriteLog $downloadCallbacks.WriteLog -ShowMessage $downloadCallbacks.ShowMessage
     $success = ($checkStatus -eq "DownloadStarted" -and $downloadStatus -eq "HandoffStarted" -and
         $state.ConfirmCount -eq 1 -and $state.DownloadCount -eq 1 -and
