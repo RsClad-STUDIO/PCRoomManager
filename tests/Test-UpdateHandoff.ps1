@@ -40,10 +40,13 @@ function Write-TestResult {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='隔離テスト用の一時ファイル・ディレクトリだけを作成します。')]
 function New-HandoffFixture {
+    [CmdletBinding(SupportsShouldProcess=$true)]
     param([string]$Name)
     $root = Join-Path $testRoot $Name
+    if (-not $PSCmdlet.ShouldProcess($root, 'Create isolated test fixture')) {
+        throw "テストfixtureの作成がキャンセルされました: $root"
+    }
     [void](New-Item -ItemType Directory -Path $root -Force)
     $paths = @{
         TempRoot = $root
@@ -71,9 +74,10 @@ function Get-HandoffState {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='隔離テスト用の引数セットを構築するだけで、システム状態は変更しません。')]
 function Get-HandoffParameterSet {
     param([hashtable]$Fixture,[hashtable]$State)
+    $stateForCallbacks = $State
+    if ($null -eq $stateForCallbacks) { throw 'Stateが指定されていません。' }
     return @{
         PowerShellPath = $Fixture.PowerShellPath
         UpdaterPath = $Fixture.UpdaterPath
@@ -84,20 +88,20 @@ function Get-HandoffParameterSet {
         TempRoot = $Fixture.TempRoot
         StartProcess = {
             param($filePath,$argumentLine)
-            $State.StartCount++
-            $State.StartedPath = $filePath
-            $State.ArgumentLine = $argumentLine
-            if ($State.FailStart) { throw "simulated start failure" }
+            $stateForCallbacks.StartCount++
+            $stateForCallbacks.StartedPath = $filePath
+            $stateForCallbacks.ArgumentLine = $argumentLine
+            if ($stateForCallbacks.FailStart) { throw "simulated start failure" }
             return [pscustomobject]@{ Id = 4321 }
         }.GetNewClosure()
         CloseApplication = {
-            $State.CloseCount++
+            $stateForCallbacks.CloseCount++
             return [bool]$State.CloseAllowed
         }.GetNewClosure()
         StopProcess = {
             param($process)
-            $State.StopCount++
-            $State.StoppedProcessId = $process.Id
+            $stateForCallbacks.StopCount++
+            $stateForCallbacks.StoppedProcessId = $process.Id
         }.GetNewClosure()
     }
 }
