@@ -17,6 +17,14 @@ if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf)) {
     throw "Update-Application.ps1 が見つかりません: $updaterSource"
 }
 
+# 既存アプリとテストアプリの多重起動を防止する。既存インスタンスがあれば何も変更せず中止。
+$existingInstanceMutex = $null
+try { $existingInstanceMutex = [System.Threading.Mutex]::OpenExisting("Local\\PCRoomManager.Instance") } catch { }
+if ($existingInstanceMutex) {
+    $existingInstanceMutex.Dispose()
+    throw "PCRoomManagerが既に起動しています。既存アプリを通常終了してから再実行してください。"
+}
+
 $version = "0.0.1-test"
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-AppUpdate-Isolation-" + [guid]::NewGuid().ToString("N"))
 $appRoot = Join-Path $tempRoot "PCRoomManager"
