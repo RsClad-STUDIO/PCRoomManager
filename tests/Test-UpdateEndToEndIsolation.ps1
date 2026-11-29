@@ -28,7 +28,7 @@ if ($existingMutex) {
     throw "PCRoomManagerが起動しています。通常終了してから実行してください。"
 }
 
-$portProbe = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback,8080)
+$portProbe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,8080)
 try {
     $portProbe.Start()
     $portProbe.Stop()
@@ -62,6 +62,7 @@ $newAppProcessId = 0
 $testPassed = $false
 
 function Invoke-TestCompose {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='隔離テスト専用のDocker Compose操作です。固有のComposeプロジェクト名と一時Composeファイルに対象を限定します。')]
     param([string[]]$Arguments)
     & docker compose -p $projectName -f $composeFile @Arguments
     if ($LASTEXITCODE -ne 0) {
