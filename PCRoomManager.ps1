@@ -2791,6 +2791,59 @@ try {
     }
 }
 
+function Invoke-UpdateHandoff {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部専用の更新引き継ぎ処理です。ユーザー承認とアプリ状態の判定は呼び出し元で行い、起動・終了は専用コールバック経由で実行します。')]
+    param(
+        [Parameter(Mandatory=$true)][string]$PowerShellPath,
+        [Parameter(Mandatory=$true)][string]$UpdaterPath,
+        [Parameter(Mandatory=$true)][string]$TargetScriptPath,
+        [Parameter(Mandatory=$true)][string]$ArchivePath,
+        [Parameter(Mandatory=$true)][string]$ExpectedVersion,
+        [Parameter(Mandatory=$true)][int]$ParentProcessId,
+        [Parameter(Mandatory=$true)][string]$TempRoot,
+        [bool]$ActionRunning = $false,
+        [bool]$EditMode = $false,
+        [Parameter(Mandatory=$true)][scriptblock]$StartProcess,
+        [Parameter(Mandatory=$true)][scriptblock]$CloseApplication,
+        [Parameter(Mandatory=$true)][scriptblock]$StopProcess
+    )
+
+    if ($ActionRunning -or $EditMode) {
+        if (Test-Path -LiteralPath $TempRoot -PathType Container) {
+            Remove-Item -LiteralPath $TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        return @{ Started=$false; Blocked=$true; Reason="コマンド実行中、または構成編集モード中です。" }
+    }
+
+    $updaterProcess = $null
+    try {
+        foreach ($requiredPath in @($PowerShellPath,$UpdaterPath,$TargetScriptPath,$ArchivePath)) {
+            if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
+                throw "更新引き継ぎに必要なファイルが見つかりません: $requiredPath"
+            }
+        }
+
+        $argumentLine = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f $UpdaterPath,$TargetScriptPath,$ArchivePath,$ExpectedVersion,$ParentProcessId)
+        $updaterProcess = & $StartProcess $PowerShellPath $argumentLine
+        if (-not $updaterProcess) { throw "Updaterプロセスを開始できませんでした。" }
+
+        $applicationClosed = [bool](& $CloseApplication)
+        if (-not $applicationClosed) {
+            throw "Updater起動後にアプリケーションを終了できませんでした。"
+        }
+
+        return @{ Started=$true; Blocked=$false; ProcessId=[int]$updaterProcess.Id; ArgumentLine=$argumentLine }
+    } catch {
+        if ($updaterProcess) {
+            try { $null = & $StopProcess $updaterProcess } catch { $null = $_ }
+        }
+        if (Test-Path -LiteralPath $TempRoot -PathType Container) {
+            Remove-Item -LiteralPath $TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        throw
+    }
+}
+
 function Start-ReleaseUpdateDownload {
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。更新パッケージの取得・検証は専用Runspaceで行い、更新実行は別プロセスへ引き継ぐため、ShouldProcessは適用しません。')]
     param([Parameter(Mandatory=$true)][hashtable]$Release)
@@ -2907,19 +2960,28 @@ try {
                     "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
                 return
             }
-            if ($Script:ActionRunning -or $Script:EditMode) {
-                Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
-                return
-            }
             try {
                 $powerShellExe = Join-Path $PSHOME "powershell.exe"
-                $argumentLine = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f $result.UpdaterPath,$Script:AppScriptPath,$result.ZipPath,$result.Version,$PID)
-                Start-Process -FilePath $powerShellExe -ArgumentList $argumentLine -WindowStyle Hidden -ErrorAction Stop
-                Write-Log "更新処理を別プロセスへ引き継ぎます: $($result.Version)"
-                $form.Close()
+                $handoff = Invoke-UpdateHandoff -PowerShellPath $powerShellExe -UpdaterPath $result.UpdaterPath -TargetScriptPath $Script:AppScriptPath -ArchivePath $result.ZipPath -ExpectedVersion $result.Version -ParentProcessId $PID -TempRoot $result.TempRoot -ActionRunning $Script:ActionRunning -EditMode $Script:EditMode -StartProcess {
+                    param($filePath,$argumentLine)
+                    Start-Process -FilePath $filePath -ArgumentList $argumentLine -WindowStyle Hidden -PassThru -ErrorAction Stop
+                } -CloseApplication {
+                    $form.Close()
+                    return [bool]$form.IsDisposed
+                } -StopProcess {
+                    param($process)
+                    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+                }
+                if ($handoff.Blocked) {
+                    Write-Log "更新引き継ぎを中止: $($handoff.Reason)" -Level WARN
+                    [System.Windows.Forms.MessageBox]::Show($handoff.Reason + " 更新パッケージは削除しました。",
+                        "更新できません",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                    return
+                }
+                Write-Log "更新処理を別プロセスへ引き継ぎました: $($result.Version) / Updater PID=$($handoff.ProcessId)"
             } catch {
-                Write-Log "更新プロセス起動失敗: $_" -Level ERROR
-                [System.Windows.Forms.MessageBox]::Show("更新プログラムを起動できませんでした。" + [Environment]::NewLine + $_,
+                Write-Log "更新プロセスへの引き継ぎに失敗: $_" -Level ERROR
+                [System.Windows.Forms.MessageBox]::Show("更新プログラムを起動できませんでした。現在の版は変更されていません。" + [Environment]::NewLine + $_,
                     "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
             }
         })
