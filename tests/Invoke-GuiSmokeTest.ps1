@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$InformationPreference = "Continue"
 if ($env:OS -ne "Windows_NT") { throw "このGUIテストはWindows上で実行してください。" }
 if ($PSVersionTable.PSVersion.Major -ne 5) { throw "Windows PowerShell 5.1で実行してください。" }
 
@@ -141,7 +142,7 @@ $teacherPcName = "PCRM-TEACHER-01"
 function Add-TestResult {
     param([string]$Name)
     $results.Add($Name)
-    Write-Host "[PASS] $Name" -ForegroundColor Green
+    Write-Information "[PASS] $Name"
 }
 
 function Get-DesktopWindows {
@@ -165,7 +166,7 @@ function Get-ProcessWindows {
     }
 }
 
-function Get-WindowDiagnostics {
+function Get-WindowDiagnostic {
     param([System.Diagnostics.Process]$TargetProcess)
     $lines = New-Object System.Collections.Generic.List[string]
     foreach ($thread in $TargetProcess.Threads) {
@@ -222,7 +223,7 @@ function Wait-Dialog {
             try {
                 $current = $window.Current
                 if ($current.Name -eq $Title -and $current.ProcessId -eq [int]$TargetProcess.Id) {
-                    Write-Host "[INFO] ダイアログをデスクトップ列挙による検索で検出しました。" -ForegroundColor Yellow
+                    Write-Information "[INFO] ダイアログをデスクトップ列挙による検索で検出しました。"
                     return $window
                 }
             } catch { $null = $_ }
@@ -230,7 +231,7 @@ function Wait-Dialog {
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::UtcNow -lt $deadline)
 
-    $diagnostics = Get-WindowDiagnostics -TargetProcess $TargetProcess
+    $diagnostics = Get-WindowDiagnostic -TargetProcess $TargetProcess
     $message = "ダイアログ「{0}」が見つかりませんでした。対象PID={1}" -f $Title, $TargetProcess.Id
     $message += [Environment]::NewLine + "対象プロセスのスレッドウィンドウ:" + [Environment]::NewLine + $diagnostics
     throw $message
@@ -286,17 +287,17 @@ function Invoke-DialogChoice {
         if ($handle -ne [IntPtr]::Zero) {
             $clickedName = [PcrmNativeWindowEnumerator]::ClickChildButton($handle, [string[]]$names)
             if ($clickedName) {
-                Write-Host "[INFO] ダイアログ選択肢をWin32経由で操作しました: $clickedName" -ForegroundColor Yellow
+                Write-Information "[INFO] ダイアログ選択肢をWin32経由で操作しました: $clickedName"
                 return
             }
         }
     } catch { $null = $_ }
 
-    $elementNames = Get-ElementNames -Root $Dialog
+    $elementNames = Get-ElementName -Root $Dialog
     throw "ダイアログ「$($Dialog.Current.Name)」に選択肢 $Choice が見つかりません。UIA子要素: $elementNames"
 }
 
-function Get-ElementNames {
+function Get-ElementName {
     param([System.Windows.Automation.AutomationElement]$Root)
     $all = $Root.FindAll(
         [System.Windows.Automation.TreeScope]::Descendants,
@@ -364,7 +365,7 @@ try {
         $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
         Invoke-ButtonClick -Root $main -Name $actionButton
         $dialog = Wait-Dialog -TargetProcess $process -Title "操作実行の確認"
-        if ((Get-ElementNames -Root $dialog) -notmatch [regex]::Escape($normalPcName)) {
+        if ((Get-ElementName -Root $dialog) -notmatch [regex]::Escape($normalPcName)) {
             throw "$actionButton の確認ダイアログに対象PC名が表示されていません。"
         }
         Invoke-DialogChoice -Dialog $dialog -Choice No
@@ -394,7 +395,7 @@ try {
     $confirm = Wait-Dialog -TargetProcess $process -Title "操作実行の確認"
     Invoke-DialogChoice -Dialog $confirm -Choice Yes
     $teacherDialog = Wait-Dialog -TargetProcess $process -Title "先生用PC保護"
-    if ((Get-ElementNames -Root $teacherDialog) -notmatch [regex]::Escape($teacherPcName)) {
+    if ((Get-ElementName -Root $teacherDialog) -notmatch [regex]::Escape($teacherPcName)) {
         throw "先生用PC保護ダイアログに対象PC名が表示されていません。"
     }
     Invoke-DialogChoice -Dialog $teacherDialog -Choice No
@@ -424,10 +425,10 @@ try {
     }
     Add-TestResult "PC追加・編集モード終了・pc_list.json保存"
 
-    Write-Host ""
-    Write-Host ("GUIテスト完了: {0}項目成功" -f $results.Count) -ForegroundColor Cyan
-    Write-Host "テスト対象は一時フォルダー内のコピーです。リモート操作コマンドはすべて確認画面でキャンセルしています。"
-    if ($KeepTestData) { Write-Host "テストデータ: $testRoot" }
+    Write-Information ""
+    Write-Information ("GUIテスト完了: {0}項目成功" -f $results.Count)
+    Write-Information "テスト対象は一時フォルダー内のコピーです。リモート操作コマンドはすべて確認画面でキャンセルしています。"
+    if ($KeepTestData) { Write-Information "テストデータ: $testRoot" }
 }
 finally {
     if ($process) {
