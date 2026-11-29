@@ -89,6 +89,8 @@ function Invoke-UpdaterScenario {
     $manifestPath = Join-Path $packageRoot "release-manifest.json"
     $archivePath = Join-Path $archiveRoot "package.zip"
     $oldMarker = Join-Path $scenarioRoot "old-app.pid"
+    $stdoutPath = Join-Path $scenarioRoot "updater.stdout.txt"
+    $stderrPath = Join-Path $scenarioRoot "updater.stderr.txt"
     $oldAppText = New-DummyAppScript -MarkerPath $oldMarker -StayAlive $true
     [IO.File]::WriteAllText($targetScript,$oldAppText,(New-Object Text.UTF8Encoding($true)))
     [IO.File]::WriteAllText($newScript,$NewAppText,(New-Object Text.UTF8Encoding($true)))
@@ -121,7 +123,7 @@ function Invoke-UpdaterScenario {
         "-ParentProcessId $($parent.Id)",
         "-NonInteractive"
     ) -join " "
-    $updaterProcess = Start-Process -FilePath $powershellExe -ArgumentList $arguments -PassThru -WindowStyle Hidden
+    $updaterProcess = Start-Process -FilePath $powershellExe -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
     [void]$script:UpdaterIds.Add($updaterProcess.Id)
     Start-Sleep -Milliseconds 500
     Stop-Process -Id $parent.Id -Force -ErrorAction SilentlyContinue
@@ -148,7 +150,12 @@ function Invoke-UpdaterScenario {
         $newHashOnDisk = (Get-FileHash -LiteralPath $targetScript -Algorithm SHA256).Hash
         $expectedHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
         $success = ($newHashOnDisk -eq $expectedHash) -and $newStarted
-        Write-TestResult -Name $Name -Success $success -Detail "新版への置換と新版プロセス起動を確認"
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); NewStarted=$newStarted; TargetHashMatch=$($newHashOnDisk -eq $expectedHash)"
+        if (-not $success) {
+            if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
+            if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
+        }
+        Write-TestResult -Name $Name -Success $success -Detail $diagnostic
     } elseif ($ManifestValid) {
         $oldRestored = ($actualText -ceq $oldAppText)
         $oldStarted = Wait-ForFile -Path $oldMarker -TimeoutSeconds 8
@@ -157,11 +164,23 @@ function Invoke-UpdaterScenario {
             $oldPid = 0
             if ([int]::TryParse($rawPid,[ref]$oldPid)) { [void]$script:StartedAppIds.Add($oldPid) }
         }
-        Write-TestResult -Name $Name -Success ($oldRestored -and $oldStarted) -Detail "新版起動失敗後に旧版へ復元し、旧版プロセスを起動"
+        $rollbackSuccess = ($oldRestored -and $oldStarted)
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldRestored=$oldRestored; OldStarted=$oldStarted"
+        if (-not $rollbackSuccess) {
+            if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
+            if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
+        }
+        Write-TestResult -Name $Name -Success $rollbackSuccess -Detail $diagnostic
     } else {
         $oldUnchanged = ($actualText -ceq $oldAppText)
         $backupAbsent = -not (Test-Path -LiteralPath "$targetScript.previous")
-        Write-TestResult -Name $Name -Success ($oldUnchanged -and $backupAbsent) -Detail "Manifest不一致を置換前に拒否し、旧版を維持"
+        $prevalidationSuccess = ($oldUnchanged -and $backupAbsent)
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldUnchanged=$oldUnchanged; BackupAbsent=$backupAbsent"
+        if (-not $prevalidationSuccess) {
+            if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
+            if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
+        }
+        Write-TestResult -Name $Name -Success $prevalidationSuccess -Detail $diagnostic
     }
 
     Stop-TestedApp -MarkerPath $oldMarker
