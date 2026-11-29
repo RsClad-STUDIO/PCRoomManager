@@ -154,7 +154,7 @@ services:
       dockerfile: Dockerfile
     container_name: $containerName
     ports:
-      - "127.0.0.1:$mockPort:$mockPort"
+      - "127.0.0.1:${mockPort}:${mockPort}"
     environment:
       MOCK_VERSION: "$version"
       MOCK_SCENARIO: "normal"
