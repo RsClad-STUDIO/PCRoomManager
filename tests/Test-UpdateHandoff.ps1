@@ -110,17 +110,22 @@ function Get-HandoffParameterSet {
 try {
     [void](New-Item -ItemType Directory -Path $testRoot -Force)
 
-    # ShowDialog()のモーダルフォームはClose()後もIsDisposed=falseの場合がある。
-    # VisibleがfalseならFormClosingがキャンセルされず、モーダル表示が終了したことを確認できる。
+    # 実アプリと同様、ShowDialog表示後のUIメッセージループ（Timer Tick）からCloseする。
+    # Shownイベント内で同期的にCloseすると、イベント処理中の状態を読んでしまうため避ける。
     Add-Type -AssemblyName System.Windows.Forms
     $modalState = @{ VisibleAfterClose=$true; IsDisposedAfterClose=$false }
     $modalForm = New-Object System.Windows.Forms.Form
-    $modalForm.Add_Shown({
+    $modalTimer = New-Object System.Windows.Forms.Timer
+    $modalTimer.Interval = 100
+    $modalTimer.Add_Tick({
+        $modalTimer.Stop()
         $modalForm.Close()
         $modalState.VisibleAfterClose = [bool]$modalForm.Visible
         $modalState.IsDisposedAfterClose = [bool]$modalForm.IsDisposed
     }.GetNewClosure())
+    $modalForm.Add_Shown({ $modalTimer.Start() })
     [void]$modalForm.ShowDialog()
+    $modalTimer.Dispose()
     $modalCloseAccepted = (-not $modalState.VisibleAfterClose)
     Write-TestResult -Name "modal-form-close" -Success $modalCloseAccepted -Detail ("ShowDialogフォームのClose後にVisible={0}, IsDisposed={1}" -f $modalState.VisibleAfterClose,$modalState.IsDisposedAfterClose)
     if (-not $modalCloseAccepted) { throw "モーダルフォームのClose完了を確認できません。" }
