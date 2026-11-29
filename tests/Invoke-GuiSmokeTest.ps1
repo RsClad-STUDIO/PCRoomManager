@@ -46,15 +46,37 @@ function Add-TestResult {
     Write-Host "[PASS] $Name" -ForegroundColor Green
 }
 
+function Get-DesktopWindows {
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $root.FindAll(
+        [System.Windows.Automation.TreeScope]::Children,
+        [System.Windows.Automation.Condition]::TrueCondition
+    )
+}
+
 function Get-ProcessWindows {
     param([System.Diagnostics.Process]$TargetProcess)
-    $condition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
-        [int]$TargetProcess.Id
-    )
-    [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-        [System.Windows.Automation.TreeScope]::Children, $condition
-    )
+    foreach ($window in (Get-DesktopWindows)) {
+        try {
+            if ($window.Current.ProcessId -eq [int]$TargetProcess.Id) {
+                $window
+            }
+        } catch { $null = $_ }
+    }
+}
+
+function Get-WindowDiagnostics {
+    param([System.Diagnostics.Process]$TargetProcess)
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($window in (Get-DesktopWindows)) {
+        try {
+            $current = $window.Current
+            $lines.Add(("PID={0}; Type={1}; Name=[{2}]" -f $current.ProcessId, $current.ControlType.ProgrammaticName, $current.Name))
+        } catch {
+            $lines.Add(("ウィンドウ情報取得失敗: {0}" -f $_.Exception.Message))
+        }
+    }
+    $lines -join [Environment]::NewLine
 }
 
 function Wait-MainWindow {
@@ -79,13 +101,27 @@ function Wait-Dialog {
     do {
         foreach ($window in (Get-ProcessWindows -TargetProcess $TargetProcess)) {
             try {
-                if ($window.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window -and
-                    $window.Current.Name -eq $Title) { return $window }
+                if ($window.Current.Name -eq $Title) { return $window }
+            } catch { $null = $_ }
+        }
+
+        # UIAのプロセスID属性がモーダルダイアログに正しく反映されない環境向け。
+        foreach ($window in (Get-DesktopWindows)) {
+            try {
+                $current = $window.Current
+                if ($current.Name -eq $Title -and $current.ProcessId -eq [int]$TargetProcess.Id) {
+                    Write-Host "[INFO] ダイアログをデスクトップ列挙による検索で検出しました。" -ForegroundColor Yellow
+                    return $window
+                }
             } catch { $null = $_ }
         }
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "ダイアログ「$Title」が見つかりませんでした。"
+
+    $diagnostics = Get-WindowDiagnostics -TargetProcess $TargetProcess
+    $message = "ダイアログ「{0}」が見つかりませんでした。対象PID={1}" -f $Title, $TargetProcess.Id
+    $message += [Environment]::NewLine + "デスクトップ上のトップレベルウィンドウ:" + [Environment]::NewLine + $diagnostics
+    throw $message
 }
 
 function Find-Button {
