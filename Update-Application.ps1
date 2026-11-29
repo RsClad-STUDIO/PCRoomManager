@@ -14,7 +14,10 @@ $stagePath = $null
 $archiveTempRoot = $null
 
 function Show-UpdateFailure {
-    param([string]$Message)
+    param(
+        [string]$Message,
+        [switch]$NonInteractive
+    )
     if ($NonInteractive) {
         Write-Output ("UPDATER_FAILURE: " + $Message)
         return
@@ -26,7 +29,10 @@ function Show-UpdateFailure {
             "PCRoomManager 更新エラー",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
-    } catch {}
+    } catch {
+        Write-Warning ("更新エラーダイアログを表示できませんでした: " + $_.Exception.Message)
+        Write-Warning $Message
+    }
 }
 
 try {
@@ -114,7 +120,7 @@ try {
             Remove-Item -LiteralPath $tempScriptPath -Force -ErrorAction SilentlyContinue
         }
     }
-    Show-UpdateFailure -Message ("更新を完了できませんでした。" + [Environment]::NewLine + [Environment]::NewLine + $failure)
+    Show-UpdateFailure -Message ("更新を完了できませんでした。" + [Environment]::NewLine + [Environment]::NewLine + $failure) -NonInteractive:$NonInteractive
 } finally {
     # 展開先と、このUpdater専用のダウンロード一時フォルダーを必ず後始末する。
     if ($stagePath -and (Test-Path -LiteralPath $stagePath -PathType Container)) {
