@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 [CmdletBinding()]
 param()
 $ErrorActionPreference = "Stop"
@@ -69,8 +69,9 @@ try {
     $script:WindowWidth = 1100
     $script:WindowHeight = 780
     $script:form = $null
+    Assert-Phase3 "保存テストは一時データとフォーム非依存の状態で開始" ($null -eq $script:form -and $script:TeacherPCs -contains "TEACHER-01")
     $script:SeatButtons = New-Object System.Collections.ArrayList
-    [ordered]@{ ProtectEnabled = $false; TeacherPCs = @("TEACHER-01"); WindowWidth = 1100; WindowHeight = 780 } |
+    [ordered]@{ ProtectEnabled = $false; TeacherPCs = @($script:TeacherPCs); WindowWidth = $script:WindowWidth; WindowHeight = $script:WindowHeight } |
         ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $script:ConfigPath -Encoding UTF8
     # Save-PcListLayoutが参照する座席プロパティだけを持つ軽量テストダブル。
     $buttonA = [pscustomobject]@{
