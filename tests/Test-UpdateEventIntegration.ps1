@@ -187,7 +187,8 @@ try {
     $state.Approve = $false
     $callbacks = New-CheckCallback -State $state
     $status = Invoke-ReleaseUpdateCheckCompletion -Result $release -ConfirmUpdate $callbacks.ConfirmUpdate -StartDownload $callbacks.StartDownload -WriteLog $callbacks.WriteLog -ShowMessage $callbacks.ShowMessage
-    Write-TestResult -Name "user-cancel" -Success ($status -eq "Cancelled" -and $state.ConfirmCount -eq 1 -and $state.DownloadCount -eq 0) -Detail "キャンセル時にダウンロード開始なし"
+    $cancelLogged = @($state.Logs | Where-Object { $_ -match "ユーザーが更新を拒否しました" }).Count -eq 1
+    Write-TestResult -Name "user-cancel" -Success ($status -eq "Cancelled" -and $state.ConfirmCount -eq 1 -and $state.DownloadCount -eq 0 -and $cancelLogged) -Detail "キャンセルをログ記録し、ダウンロードを開始しない"
 
     # 更新なし・更新確認エラーでは承認やダウンロードを開始しない。
     foreach ($mode in @("no-update","check-failed")) {
