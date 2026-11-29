@@ -12,6 +12,7 @@ $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Updater-Test-" 
 $script:StartedAppIds = New-Object System.Collections.ArrayList
 $script:UpdaterIds = New-Object System.Collections.ArrayList
 $script:ParentIds = New-Object System.Collections.ArrayList
+$script:ArchiveRoots = New-Object System.Collections.ArrayList
 $passed = 0
 $failed = 0
 
@@ -69,7 +70,8 @@ function Invoke-UpdaterScenario {
         [Parameter(Mandatory=$true)][string]$Name,
         [Parameter(Mandatory=$true)][string]$NewAppText,
         [Parameter(Mandatory=$true)][bool]$ManifestValid,
-        [Parameter(Mandatory=$true)][bool]$ExpectNewApp
+        [Parameter(Mandatory=$true)][bool]$ExpectNewApp,
+        [Parameter(Mandatory=$true)][string]$NewMarkerPath
     )
 
     $scenarioRoot = Join-Path $testRoot $Name
@@ -79,6 +81,7 @@ function Invoke-UpdaterScenario {
     [void](New-Item -ItemType Directory -Path $targetRoot -Force)
     [void](New-Item -ItemType Directory -Path $packageRoot -Force)
     [void](New-Item -ItemType Directory -Path $archiveRoot -Force)
+    [void]$script:ArchiveRoots.Add($archiveRoot)
 
     $targetScript = Join-Path $targetRoot "PCRoomManager.ps1"
     $newScript = Join-Path $packageRoot "PCRoomManager.ps1"
@@ -181,8 +184,11 @@ catch {
     Write-TestResult -Name "harness" -Success $false -Detail $_.Exception.Message
 }
 finally {
-    foreach ($processId in @($script:StartedAppIds.ToArray()) + @($script:ParentIds.ToArray()) + @($script:UpdaterIds.ToArray())) {
+    foreach ($processId in (@($script:StartedAppIds.ToArray()) + @($script:ParentIds.ToArray()) + @($script:UpdaterIds.ToArray()))) {
         try { Stop-Process -Id ([int]$processId) -Force -ErrorAction SilentlyContinue } catch {}
+    }
+    foreach ($archiveRoot in $script:ArchiveRoots) {
+        if (Test-Path -LiteralPath $archiveRoot -PathType Container) { Remove-Item -LiteralPath $archiveRoot -Recurse -Force -ErrorAction SilentlyContinue }
     }
     if (Test-Path -LiteralPath $testRoot -PathType Container) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
