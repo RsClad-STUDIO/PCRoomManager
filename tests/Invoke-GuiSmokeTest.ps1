@@ -23,6 +23,7 @@ using System.Text;
 public static class PcrmNativeWindowEnumerator
 {
     private delegate bool EnumThreadWindowsProc(IntPtr hWnd, IntPtr lParam);
+    private delegate bool EnumChildWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool EnumThreadWindows(
@@ -30,11 +31,30 @@ public static class PcrmNativeWindowEnumerator
         EnumThreadWindowsProc callback,
         IntPtr lParam);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool EnumChildWindows(
+        IntPtr parent,
+        EnumChildWindowsProc callback,
+        IntPtr lParam);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetWindowText(
         IntPtr hWnd,
         StringBuilder text,
         int maxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetClassName(
+        IntPtr hWnd,
+        StringBuilder className,
+        int maxCount);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SendMessage(
+        IntPtr hWnd,
+        uint message,
+        IntPtr wParam,
+        IntPtr lParam);
 
     public static IntPtr[] Enumerate(uint threadId)
     {
@@ -54,6 +74,36 @@ public static class PcrmNativeWindowEnumerator
         var text = new StringBuilder(512);
         GetWindowText(hWnd, text, text.Capacity);
         return text.ToString();
+    }
+
+    // UIAがWinFormsのモーダルダイアログ配下のボタンを返さない環境向け。
+    // 対象ダイアログの子HWNDから、指定された表示名のButtonだけをクリックする。
+    public static string ClickChildButton(IntPtr parent, string[] names)
+    {
+        string clicked = null;
+        EnumChildWindowsProc callback = delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            var className = new StringBuilder(128);
+            GetClassName(hWnd, className, className.Capacity);
+            if (!String.Equals(className.ToString(), "Button", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var text = new StringBuilder(256);
+            GetWindowText(hWnd, text, text.Capacity);
+            foreach (var name in names)
+            {
+                if (String.Equals(text.ToString().Trim(), name, StringComparison.OrdinalIgnoreCase))
+                {
+                    SendMessage(hWnd, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
+                    clicked = text.ToString();
+                    return false;
+                }
+            }
+            return true;
+        };
+        EnumChildWindows(parent, callback, IntPtr.Zero);
+        GC.KeepAlive(callback);
+        return clicked;
     }
 }
 '@
@@ -228,7 +278,21 @@ function Click-DialogChoice {
             return
         } catch { $null = $_ }
     }
-    throw "ダイアログ「$($Dialog.Current.Name)」に選択肢 $Choice が見つかりません。"
+
+    # UIAで子ボタンを取得できない場合は、ダイアログのHWNDからWin32子ボタンを操作する。
+    try {
+        $handle = [IntPtr]$Dialog.Current.NativeWindowHandle
+        if ($handle -ne [IntPtr]::Zero) {
+            $clickedName = [PcrmNativeWindowEnumerator]::ClickChildButton($handle, [string[]]$names)
+            if ($clickedName) {
+                Write-Host "[INFO] ダイアログ選択肢をWin32経由で操作しました: $clickedName" -ForegroundColor Yellow
+                return
+            }
+        }
+    } catch { $null = $_ }
+
+    $elementNames = Get-ElementNames -Root $Dialog
+    throw "ダイアログ「$($Dialog.Current.Name)」に選択肢 $Choice が見つかりません。UIA子要素: $elementNames"
 }
 
 function Get-ElementNames {
