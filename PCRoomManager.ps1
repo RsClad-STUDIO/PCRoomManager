@@ -2611,8 +2611,15 @@ function Update-RightButtonLayout {
 $statusStrip           = New-Object System.Windows.Forms.StatusStrip
 $statusStrip.SizingGrip = $false
 $Script:StatusLabel    = New-Object System.Windows.Forms.ToolStripStatusLabel
+$Script:StatusLabel.Spring = $true
+$Script:StatusLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
 $Script:StatusLabel.Text = "PCの接続状態を確認しています..."
+$Script:VersionLabel = New-Object System.Windows.Forms.ToolStripStatusLabel
+$Script:VersionLabel.Text = "Ver. $($Script:CONST.APP_VERSION)"
+$Script:VersionLabel.Alignment = [System.Windows.Forms.ToolStripItemAlignment]::Right
+$Script:VersionLabel.BorderSides = [System.Windows.Forms.ToolStripStatusLabelBorderSides]::Left
 $statusStrip.Items.Add($Script:StatusLabel) | Out-Null
+$statusStrip.Items.Add($Script:VersionLabel) | Out-Null
 $form.Controls.Add($statusStrip)
 
 # -----------------------------------------------------------------
