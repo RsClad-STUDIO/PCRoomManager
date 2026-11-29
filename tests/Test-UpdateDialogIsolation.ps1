@@ -54,6 +54,7 @@ function Wait-MockApi {
 }
 
 $mockWasRunning = $false
+$mockContainerExisted = $false
 $originalScenario = $null
 $originalVersion = $null
 $hadScenarioEnv = Test-Path Env:MOCK_SCENARIO
@@ -68,9 +69,15 @@ $preserveTempRoot = $false
 $testPassed = $false
 
 try {
+    $allContainers = @(& docker compose -f $composePath ps -a -q)
+    if ($LASTEXITCODE -ne 0) { throw "Docker Composeのコンテナ状態を確認できません。" }
+    $mockContainerExisted = ($allContainers.Count -gt 0)
     $running = @(& docker compose -f $composePath ps --status running -q)
     if ($LASTEXITCODE -ne 0) { throw "Docker Composeの稼働状態を確認できません。" }
     $mockWasRunning = ($running.Count -gt 0)
+    if ($mockContainerExisted -and -not $mockWasRunning) {
+        throw "既存の疑似APIコンテナが停止状態です。既存コンテナを変更しないため、起動せずに中止しました。"
+    }
     if ($mockWasRunning) {
         $originalHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8080/healthz" -TimeoutSec 5
         if ($originalHealth.status -ne "ok") { throw "既存の疑似API状態を確認できません。" }
