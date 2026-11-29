@@ -2723,7 +2723,7 @@ function Start-ReleaseUpdateCheck {
         $message = "新しいバージョンが公開されています。" + [Environment]::NewLine +
             [Environment]::NewLine + "現在: $($result.Current)" +
             [Environment]::NewLine + "最新版: $($result.Version)" +
-            [Environment]::NewLine + [Environment]::NewLine + "今すぐ更新しますか?"
+            [Environment]::NewLine + [Environment]::NewLine + "今すぐ更新しますか？"
         if ($result.Body) {
             $notes = ([string]$result.Body).Trim()
             if ($notes.Length -gt 400) { $notes = $notes.Substring(0, 400) + "..." }
