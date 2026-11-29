@@ -102,6 +102,8 @@ $Script:PingRunning    = $false
 $Script:PingHasCompleted = $false
 $Script:PingLastCheckedAt = $null
 $Script:AppClosing     = $false
+# GetNewClosure()からも同一インスタンスを参照できる終了許可状態
+$Script:AppClosingState = @{ Allowed = $false }
 $Script:ActiveModeEnd  = [datetime]::MinValue
 $Script:ActionRunning  = $false
 $Script:ActiveActionContext = $null
@@ -3046,12 +3048,14 @@ try {
                 param($filePath,$argumentLine)
                 Start-Process -FilePath $filePath -ArgumentList $argumentLine -WindowStyle Hidden -PassThru -ErrorAction Stop
             }.GetNewClosure()
+            # Scriptスコープ変数をGetNewClosure()内から直接参照すると、
+            # クロージャ側の動的モジュールスコープと元のスクリプトスコープが分離する。
+            # FormClosingとクロージャで同じ参照型オブジェクトを共有して終了許可を判定する。
+            $appClosingState = $Script:AppClosingState
             $closeApplication = {
                 $form.Close()
-                # FormClosingハンドラーは終了を許可した場合のみAppClosingをtrueにする。
-                # ShowDialog()の終了・非表示化はClose()呼び出し元へ戻った後に完了するため、
-                # Visible/IsDisposedではなく、同期的に実行されるFormClosingの判定結果を使う。
-                return [bool]$Script:AppClosing
+                # FormClosingハンドラーが終了を許可した場合のみ共有状態がtrueになる。
+                return [bool]$appClosingState.Allowed
             }.GetNewClosure()
             $stopUpdater = {
                 param($process)
@@ -3454,6 +3458,7 @@ $form.Add_FormClosing({
     }
     # 終了確定後はPing結果をUIへ反映させない。
     $Script:AppClosing = $true
+    $Script:AppClosingState.Allowed = $true
     $pingTimer.Stop()
     $pingTimer.Dispose()
     # 更新処理の専用Runspaceは終了要求を送り、UIタイマーを停止する。
