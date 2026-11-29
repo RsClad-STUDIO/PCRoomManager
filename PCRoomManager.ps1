@@ -2691,7 +2691,10 @@ function Invoke-ReleaseUpdateCheckCompletion {
 
     & $WriteLog ("オンライン更新確認完了: 更新あり (現在: {0}, 最新: {1}, HTTP: {2})" -f $Result.Current,$Result.Version,$Result.HttpStatusCode) "INFO"
     $approved = [bool](& $ConfirmUpdate $Result)
-    if (-not $approved) { return "Cancelled" }
+    if (-not $approved) {
+        & $WriteLog "ユーザーが更新を拒否しました。現在のバージョンを継続します。" "INFO"
+        return "Cancelled"
+    }
 
     if ($ActionRunning -or $EditMode) {
         $message = "コマンド実行中、または構成編集モード中は更新できません。処理を終えてから再起動してください。"
