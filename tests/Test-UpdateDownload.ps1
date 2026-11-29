@@ -1,11 +1,13 @@
 ﻿[CmdletBinding()]
 param(
     [string]$ReleaseApiUrl = "http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest",
-    [ValidateRange(400,599)]
     [int]$ExpectedApiStatusCode = 0
 )
 
 $ErrorActionPreference = "Stop"
+if ($ExpectedApiStatusCode -ne 0 -and ($ExpectedApiStatusCode -lt 400 -or $ExpectedApiStatusCode -gt 599)) {
+    throw "ExpectedApiStatusCode は400～599、または未指定の0を指定してください。"
+}
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appPath = Join-Path $repoRoot "PCRoomManager.ps1"
 
