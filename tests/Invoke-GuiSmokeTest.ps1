@@ -11,6 +11,54 @@ if ($PSVersionTable.PSVersion.Major -ne 5) { throw "Windows PowerShell 5.1で実
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
+# UIAのデスクトップ直下列挙では、所有者付きモーダルウィンドウが漏れる環境がある。
+# 対象プロセスの各スレッドが所有するトップレベルウィンドウをWin32 APIで列挙する。
+if (-not ([System.Management.Automation.PSTypeName]'PcrmNativeWindowEnumerator').Type) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class PcrmNativeWindowEnumerator
+{
+    private delegate bool EnumThreadWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool EnumThreadWindows(
+        uint threadId,
+        EnumThreadWindowsProc callback,
+        IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetWindowText(
+        IntPtr hWnd,
+        StringBuilder text,
+        int maxCount);
+
+    public static IntPtr[] Enumerate(uint threadId)
+    {
+        var handles = new List<IntPtr>();
+        EnumThreadWindowsProc callback = delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            handles.Add(hWnd);
+            return true;
+        };
+        EnumThreadWindows(threadId, callback, IntPtr.Zero);
+        GC.KeepAlive(callback);
+        return handles.ToArray();
+    }
+
+    public static string GetTitle(IntPtr hWnd)
+    {
+        var text = new StringBuilder(512);
+        GetWindowText(hWnd, text, text.Capacity);
+        return text.ToString();
+    }
+}
+'@
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
 if (-not (Test-Path -LiteralPath $appSource -PathType Leaf)) {
@@ -56,23 +104,33 @@ function Get-DesktopWindows {
 
 function Get-ProcessWindows {
     param([System.Diagnostics.Process]$TargetProcess)
-    foreach ($window in (Get-DesktopWindows)) {
-        try {
-            if ($window.Current.ProcessId -eq [int]$TargetProcess.Id) {
-                $window
-            }
-        } catch { $null = $_ }
+    $TargetProcess.Refresh()
+    foreach ($thread in $TargetProcess.Threads) {
+        foreach ($handle in [PcrmNativeWindowEnumerator]::Enumerate([uint32]$thread.Id)) {
+            try {
+                $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+                if ($window) { $window }
+            } catch { $null = $_ }
+        }
     }
 }
 
 function Get-WindowDiagnostics {
+    param([System.Diagnostics.Process]$TargetProcess)
     $lines = New-Object System.Collections.Generic.List[string]
-    foreach ($window in (Get-DesktopWindows)) {
-        try {
-            $current = $window.Current
-            $lines.Add(("PID={0}; Type={1}; Name=[{2}]" -f $current.ProcessId, $current.ControlType.ProgrammaticName, $current.Name))
-        } catch {
-            $lines.Add(("ウィンドウ情報取得失敗: {0}" -f $_.Exception.Message))
+    foreach ($thread in $TargetProcess.Threads) {
+        foreach ($handle in [PcrmNativeWindowEnumerator]::Enumerate([uint32]$thread.Id)) {
+            $nativeTitle = [PcrmNativeWindowEnumerator]::GetTitle($handle)
+            try {
+                $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+                $current = $window.Current
+                $lines.Add(("PID={0}; TID={1}; HWND=0x{2:X}; NativeTitle=[{3}]; Type={4}; UIAName=[{5}]" -f
+                    $TargetProcess.Id, $thread.Id, $handle.ToInt64(), $nativeTitle,
+                    $current.ControlType.ProgrammaticName, $current.Name))
+            } catch {
+                $lines.Add(("PID={0}; TID={1}; HWND=0x{2:X}; NativeTitle=[{3}]; UIA取得失敗={4}" -f
+                    $TargetProcess.Id, $thread.Id, $handle.ToInt64(), $nativeTitle, $_.Exception.Message))
+            }
         }
     }
     $lines -join [Environment]::NewLine
@@ -117,7 +175,7 @@ function Wait-Dialog {
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::UtcNow -lt $deadline)
 
-    $diagnostics = Get-WindowDiagnostics
+    $diagnostics = Get-WindowDiagnostics -TargetProcess $TargetProcess
     $message = "ダイアログ「{0}」が見つかりませんでした。対象PID={1}" -f $Title, $TargetProcess.Id
     $message += [Environment]::NewLine + "デスクトップ上のトップレベルウィンドウ:" + [Environment]::NewLine + $diagnostics
     throw $message
