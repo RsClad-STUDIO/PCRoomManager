@@ -2607,6 +2607,7 @@ function Start-ReleaseUpdateCheck {
     if ($Script:UpdateCheckWorker -or $Script:AppClosing) { return }
     $worker = New-Object System.ComponentModel.BackgroundWorker
     $Script:UpdateCheckWorker = $worker
+    Write-Log "オンライン更新確認を開始: $($Script:CONST.RELEASE_API_URL)" -Level INFO
     # BackgroundWorkerの別スレッドへ必要な値を明示的に渡す。
     $workerArguments = @{
         ReleaseApiUrl = [string]$Script:CONST.RELEASE_API_URL
@@ -2615,6 +2616,8 @@ function Start-ReleaseUpdateCheck {
     $worker.add_DoWork({
         param($eventSource, $e)
         $null = $eventSource
+        $stage = "APIへの接続"
+        $httpStatus = $null
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             $request = [Net.HttpWebRequest]::Create([string]$e.Argument.ReleaseApiUrl)
@@ -2627,34 +2630,39 @@ function Start-ReleaseUpdateCheck {
             $reader = $null
             try {
                 $response = $request.GetResponse()
+                $httpStatus = [int]$response.StatusCode
+                $stage = "API応答の読み取り"
                 $reader = New-Object System.IO.StreamReader($response.GetResponseStream(), [Text.Encoding]::UTF8)
                 $json = $reader.ReadToEnd()
             } finally {
                 if ($reader) { $reader.Dispose() }
                 if ($response) { $response.Dispose() }
             }
+            $stage = "JSON解析"
             $release = ConvertFrom-Json -InputObject $json
             $tag = [string]$release.tag_name
             if ($tag -notmatch '^v(?<Version>\d+\.\d+\.\d+)$') {
-                $e.Result = @{ Available = $false; Error = "Release tag format is unsupported." }
+                $e.Result = @{ Available = $false; Error = "Release tag format is unsupported."; Stage = $stage; HttpStatusCode = $httpStatus }
                 return
             }
             $latestVersionText = $Matches.Version
             $latestVersion = [version]$latestVersionText
+            $stage = "バージョン判定"
             $currentText = [string]$e.Argument.CurrentVersion
             if ($currentText -notmatch '^(?<Version>\d+\.\d+\.\d+)') {
-                $e.Result = @{ Available = $false; Error = "Current application version is invalid." }
+                $e.Result = @{ Available = $false; Error = "Current application version is invalid."; Stage = $stage; HttpStatusCode = $httpStatus }
                 return
             }
             if ($latestVersion -le [version]$Matches.Version) {
-                $e.Result = @{ Available = $false }
+                $e.Result = @{ Available = $false; Current = $currentText; Version = $latestVersionText; HttpStatusCode = $httpStatus }
                 return
             }
+            $stage = "更新アセット確認"
             $zipName = "PCRoomManager-$tag.zip"
             $zipAsset = @($release.assets | Where-Object { $_.name -eq $zipName } | Select-Object -First 1)
             $hashAsset = @($release.assets | Where-Object { $_.name -eq "$zipName.sha256" } | Select-Object -First 1)
             if ($zipAsset.Count -eq 0 -or $hashAsset.Count -eq 0) {
-                $e.Result = @{ Available = $false; Error = "Release package assets are missing." }
+                $e.Result = @{ Available = $false; Error = "Release package assets are missing."; Stage = $stage; HttpStatusCode = $httpStatus }
                 return
             }
             $e.Result = @{
@@ -2663,25 +2671,43 @@ function Start-ReleaseUpdateCheck {
                 Version = $latestVersionText
                 Tag = $tag
                 Body = [string]$release.body
+                HttpStatusCode = $httpStatus
                 ZipName = $zipName
                 ZipUrl = [string]$zipAsset[0].browser_download_url
                 HashUrl = [string]$hashAsset[0].browser_download_url
             }
         } catch {
-            $e.Result = @{ Available = $false; Error = $_.Exception.Message }
+            $e.Result = @{ Available = $false; Error = $_.Exception.Message; Stage = $stage; HttpStatusCode = $httpStatus }
         }
     })
     $worker.add_RunWorkerCompleted({
         param($eventSource, $e)
         $eventSource.Dispose()
         $Script:UpdateCheckWorker = $null
-        if ($Script:AppClosing -or $e.Error -or $e.Cancelled) { return }
-        $result = $e.Result
-        if ($result.ContainsKey('Error') -and $result['Error']) {
-            Write-Log "オンライン更新確認をスキップ: $($result['Error'])" -Level DEBUG
+        if ($Script:AppClosing) { return }
+        if ($e.Error) {
+            $errorMessage = $e.Error.GetBaseException().Message
+            Write-Log "オンライン更新確認の完了イベントで例外が発生: $errorMessage" -Level ERROR
             return
         }
-        if (-not $result.Available) { return }
+        if ($e.Cancelled) {
+            Write-Log "オンライン更新確認がキャンセルされました。" -Level WARN
+            return
+        }
+        if (-not $e.Result) {
+            Write-Log "オンライン更新確認の結果を取得できませんでした。" -Level ERROR
+            return
+        }
+        $result = $e.Result
+        if ($result.ContainsKey('Error') -and $result['Error']) {
+            Write-Log "オンライン更新確認に失敗 (段階: $($result.Stage), HTTP: $($result.HttpStatusCode)): $($result['Error'])" -Level WARN
+            return
+        }
+        if (-not $result.Available) {
+            Write-Log "オンライン更新確認完了: 更新なし (現在: $($Script:CONST.APP_VERSION), 最新: $($result.Version), HTTP: $($result.HttpStatusCode))" -Level INFO
+            return
+        }
+        Write-Log "オンライン更新確認完了: 更新あり (現在: $($result.Current), 最新: $($result.Version), HTTP: $($result.HttpStatusCode))" -Level INFO
         $message = "新しいバージョンが公開されています。" + [Environment]::NewLine +
             [Environment]::NewLine + "現在: $($result.Current)" +
             [Environment]::NewLine + "最新版: $($result.Version)" +
@@ -2705,7 +2731,13 @@ function Start-ReleaseUpdateCheck {
         }
         Start-ReleaseUpdateDownload -Release $result
     })
-    $worker.RunWorkerAsync($workerArguments)
+    try {
+        $worker.RunWorkerAsync($workerArguments)
+    } catch {
+        $Script:UpdateCheckWorker = $null
+        $worker.Dispose()
+        Write-Log "オンライン更新確認を開始できませんでした: $($_.Exception.Message)" -Level ERROR
+    }
 }
 
 function Start-ReleaseUpdateDownload {
