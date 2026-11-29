@@ -197,7 +197,7 @@ try {
         Get-CimInstance -ClassName Win32_Process -ErrorAction Stop |
         Where-Object {
             $_.CommandLine -and
-            $_.CommandLine.IndexOf($updaterPath,[StringComparison]::OrdinalIgnoreCase) -ge 0
+            $_.CommandLine -match '(?i)Update-Application\.ps1'
         }
     )
     if ($updaterProcesses.Count -gt 0) { throw "更新拒否後にUpdaterプロセスが起動しています。" }
