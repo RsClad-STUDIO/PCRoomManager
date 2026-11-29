@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$InformationPreference = "Continue"
 if ($ExpectedApiStatusCode -ne 0 -and ($ExpectedApiStatusCode -lt 400 -or $ExpectedApiStatusCode -gt 599)) {
     throw "ExpectedApiStatusCode は400～599、または未指定の0を指定してください。"
 }
@@ -110,7 +111,7 @@ try {
         $scriptTexts[$scriptName] = $stringNodes[0].Value
     }
 
-    Write-Host "[INFO] アプリ本体と同じ更新確認スクリプトを専用Runspaceで実行します。"
+    Write-Information -MessageData "[INFO] アプリ本体と同じ更新確認スクリプトを専用Runspaceで実行します。"
     $checkResult = Invoke-EmbeddedUpdateScript -ScriptText $scriptTexts.checkScript -Argument @{
         ReleaseApiUrl = $ReleaseApiUrl
         CurrentVersion = "0.0.0-dev"
@@ -129,9 +130,9 @@ try {
             throw "APIエラー時に更新可能と判定されました。"
         }
 
-        Write-Host "[PASS] アプリ本体の更新確認処理がAPIエラーを捕捉"
-        Write-Host "[PASS] 更新可能と誤判定せず処理を終了 (HTTP: $actualStatusCode / 段階: $($checkResult.Stage))"
-        Write-Host "[INFO] ダウンロードRunspace・Updaterは起動していません。既存ファイルは変更していません。"
+        Write-Information -MessageData "[PASS] アプリ本体の更新確認処理がAPIエラーを捕捉"
+        Write-Information -MessageData "[PASS] 更新可能と誤判定せず処理を終了 (HTTP: $actualStatusCode / 段階: $($checkResult.Stage))"
+        Write-Information -MessageData "[INFO] ダウンロードRunspace・Updaterは起動していません。既存ファイルは変更していません。"
         return
     }
 
@@ -159,7 +160,7 @@ try {
         }
     }
 
-    Write-Host "[INFO] アプリ本体と同じダウンロード・検証スクリプトを専用Runspaceで実行します。"
+    Write-Information -MessageData "[INFO] アプリ本体と同じダウンロード・検証スクリプトを専用Runspaceで実行します。"
     $downloadResult = Invoke-EmbeddedUpdateScript -ScriptText $scriptTexts.downloadScript -Argument $releaseInfo
 
     if ($ExpectedDownloadFailure) {
@@ -183,9 +184,9 @@ try {
             throw "ZIP受信失敗後にSHA-256ファイルまで取得されています。処理順序を確認してください。"
         }
 
-        Write-Host "[PASS] ZIP本体のHTTP応答途中切断をダウンロード失敗として検出"
-        Write-Host "[PASS] 不完全なZIPを検証・展開・Updater引き継ぎへ進めない"
-        Write-Host "[INFO] 部分ZIPはテスト終了時に一時フォルダーごと削除します。"
+        Write-Information -MessageData "[PASS] ZIP本体のHTTP応答途中切断をダウンロード失敗として検出"
+        Write-Information -MessageData "[PASS] 不完全なZIPを検証・展開・Updater引き継ぎへ進めない"
+        Write-Information -MessageData "[INFO] 部分ZIPはテスト終了時に一時フォルダーごと削除します。"
     } else {
         if (-not $downloadResult -or -not $downloadResult.Success) {
             $reason = if ($downloadResult -and $downloadResult.Error) { [string]$downloadResult.Error } else { "結果を取得できませんでした。" }
@@ -199,19 +200,19 @@ try {
             throw "ZIP内のUpdate-Application.ps1が見つかりません。"
         }
 
-        Write-Host "[PASS] アプリ本体の更新確認処理でRelease APIからアセット情報を取得"
-        Write-Host "[PASS] ZIPとSHA-256ファイルをダウンロード"
-        Write-Host "[PASS] ZIPのSHA-256照合"
-        Write-Host "[PASS] ZIP展開とrelease-manifest.json検証"
-        Write-Host "[PASS] PCRoomManager.ps1のSHA-256検証"
-        Write-Host "[PASS] Update-Application.ps1の存在確認"
-        Write-Host "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
+        Write-Information -MessageData "[PASS] アプリ本体の更新確認処理でRelease APIからアセット情報を取得"
+        Write-Information -MessageData "[PASS] ZIPとSHA-256ファイルをダウンロード"
+        Write-Information -MessageData "[PASS] ZIPのSHA-256照合"
+        Write-Information -MessageData "[PASS] ZIP展開とrelease-manifest.json検証"
+        Write-Information -MessageData "[PASS] PCRoomManager.ps1のSHA-256検証"
+        Write-Information -MessageData "[PASS] Update-Application.ps1の存在確認"
+        Write-Information -MessageData "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
     }
 }
 finally {
     if ($downloadResult -and $downloadResult.TempRoot -and (Test-Path -LiteralPath $downloadResult.TempRoot -PathType Container)) {
         Remove-Item -LiteralPath $downloadResult.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host "[INFO] テスト用一時ファイルを削除しました。"
+        Write-Information -MessageData "[INFO] テスト用一時ファイルを削除しました。"
     }
 }
 
@@ -222,6 +223,6 @@ if ($ExpectedDownloadFailure) {
     if (Test-Path -LiteralPath $expectedFailureTempRoot) {
         throw "ZIP途中切断テストの一時フォルダーが削除されていません: $expectedFailureTempRoot"
     }
-    Write-Host "[PASS] ZIP途中切断で生成された部分ファイルと一時フォルダーを削除"
-    Write-Host "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
+    Write-Information -MessageData "[PASS] ZIP途中切断で生成された部分ファイルと一時フォルダーを削除"
+    Write-Information -MessageData "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
 }
