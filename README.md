@@ -217,8 +217,8 @@ Pingに応答するだけでは、すべてのリモート操作が利用でき�
 - `PCRoomManager.ps1.previous` が存在する場合は、アプリケーションフォルダーで旧版を戻してから起動します。
 
 ```powershell
-Copy-Item -LiteralPath ".\\PCRoomManager.ps1.previous" -Destination ".\\PCRoomManager.ps1" -Force
-& ".\\PCRoomManager.ps1"
+Copy-Item -LiteralPath ".\PCRoomManager.ps1.previous" -Destination ".\PCRoomManager.ps1" -Force
+& ".\PCRoomManager.ps1"
 ```
 
 - `.previous` が存在しない場合、更新処理は置換前に停止した可能性があります。現行ファイルを不用意に上書きせず、`Logs/PCRoomManager.log` の `[Updater]` 記録を確認してください。
