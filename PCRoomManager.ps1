@@ -89,7 +89,11 @@ $Script:COLOR = @{
 $Script:AppScriptPath  = $PSCommandPath
 $Script:ScriptDir      = Split-Path -Parent $Script:AppScriptPath
 $Script:UpdateCheckWorker = $null
+$Script:UpdateCheckState = $null
+$Script:UpdateCheckTimer = $null
 $Script:UpdateDownloadWorker = $null
+$Script:UpdateDownloadState = $null
+$Script:UpdateDownloadTimer = $null
 $Script:LogDir         = Join-Path (Split-Path -Parent $Script:ScriptDir) $Script:CONST.LOG_DIR
 $Script:LogPath        = Join-Path $Script:LogDir    $Script:CONST.LOG_FILENAME
 $Script:PcListPath     = Join-Path $Script:ScriptDir $Script:CONST.PC_LIST_FILENAME
@@ -2599,17 +2603,6 @@ $statusStrip.Items.Add($Script:StatusLabel) | Out-Null
 $form.Controls.Add($statusStrip)
 
 # -----------------------------------------------------------------
-# BackgroundWorker の完了イベントを WinForms UI スレッドへ戻す
-# -----------------------------------------------------------------
-function Initialize-UiSynchronizationContext {
-    $currentContext = [System.Threading.SynchronizationContext]::Current
-    if ($currentContext -isnot [System.Windows.Forms.WindowsFormsSynchronizationContext]) {
-        $uiContext = New-Object System.Windows.Forms.WindowsFormsSynchronizationContext
-        [System.Threading.SynchronizationContext]::SetSynchronizationContext($uiContext)
-    }
-}
-
-# -----------------------------------------------------------------
 # GitHub Releases オンライン更新
 # -----------------------------------------------------------------
 function Start-ReleaseUpdateCheck {
@@ -2618,11 +2611,14 @@ function Start-ReleaseUpdateCheck {
     if ($Script:UpdateCheckWorker -or $Script:AppClosing) { return }
     $worker = New-Object System.ComponentModel.BackgroundWorker
     $Script:UpdateCheckWorker = $worker
+    $state = [hashtable]::Synchronized(@{ Completed = $false; Result = $null })
+    $Script:UpdateCheckState = $state
     Write-Log "オンライン更新確認を開始: $($Script:CONST.RELEASE_API_URL)" -Level INFO
     # BackgroundWorkerの別スレッドへ必要な値を明示的に渡す。
     $workerArguments = @{
         ReleaseApiUrl = [string]$Script:CONST.RELEASE_API_URL
         CurrentVersion = [string]$Script:CONST.APP_VERSION
+        State = $state
     }
     $worker.add_DoWork({
         param($eventSource, $e)
@@ -2689,27 +2685,32 @@ function Start-ReleaseUpdateCheck {
             }
         } catch {
             $e.Result = @{ Available = $false; Error = $_.Exception.Message; Stage = $stage; HttpStatusCode = $httpStatus }
+        } finally {
+            $e.Argument.State.Result = $e.Result
+            $e.Argument.State.Completed = $true
         }
     })
-    $worker.add_RunWorkerCompleted({
-        param($eventSource, $e)
-        $eventSource.Dispose()
+    # BackgroundWorkerの完了イベントはPowerShellスクリプトブロックを別Runspaceから呼ぶ場合があるため使用しない。
+    # WinForms TimerのTick（UIスレッド）から共有結果をポーリングする。
+    $timer = New-Object System.Windows.Forms.Timer
+    $Script:UpdateCheckTimer = $timer
+    $timer.Interval = 100
+    $timer.Add_Tick({
+        $worker = $Script:UpdateCheckWorker
+        $state = $Script:UpdateCheckState
+        if (-not $worker -or -not $state -or -not $state.Completed -or $worker.IsBusy) { return }
+        $Script:UpdateCheckTimer.Stop()
+        $Script:UpdateCheckTimer.Dispose()
+        $Script:UpdateCheckTimer = $null
+        $worker.Dispose()
         $Script:UpdateCheckWorker = $null
+        $Script:UpdateCheckState = $null
         if ($Script:AppClosing) { return }
-        if ($e.Error) {
-            $errorMessage = $e.Error.GetBaseException().Message
-            Write-Log "オンライン更新確認の完了イベントで例外が発生: $errorMessage" -Level ERROR
-            return
-        }
-        if ($e.Cancelled) {
-            Write-Log "オンライン更新確認がキャンセルされました。" -Level WARN
-            return
-        }
-        if (-not $e.Result) {
+        $result = $state.Result
+        if (-not $result) {
             Write-Log "オンライン更新確認の結果を取得できませんでした。" -Level ERROR
             return
         }
-        $result = $e.Result
         if ($result.ContainsKey('Error') -and $result['Error']) {
             Write-Log "オンライン更新確認に失敗 (段階: $($result.Stage), HTTP: $($result.HttpStatusCode)): $($result['Error'])" -Level WARN
             return
@@ -2722,7 +2723,7 @@ function Start-ReleaseUpdateCheck {
         $message = "新しいバージョンが公開されています。" + [Environment]::NewLine +
             [Environment]::NewLine + "現在: $($result.Current)" +
             [Environment]::NewLine + "最新版: $($result.Version)" +
-            [Environment]::NewLine + [Environment]::NewLine + "今すぐ更新しますか？"
+            [Environment]::NewLine + [Environment]::NewLine + "今すぐ更新しますか?"
         if ($result.Body) {
             $notes = ([string]$result.Body).Trim()
             if ($notes.Length -gt 400) { $notes = $notes.Substring(0, 400) + "..." }
@@ -2743,10 +2744,12 @@ function Start-ReleaseUpdateCheck {
         Start-ReleaseUpdateDownload -Release $result
     })
     try {
-        Initialize-UiSynchronizationContext
         $worker.RunWorkerAsync($workerArguments)
+        $timer.Start()
     } catch {
+        if ($Script:UpdateCheckTimer) { $Script:UpdateCheckTimer.Stop(); $Script:UpdateCheckTimer.Dispose(); $Script:UpdateCheckTimer = $null }
         $Script:UpdateCheckWorker = $null
+        $Script:UpdateCheckState = $null
         $worker.Dispose()
         Write-Log "オンライン更新確認を開始できませんでした: $($_.Exception.Message)" -Level ERROR
     }
@@ -2758,11 +2761,13 @@ function Start-ReleaseUpdateDownload {
     if ($Script:UpdateDownloadWorker -or $Script:AppClosing) { return }
     $worker = New-Object System.ComponentModel.BackgroundWorker
     $Script:UpdateDownloadWorker = $worker
+    $state = [hashtable]::Synchronized(@{ Completed = $false; Result = $null })
+    $Script:UpdateDownloadState = $state
     Set-StatusMessage "アプリケーション更新をダウンロードしています..."
     $worker.add_DoWork({
         param($eventSource, $e)
         $null = $eventSource
-        $info = $e.Argument
+        $info = $e.Argument.Release
         $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -2815,34 +2820,43 @@ function Start-ReleaseUpdateDownload {
             $e.Result = @{ Success=$true; TempRoot=$tempRoot; ZipPath=$zipPath; UpdaterPath=$updaterPath; Version=$info.Version }
         } catch {
             $e.Result = @{ Success=$false; TempRoot=$tempRoot; Error=$_.Exception.Message }
+        } finally {
+            $e.Argument.State.Result = $e.Result
+            $e.Argument.State.Completed = $true
         }
     })
-    $worker.add_RunWorkerCompleted({
-        param($eventSource,$e)
-        $eventSource.Dispose()
+    # 完了処理はWinForms TimerのTick（UIスレッド）で行い、BackgroundWorker完了イベントは使用しない。
+    $timer = New-Object System.Windows.Forms.Timer
+    $Script:UpdateDownloadTimer = $timer
+    $timer.Interval = 100
+    $timer.Add_Tick({
+        $worker = $Script:UpdateDownloadWorker
+        $state = $Script:UpdateDownloadState
+        if (-not $worker -or -not $state -or -not $state.Completed -or $worker.IsBusy) { return }
+        $Script:UpdateDownloadTimer.Stop()
+        $Script:UpdateDownloadTimer.Dispose()
+        $Script:UpdateDownloadTimer = $null
+        $worker.Dispose()
         $Script:UpdateDownloadWorker = $null
-        if ($e.Error) {
-            Write-Log "更新ダウンロードに失敗: $($e.Error.Exception.Message)" -Level ERROR
-            if (-not $Script:AppClosing) {
-                [System.Windows.Forms.MessageBox]::Show("更新の準備に失敗しました。現在の版は変更されていません。" + [Environment]::NewLine + $e.Error.Exception.Message,
-                    "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
-            }
+        $Script:UpdateDownloadState = $null
+        if ($Script:AppClosing) { return }
+        $result = $state.Result
+        if (-not $result) {
+            Write-Log "更新ダウンロードの結果を取得できませんでした。" -Level ERROR
+            [System.Windows.Forms.MessageBox]::Show("更新の準備結果を取得できませんでした。現在の版は変更されていません。",
+                "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
             return
         }
-        if ($e.Cancelled) { return }
-        $result = $e.Result
         if (-not $result.Success) {
             if ($result.TempRoot -and (Test-Path -LiteralPath $result.TempRoot)) {
                 Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
             }
             Write-Log "更新パッケージ検証に失敗: $($result.Error)" -Level ERROR
-            if (-not $Script:AppClosing) {
-                [System.Windows.Forms.MessageBox]::Show("更新の準備に失敗しました。現在の版は変更されていません。" + [Environment]::NewLine + $result.Error,
-                    "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
-            }
+            [System.Windows.Forms.MessageBox]::Show("更新の準備に失敗しました。現在の版は変更されていません。" + [Environment]::NewLine + $result.Error,
+                "更新エラー",[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
             return
         }
-        if ($Script:AppClosing -or $Script:ActionRunning -or $Script:EditMode) {
+        if ($Script:ActionRunning -or $Script:EditMode) {
             Remove-Item -LiteralPath $result.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
             return
         }
@@ -2859,10 +2873,12 @@ function Start-ReleaseUpdateDownload {
         }
     })
     try {
-        Initialize-UiSynchronizationContext
-        $worker.RunWorkerAsync($Release)
+        $worker.RunWorkerAsync(@{ Release = $Release; State = $state })
+        $timer.Start()
     } catch {
+        if ($Script:UpdateDownloadTimer) { $Script:UpdateDownloadTimer.Stop(); $Script:UpdateDownloadTimer.Dispose(); $Script:UpdateDownloadTimer = $null }
         $Script:UpdateDownloadWorker = $null
+        $Script:UpdateDownloadState = $null
         $worker.Dispose()
         Write-Log "更新ダウンロードを開始できませんでした: $($_.Exception.Message)" -Level ERROR
         if (-not $Script:AppClosing) {
