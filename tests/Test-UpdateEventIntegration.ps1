@@ -48,9 +48,9 @@ function Write-TestResult {
 }
 
 function New-UpdateFixture {
+    [CmdletBinding(SupportsShouldProcess=$true)]
     param([string]$Name)
     $root = Join-Path $testRoot $Name
-    [void][IO.Directory]::CreateDirectory($root)
     $paths = @{
         TempRoot = $root
         PowerShellPath = Join-Path $root "powershell.exe"
@@ -58,8 +58,11 @@ function New-UpdateFixture {
         TargetScriptPath = Join-Path $root "PCRoomManager.ps1"
         ArchivePath = Join-Path $root "package.zip"
     }
-    foreach ($path in @($paths.PowerShellPath,$paths.UpdaterPath,$paths.TargetScriptPath,$paths.ArchivePath)) {
-        [IO.File]::WriteAllText($path,"isolated test fixture")
+    if ($PSCmdlet.ShouldProcess($root, "テスト用fixtureを作成")) {
+        [void][IO.Directory]::CreateDirectory($root)
+        foreach ($path in @($paths.PowerShellPath,$paths.UpdaterPath,$paths.TargetScriptPath,$paths.ArchivePath)) {
+            [IO.File]::WriteAllText($path,"isolated test fixture")
+        }
     }
     return $paths
 }
