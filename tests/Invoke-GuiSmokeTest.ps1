@@ -162,7 +162,7 @@ function Wait-Dialog {
             } catch { $null = $_ }
         }
 
-        # UIAのプロセスID属性がモーダルダイアログに正しく反映されない環境向け。
+        # Win32スレッド列挙でも取得できない特殊な環境向けに、デスクトップUIAも最後に確認する。
         foreach ($window in (Get-DesktopWindows)) {
             try {
                 $current = $window.Current
@@ -177,7 +177,7 @@ function Wait-Dialog {
 
     $diagnostics = Get-WindowDiagnostics -TargetProcess $TargetProcess
     $message = "ダイアログ「{0}」が見つかりませんでした。対象PID={1}" -f $Title, $TargetProcess.Id
-    $message += [Environment]::NewLine + "デスクトップ上のトップレベルウィンドウ:" + [Environment]::NewLine + $diagnostics
+    $message += [Environment]::NewLine + "対象プロセスのスレッドウィンドウ:" + [Environment]::NewLine + $diagnostics
     throw $message
 }
 
