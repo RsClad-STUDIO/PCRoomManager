@@ -1,0 +1,195 @@
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$updaterSource = Join-Path $repoRoot "Update-Application.ps1"
+if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf)) {
+    throw "Update-Application.ps1 が見つかりません: $updaterSource"
+}
+
+$testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Updater-Test-" + [guid]::NewGuid().ToString("N"))
+$script:StartedAppIds = New-Object System.Collections.ArrayList
+$script:UpdaterIds = New-Object System.Collections.ArrayList
+$script:ParentIds = New-Object System.Collections.ArrayList
+$passed = 0
+$failed = 0
+
+function Write-TestResult {
+    param([string]$Name,[bool]$Success,[string]$Detail)
+    if ($Success) {
+        $script:passed++
+        Write-Host ("[PASS] {0}: {1}" -f $Name,$Detail) -ForegroundColor Green
+    } else {
+        $script:failed++
+        Write-Host ("[FAIL] {0}: {1}" -f $Name,$Detail) -ForegroundColor Red
+    }
+}
+
+function ConvertTo-QuotedArgument {
+    param([Parameter(Mandatory=$true)][string]$Value)
+    return '"' + $Value.Replace('"','\"') + '"'
+}
+
+function Wait-ForFile {
+    param([string]$Path,[int]$TimeoutSeconds = 10)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $Path -PathType Leaf) { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    return (Test-Path -LiteralPath $Path -PathType Leaf)
+}
+
+function Stop-TestedApp {
+    param([string]$MarkerPath)
+    if (Test-Path -LiteralPath $MarkerPath -PathType Leaf) {
+        $rawPid = [IO.File]::ReadAllText($MarkerPath).Trim()
+        $processId = 0
+        if ([int]::TryParse($rawPid,[ref]$processId)) {
+            try {
+                $process = Get-Process -Id $processId -ErrorAction Stop
+                if ($process.Id -ne $PID) { Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue }
+            } catch {}
+        }
+    }
+}
+
+function New-DummyAppScript {
+    param([string]$MarkerPath,[bool]$StayAlive)
+    $quotedMarker = "'" + $MarkerPath.Replace("'","''") + "'"
+    $scriptText = '$markerPath = ' + $quotedMarker + [Environment]::NewLine +
+        '[IO.File]::WriteAllText($markerPath,[string]$PID)' + [Environment]::NewLine
+    if ($StayAlive) { $scriptText += 'Start-Sleep -Seconds 90' + [Environment]::NewLine }
+    return $scriptText
+}
+
+function Invoke-UpdaterScenario {
+    param(
+        [Parameter(Mandatory=$true)][string]$Name,
+        [Parameter(Mandatory=$true)][string]$NewAppText,
+        [Parameter(Mandatory=$true)][bool]$ManifestValid,
+        [Parameter(Mandatory=$true)][bool]$ExpectNewApp
+    )
+
+    $scenarioRoot = Join-Path $testRoot $Name
+    $targetRoot = Join-Path $scenarioRoot "target"
+    $packageRoot = Join-Path $scenarioRoot "package"
+    $archiveRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
+    [void](New-Item -ItemType Directory -Path $targetRoot -Force)
+    [void](New-Item -ItemType Directory -Path $packageRoot -Force)
+    [void](New-Item -ItemType Directory -Path $archiveRoot -Force)
+
+    $targetScript = Join-Path $targetRoot "PCRoomManager.ps1"
+    $newScript = Join-Path $packageRoot "PCRoomManager.ps1"
+    $packageUpdater = Join-Path $packageRoot "Update-Application.ps1"
+    $manifestPath = Join-Path $packageRoot "release-manifest.json"
+    $archivePath = Join-Path $archiveRoot "package.zip"
+    $oldMarker = Join-Path $scenarioRoot "old-app.pid"
+    $oldAppText = New-DummyAppScript -MarkerPath $oldMarker -StayAlive $true
+    [IO.File]::WriteAllText($targetScript,$oldAppText,(New-Object Text.UTF8Encoding($true)))
+    [IO.File]::WriteAllText($newScript,$NewAppText,(New-Object Text.UTF8Encoding($true)))
+    Copy-Item -LiteralPath $updaterSource -Destination $packageUpdater -Force
+
+    $newHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
+    $manifestVersion = if ($ManifestValid) { "9.9.9" } else { "9.9.8" }
+    $manifest = [ordered]@{
+        version = $manifestVersion
+        appFile = "PCRoomManager.ps1"
+        appSha256 = $newHash
+        createdUtc = [DateTime]::UtcNow.ToString("o")
+    }
+    [IO.File]::WriteAllText($manifestPath,(ConvertTo-Json -InputObject $manifest -Depth 3),(New-Object Text.UTF8Encoding($false)))
+    Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $archivePath -CompressionLevel Optimal
+
+    # Updaterの親プロセス待機を、テストランナーとは独立した短命プロセスで再現する。
+    $powershellExe = Join-Path $PSHOME "powershell.exe"
+    $parent = Start-Process -FilePath $powershellExe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 90"' -PassThru -WindowStyle Hidden
+    [void]$script:ParentIds.Add($parent.Id)
+    Start-Sleep -Milliseconds 300
+
+    $arguments = @(
+        "-NoProfile",
+        "-ExecutionPolicy Bypass",
+        "-File $(ConvertTo-QuotedArgument $packageUpdater)",
+        "-TargetScriptPath $(ConvertTo-QuotedArgument $targetScript)",
+        "-ArchivePath $(ConvertTo-QuotedArgument $archivePath)",
+        "-ExpectedVersion 9.9.9",
+        "-ParentProcessId $($parent.Id)",
+        "-NonInteractive"
+    ) -join " "
+    $updaterProcess = Start-Process -FilePath $powershellExe -ArgumentList $arguments -PassThru -WindowStyle Hidden
+    [void]$script:UpdaterIds.Add($updaterProcess.Id)
+    Start-Sleep -Milliseconds 500
+    Stop-Process -Id $parent.Id -Force -ErrorAction SilentlyContinue
+
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        Start-Sleep -Milliseconds 200
+        $updaterProcess.Refresh()
+    } while (-not $updaterProcess.HasExited -and (Get-Date) -lt $deadline)
+
+    if (-not $updaterProcess.HasExited) {
+        Stop-Process -Id $updaterProcess.Id -Force -ErrorAction SilentlyContinue
+        throw "Updaterが30秒以内に終了しませんでした。"
+    }
+
+    $actualText = [IO.File]::ReadAllText($targetScript)
+    if ($ExpectNewApp) {
+        $newStarted = Wait-ForFile -Path $NewMarkerPath -TimeoutSeconds 8
+        if ($newStarted) {
+            $rawPid = [IO.File]::ReadAllText($NewMarkerPath).Trim()
+            $newPid = 0
+            if ([int]::TryParse($rawPid,[ref]$newPid)) { [void]$script:StartedAppIds.Add($newPid) }
+        }
+        $newHashOnDisk = (Get-FileHash -LiteralPath $targetScript -Algorithm SHA256).Hash
+        $expectedHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
+        $success = ($newHashOnDisk -eq $expectedHash) -and $newStarted
+        Write-TestResult -Name $Name -Success $success -Detail "新版への置換と新版プロセス起動を確認"
+    } elseif ($ManifestValid) {
+        $oldRestored = ($actualText -ceq $oldAppText)
+        $oldStarted = Wait-ForFile -Path $oldMarker -TimeoutSeconds 8
+        if ($oldStarted) {
+            $rawPid = [IO.File]::ReadAllText($oldMarker).Trim()
+            $oldPid = 0
+            if ([int]::TryParse($rawPid,[ref]$oldPid)) { [void]$script:StartedAppIds.Add($oldPid) }
+        }
+        Write-TestResult -Name $Name -Success ($oldRestored -and $oldStarted) -Detail "新版起動失敗後に旧版へ復元し、旧版プロセスを起動"
+    } else {
+        $oldUnchanged = ($actualText -ceq $oldAppText)
+        $backupAbsent = -not (Test-Path -LiteralPath "$targetScript.previous")
+        Write-TestResult -Name $Name -Success ($oldUnchanged -and $backupAbsent) -Detail "Manifest不一致を置換前に拒否し、旧版を維持"
+    }
+
+    Stop-TestedApp -MarkerPath $oldMarker
+    Stop-TestedApp -MarkerPath $NewMarkerPath
+    if (Test-Path -LiteralPath $archiveRoot) {
+        Remove-Item -LiteralPath $archiveRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+try {
+    [void](New-Item -ItemType Directory -Path $testRoot -Force)
+    $successMarker = Join-Path $testRoot "success-new.pid"
+    $rollbackMarker = Join-Path $testRoot "rollback-new.pid"
+
+    Invoke-UpdaterScenario -Name "success" -NewAppText (New-DummyAppScript -MarkerPath $successMarker -StayAlive $true) -ManifestValid $true -ExpectNewApp $true -NewMarkerPath $successMarker
+    Invoke-UpdaterScenario -Name "rollback" -NewAppText (New-DummyAppScript -MarkerPath $rollbackMarker -StayAlive $false) -ManifestValid $true -ExpectNewApp $false -NewMarkerPath $rollbackMarker
+    Invoke-UpdaterScenario -Name "manifest-mismatch" -NewAppText (New-DummyAppScript -MarkerPath (Join-Path $testRoot "should-not-run.pid") -StayAlive $true) -ManifestValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "should-not-run.pid")
+}
+catch {
+    Write-TestResult -Name "harness" -Success $false -Detail $_.Exception.Message
+}
+finally {
+    foreach ($processId in @($script:StartedAppIds.ToArray()) + @($script:ParentIds.ToArray()) + @($script:UpdaterIds.ToArray())) {
+        try { Stop-Process -Id ([int]$processId) -Force -ErrorAction SilentlyContinue } catch {}
+    }
+    if (Test-Path -LiteralPath $testRoot -PathType Container) {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host ""
+Write-Host ("===== Updater隔離テスト結果: {0} PASS / {1} FAIL =====" -f $passed,$failed)
+if ($failed -gt 0 -or $passed -ne 3) { exit 1 }
+exit 0
