@@ -2816,7 +2816,15 @@ try {
             $response = $request.GetResponse()
             $inputStream = $response.GetResponseStream()
             $outputStream = [IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-            $inputStream.CopyTo($outputStream)
+            [long]$bytesReceived = 0
+            [byte[]]$buffer = New-Object byte[] 65536
+            while (($readCount = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $outputStream.Write($buffer, 0, $readCount)
+                $bytesReceived += $readCount
+            }
+            if ($response.ContentLength -ge 0 -and $bytesReceived -ne $response.ContentLength) {
+                throw ("ダウンロード応答が途中で終了しました。受信: {0} bytes / 期待: {1} bytes" -f $bytesReceived, $response.ContentLength)
+            }
         } finally {
             if ($outputStream) { $outputStream.Dispose() }
             if ($inputStream) { $inputStream.Dispose() }
