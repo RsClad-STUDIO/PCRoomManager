@@ -771,6 +771,23 @@ function Update-PingStatus {
         $Targets     = $WorkArgs.Targets
         $PingTimeout = $WorkArgs.PingTimeout
 
+        # Ping/ARP結果分類を副作用のない関数へ分離する。
+        function Resolve-PingDetectionResult {
+            param(
+                [bool]$PingSucceeded,
+                [bool]$TimedOut,
+                [object[]]$Neighbors = @()
+            )
+            if ($TimedOut) { return @{ Online = $false; Detection = 'Timeout' } }
+            if ($PingSucceeded) { return @{ Online = $true; Detection = 'Ping' } }
+            $reachableNeighbor = @($Neighbors | Where-Object {
+                ([string]$_.State -eq 'Reachable') -and
+                ([string]$_.LinkLayerAddress -notmatch '^00([-:]00){5}$')
+            } | Select-Object -First 1)
+            if ($reachableNeighbor.Count -gt 0) { return @{ Online = $true; Detection = 'ARP' } }
+            return @{ Online = $false; Detection = 'None' }
+        }
+
         function Write-RsLog {
             param([string]$Msg, [string]$Level = "INFO")
             $ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
@@ -853,15 +870,10 @@ function Update-PingStatus {
         $results = @{}
         foreach ($pc in $Targets) {
             $online = $false
-            $detection = 'None'
-
             # WaitAllの期限までに完了しなかったPingはOfflineと断定しない。
             # ARP補助判定も実行せず、前回の状態を維持して「未確認」として返す。
             if ($timedOutIps.ContainsKey($pc.IP)) {
-                $results[$pc.IP] = @{
-                    Online = $false
-                    Detection = 'Timeout'
-                }
+                $results[$pc.IP] = Resolve-PingDetectionResult -PingSucceeded $false -TimedOut $true
                 continue
             }
 
@@ -874,31 +886,16 @@ function Update-PingStatus {
                 }
             } catch { $online = $false }
 
-            if ($online) {
-                $detection = 'Ping'
-            } else {
+            $neighbors = @()
+            if (-not $online) {
                 try {
                     $neighborCommand = Get-Command Get-NetNeighbor -ErrorAction SilentlyContinue
-                    if ($neighborCommand) {
-                        $neighbors = @(Get-NetNeighbor -IPAddress $pc.IP -ErrorAction Stop)
-                        $reachableNeighbor = @($neighbors | Where-Object {
-                            ([string]$_.State -eq 'Reachable') -and
-                            ([string]$_.LinkLayerAddress -notmatch '^00([-:]00){5}$')
-                        } | Select-Object -First 1)
-                        if ($reachableNeighbor.Count -gt 0) {
-                            $online = $true
-                            $detection = 'ARP'
-                        }
-                    }
+                    if ($neighborCommand) { $neighbors = @(Get-NetNeighbor -IPAddress $pc.IP -ErrorAction Stop) }
                 } catch {
                     Write-RsLog "ARP補助判定を利用できません $($pc.IP): $_" "DEBUG"
                 }
             }
-
-            $results[$pc.IP] = @{
-                Online = $online
-                Detection = $detection
-            }
+            $results[$pc.IP] = Resolve-PingDetectionResult -PingSucceeded $online -TimedOut $false -Neighbors $neighbors
         }
 
         return ,$results
@@ -1272,6 +1269,20 @@ function Start-AsyncAction {
     Start-AsyncWork -TagName "SeatAction" -WorkScript $WorkScript -WorkArgs $WorkArgs -OnComplete $onCompleteHandler -OnError $onErrorHandler
 }
 # =====================================================================
+# 先生用PC保護判定（副作用のない共通ロジック）
+# =====================================================================
+function Test-IsProtectedPc {
+    param(
+        [string]$PcName,
+        [bool]$ProtectEnabled,
+        [string[]]$TeacherPCs = @(),
+        [string[]]$SelfTeacherPCs = @()
+    )
+    return [bool](($ProtectEnabled -and ($TeacherPCs -contains $PcName)) -or
+        ($SelfTeacherPCs -contains $PcName))
+}
+
+# =====================================================================
 # 座席アクション共通(WOL / Shutdown / Restart / Message / SignOut)
 # =====================================================================
 function Invoke-SeatAction {
@@ -1336,8 +1347,10 @@ function Invoke-SeatAction {
     $protectedActions = @("WOL", "Shutdown", "Restart", "Message", "SignOut")
     if ($protectedActions -contains $Action) {
         $teacherSelected = @($Script:SelectedSeats | Where-Object {
-            ($Script:ProtectEnabled -and ($Script:TeacherPCs -contains $_.Tag.Name)) -or
-            ($Script:SelfTeacherPCs -contains $_.Tag.Name)
+            Test-IsProtectedPc -PcName ([string]$_.Tag.Name) `
+                -ProtectEnabled ([bool]$Script:ProtectEnabled) `
+                -TeacherPCs @($Script:TeacherPCs) `
+                -SelfTeacherPCs @($Script:SelfTeacherPCs)
         })
         if ($teacherSelected.Count -gt 0) {
             $teacherNames = ($teacherSelected | ForEach-Object { $_.Tag.Name }) -join ", "

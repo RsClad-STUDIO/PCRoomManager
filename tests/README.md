@@ -142,7 +142,33 @@ docker compose -f .\tests\mock-release\compose.yaml up --build
 
 シナリオ変更時は、起動中のコンテナを停止してから再起動してください。
 
-## 5. 現時点で自動化していない確認
+## 5. Phase 3ロジック回帰テスト
+
+外部操作を伴わない座席保存、先生用PC保護、Ping/ARP判定を自動検証します。
+
+単独実行:
+
+~~~powershell
+.\tests\Test-Phase3Regression.ps1
+~~~
+
+既存の更新テストとまとめて実行:
+
+~~~powershell
+.\tests\Invoke-UpdateValidation.ps1
+~~~
+
+検証内容:
+
+- アプリ本体の実関数をASTから抽出して実行（テスト専用の複製ロジックではありません）。
+- ProtectEnabled=true/false、TeacherPCs、自PC保護の判定。
+- Ping成功、ARP Reachable、有効MAC、Stale、ゼロMAC、Ping timeoutの分類。
+- 一時フォルダー内でSave-PcListLayoutを実行し、pc_list.jsonの座標とconfig.jsonの保護設定を再読込して検証。
+- 保存時の一時JSONファイルが残らないこと。
+
+Windows PowerShell 5.1で実行してください。実ネットワークへのPing/Get-NetNeighbor、リモートPC操作、実アプリの置換・再起動は行いません。Get-NetNeighbor自体のOS依存動作とWinForms確認ダイアログは別途実機確認の対象です。
+
+## 6. 現時点で自動化していない確認
 
 以下はGUI自動化または更新統合テストの次段階で確認します。
 
@@ -156,7 +182,7 @@ docker compose -f .\tests\mock-release\compose.yaml up --build
 
 これらは未検証のまま完了扱いにしません。最後の実機テストで確認します。
 
-## 6. 注意事項
+## 7. 注意事項
 
 - このテスト環境はローカルPC上での検証用です。Dockerの8080番ポートを外部公開しないでください。
 - テスト用ZIPはBuild-Release.ps1で作成します。GitHub Releaseへの公開は不要です。
