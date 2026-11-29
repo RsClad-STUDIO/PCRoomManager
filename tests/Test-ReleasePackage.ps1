@@ -1,0 +1,94 @@
+﻿#requires -Version 5.1
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Release-Package-Test-" + [guid]::NewGuid().ToString("N"))
+$passed = 0
+$failed = 0
+
+function Write-TestResult {
+    param([string]$Name,[bool]$Success,[string]$Detail)
+    if ($Success) {
+        $script:passed++
+        Write-Output ("[PASS] {0}: {1}" -f $Name,$Detail)
+    } else {
+        $script:failed++
+        Write-Output ("[FAIL] {0}: {1}" -f $Name,$Detail)
+    }
+}
+
+function ConvertTo-QuotedArgument {
+    param([string]$Value)
+    return '"' + $Value.Replace('"','\"') + '"'
+}
+
+try {
+    [void](New-Item -ItemType Directory -Path $testRoot -Force)
+    foreach ($name in @("Build-Release.ps1","PCRoomManager.ps1","Update-Application.ps1")) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination (Join-Path $testRoot $name)
+    }
+
+    $version = "9.8.7"
+    $buildScript = Join-Path $testRoot "Build-Release.ps1"
+    $powerShellExe = Join-Path $PSHOME "powershell.exe"
+    $stdoutPath = Join-Path $testRoot "build.stdout.txt"
+    $stderrPath = Join-Path $testRoot "build.stderr.txt"
+    $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -Version {1}' -f (ConvertTo-QuotedArgument $buildScript),$version
+    $process = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -PassThru -WindowStyle Hidden -Wait -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+    if ($process.ExitCode -ne 0) {
+        $details = if (Test-Path -LiteralPath $stderrPath) { [IO.File]::ReadAllText($stderrPath).Trim() } else { "ExitCode=$($process.ExitCode)" }
+        throw "リリースパッケージ生成に失敗しました: $details"
+    }
+
+    $zipName = "PCRoomManager-v$version.zip"
+    $zipPath = Join-Path (Join-Path $testRoot "dist") $zipName
+    $checksumPath = "$zipPath.sha256"
+    if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf) -or -not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) {
+        throw "ZIPまたはSHA-256ファイルが生成されていません。"
+    }
+
+    $expectedEntries = @("PCRoomManager.ps1","Update-Application.ps1","release-manifest.json")
+    $expandedPath = Join-Path $testRoot "expanded"
+    Expand-Archive -LiteralPath $zipPath -DestinationPath $expandedPath -Force
+    $actualEntries = @(Get-ChildItem -LiteralPath $expandedPath -File | ForEach-Object { $_.Name } | Sort-Object)
+    $entryMatch = (@($actualEntries) -join "|") -ceq (@($expectedEntries | Sort-Object) -join "|")
+    Write-TestResult -Name "package-content" -Success $entryMatch -Detail ("Entries=" + ($actualEntries -join ","))
+    if (-not $entryMatch) { throw "配布ZIPのファイル構成が一致しません。" }
+
+    $manifestPath = Join-Path $expandedPath "release-manifest.json"
+    $manifest = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8)
+    $releaseAppPath = Join-Path $expandedPath "PCRoomManager.ps1"
+    $appHash = (Get-FileHash -LiteralPath $releaseAppPath -Algorithm SHA256).Hash
+    $appText = [IO.File]::ReadAllText($releaseAppPath)
+    $versionMatch = ($manifest.version -eq $version) -and ($manifest.appFile -ceq "PCRoomManager.ps1") -and ($manifest.appSha256 -ceq $appHash) -and ($appText -match '(?m)^\s*APP_VERSION\s*=\s*"' + [regex]::Escape($version) + '"')
+    Write-TestResult -Name "manifest-version-hash" -Success $versionMatch -Detail "Version・appFile・APP_VERSION・appSha256を照合"
+    if (-not $versionMatch) { throw "manifestとアプリ本体のバージョンまたはハッシュが一致しません。" }
+
+    $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $checksumText = [IO.File]::ReadAllText($checksumPath).Trim()
+    $checksumMatch = $checksumText -ceq "$zipHash  $zipName"
+    Write-TestResult -Name "zip-checksum" -Success $checksumMatch -Detail "ZIP SHA-256とチェックサムファイルを照合"
+    if (-not $checksumMatch) { throw "ZIPチェックサムが一致しません。" }
+
+    $originalZipHash = $zipHash
+    $originalChecksumHash = (Get-FileHash -LiteralPath $checksumPath -Algorithm SHA256).Hash
+    $second = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -PassThru -WindowStyle Hidden -Wait -RedirectStandardOutput (Join-Path $testRoot "collision.stdout.txt") -RedirectStandardError (Join-Path $testRoot "collision.stderr.txt")
+    $afterZipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $afterChecksumHash = (Get-FileHash -LiteralPath $checksumPath -Algorithm SHA256).Hash
+    $collisionSafe = ($second.ExitCode -ne 0) -and ($afterZipHash -ceq $originalZipHash) -and ($afterChecksumHash -ceq $originalChecksumHash)
+    Write-TestResult -Name "existing-artifact-protection" -Success $collisionSafe -Detail "同一バージョン再生成を拒否し既存ZIP/SHA-256を保持"
+    if (-not $collisionSafe) { throw "既存成果物の保護に失敗しました。" }
+} catch {
+    Write-Output ("[FAIL] release-package-test: {0}" -f $_.Exception.Message)
+    $script:failed++
+} finally {
+    if (Test-Path -LiteralPath $testRoot -PathType Container) {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Output ("===== Release package test: {0} PASS / {1} FAIL =====" -f $passed,$failed)
+if ($failed -gt 0) { exit 1 }
+exit 0
