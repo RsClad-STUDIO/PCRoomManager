@@ -2604,6 +2604,7 @@ $form.Controls.Add($statusStrip)
 # GitHub Releases オンライン更新
 # -----------------------------------------------------------------
 function Start-UpdateRunspaceTask {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部専用の非同期処理ヘルパーです。呼び出し元の更新処理が実行可否を管理するため、ShouldProcessは適用しません。')]
     param(
         [Parameter(Mandatory=$true)][string]$ScriptText,
         [Parameter(Mandatory=$true)]$Argument,
@@ -2634,6 +2635,7 @@ function Start-UpdateRunspaceTask {
 }
 
 function Stop-UpdateRunspaceTask {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部専用のリソース解放ヘルパーです。アプリ終了または処理完了時に呼び出すため、ShouldProcessは適用しません。')]
     param($Task)
     if (-not $Task) { return }
     try {
