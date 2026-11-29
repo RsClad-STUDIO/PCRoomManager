@@ -66,7 +66,6 @@ function Get-ProcessWindows {
 }
 
 function Get-WindowDiagnostics {
-    param([System.Diagnostics.Process]$TargetProcess)
     $lines = New-Object System.Collections.Generic.List[string]
     foreach ($window in (Get-DesktopWindows)) {
         try {
@@ -118,7 +117,7 @@ function Wait-Dialog {
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::UtcNow -lt $deadline)
 
-    $diagnostics = Get-WindowDiagnostics -TargetProcess $TargetProcess
+    $diagnostics = Get-WindowDiagnostics
     $message = "ダイアログ「{0}」が見つかりませんでした。対象PID={1}" -f $Title, $TargetProcess.Id
     $message += [Environment]::NewLine + "デスクトップ上のトップレベルウィンドウ:" + [Environment]::NewLine + $diagnostics
     throw $message
