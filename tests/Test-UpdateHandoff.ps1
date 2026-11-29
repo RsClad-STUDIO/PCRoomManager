@@ -117,7 +117,7 @@ try {
     # 編集モード中も同様に起動を抑止する。
     $fixture = New-HandoffFixture -Name "edit-mode"
     $state = Get-HandoffState
-    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state -State $state
+    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state
     $parameters.EditMode = $true
     $result = Invoke-UpdateHandoff @parameters
     $ok = ($result.Blocked -and -not $result.Started -and $State.StartCount -eq 0 -and $State.CloseCount -eq 0 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
@@ -126,7 +126,7 @@ try {
     # 承認済み経路は、検証済みファイルのパスと引数を渡してからアプリを閉じる。
     $fixture = New-HandoffFixture -Name "success"
     $state = Get-HandoffState
-    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state -State $state
+    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state
     $result = Invoke-UpdateHandoff @parameters
     $expectedArgs = @(
         ('-File "{0}"' -f $fixture.UpdaterPath),
@@ -149,7 +149,7 @@ try {
     $fixture = New-HandoffFixture -Name "start-failure"
     $state = Get-HandoffState
     $State.FailStart = $true
-    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state -State $state
+    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state
     $threw = $false
     try { $null = Invoke-UpdateHandoff @parameters } catch { $threw = $true }
     $ok = ($threw -and $State.StartCount -eq 1 -and $State.CloseCount -eq 0 -and $State.StopCount -eq 0 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
@@ -159,7 +159,7 @@ try {
     $fixture = New-HandoffFixture -Name "close-cancelled"
     $state = Get-HandoffState
     $State.CloseAllowed = $false
-    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state -State $state
+    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state
     $threw = $false
     try { $null = Invoke-UpdateHandoff @parameters } catch { $threw = $true }
     $ok = ($threw -and $State.StartCount -eq 1 -and $State.CloseCount -eq 1 -and
@@ -171,7 +171,7 @@ try {
     $fixture = New-HandoffFixture -Name "missing-archive"
     Remove-Item -LiteralPath $fixture.ArchivePath -Force
     $state = Get-HandoffState
-    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state -State $state
+    $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state
     $threw = $false
     try { $null = Invoke-UpdateHandoff @parameters } catch { $threw = $true }
     $ok = ($threw -and $State.StartCount -eq 0 -and $State.CloseCount -eq 0 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
