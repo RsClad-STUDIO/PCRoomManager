@@ -115,13 +115,14 @@ function Click-Button {
 function Click-DialogChoice {
     param(
         [System.Windows.Automation.AutomationElement]$Dialog,
-        [ValidateSet("Yes", "No", "OK", "Cancel")][string]$Choice
+        [ValidateSet("Yes", "No", "OK", "Cancel", "Add")][string]$Choice
     )
     $names = switch ($Choice) {
         "Yes" { @("はい", "Yes") }
         "No" { @("いいえ", "No") }
         "OK" { @("OK") }
         "Cancel" { @("キャンセル", "Cancel") }
+        "Add" { @("追加", "Add") }
     }
     foreach ($name in $names) {
         try {
@@ -218,6 +219,7 @@ try {
     Add-TestResult "メッセージ入力・送信前キャンセル"
 
     $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
+    Click-Button -Root $main -Name "[-] 全解除"
     Invoke-UiButton -Button (Find-SeatButton -Root $main -PcName $teacherPcName)
     Click-Button -Root $main -Name "[WOL] 電源ON"
     $confirm = Wait-Dialog -TargetProcess $process -Title "操作実行の確認"
@@ -241,7 +243,7 @@ try {
         $pattern = $editFields[$index].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         ([System.Windows.Automation.ValuePattern]$pattern).SetValue($values[$index])
     }
-    Click-DialogChoice -Dialog $addDialog -Choice OK
+    Click-DialogChoice -Dialog $addDialog -Choice Add
     $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
     $null = Find-SeatButton -Root $main -PcName "PCRM-TEST-02"
     Click-Button -Root $main -Name "[構成編集] 終了"
