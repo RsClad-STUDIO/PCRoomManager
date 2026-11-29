@@ -40,6 +40,7 @@ try {
     $existingMutex = [System.Threading.Mutex]::OpenExisting("Local\PCRoomManager.Instance")
 } catch [System.Threading.WaitHandleCannotBeOpenedException] {
     # 既存Mutexがない状態は、アプリが起動していない正常な状態。
+    Write-Verbose "既存のPCRoomManager Mutexはありません。テストを続行します。"
 }
 if ($existingMutex) {
     $existingMutex.Dispose()
