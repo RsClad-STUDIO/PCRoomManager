@@ -47,6 +47,7 @@ function Write-TestResult {
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='テスト専用の一時ディレクトリとfixtureファイルを生成します。')]
 function New-UpdateFixture {
     param([string]$Name)
     $root = Join-Path $testRoot $Name
@@ -64,6 +65,7 @@ function New-UpdateFixture {
     return $paths
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='テスト専用のコールバック状態オブジェクトを初期化します。')]
 function New-CallbackState {
     return @{
         Approve = $true
@@ -83,6 +85,7 @@ function New-CallbackState {
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='実処理を行わないテスト用コールバックを生成します。')]
 function New-CheckCallback {
     param([hashtable]$State)
     $captured = $State
@@ -113,6 +116,7 @@ function New-CheckCallback {
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='実Updaterを起動せず、更新開始・終了処理を模擬するテスト用コールバックを生成します。')]
 function New-DownloadCallback {
     param([hashtable]$State,[bool]$FailStart = $false,[bool]$CloseAllowed = $true)
     $captured = $State
