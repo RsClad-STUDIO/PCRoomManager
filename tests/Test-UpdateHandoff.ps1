@@ -110,6 +110,21 @@ function Get-HandoffParameterSet {
 try {
     [void](New-Item -ItemType Directory -Path $testRoot -Force)
 
+    # ShowDialog()のモーダルフォームはClose()後もIsDisposed=falseの場合がある。
+    # VisibleがfalseならFormClosingがキャンセルされず、モーダル表示が終了したことを確認できる。
+    Add-Type -AssemblyName System.Windows.Forms
+    $modalState = @{ VisibleAfterClose=$true; IsDisposedAfterClose=$false }
+    $modalForm = New-Object System.Windows.Forms.Form
+    $modalForm.Add_Shown({
+        $modalForm.Close()
+        $modalState.VisibleAfterClose = [bool]$modalForm.Visible
+        $modalState.IsDisposedAfterClose = [bool]$modalForm.IsDisposed
+    }.GetNewClosure())
+    [void]$modalForm.ShowDialog()
+    $modalCloseAccepted = (-not $modalState.VisibleAfterClose)
+    Write-TestResult -Name "modal-form-close" -Success $modalCloseAccepted -Detail ("ShowDialogフォームのClose後にVisible={0}, IsDisposed={1}" -f $modalState.VisibleAfterClose,$modalState.IsDisposedAfterClose)
+    if (-not $modalCloseAccepted) { throw "モーダルフォームのClose完了を確認できません。" }
+
     # 操作中はUpdaterを起動せず、検証済みパッケージを破棄する。
     $fixture = New-HandoffFixture -Name "action-running"
     $state = Get-HandoffState
