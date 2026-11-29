@@ -92,6 +92,9 @@ $originalHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8080/healthz" -Timeou
 if ($originalHealth.status -ne "ok" -or -not $originalHealth.scenario) { throw "既存の疑似API状態を確認できません。" }
 $hadScenarioEnv = Test-Path Env:MOCK_SCENARIO
 $originalScenarioEnv = $env:MOCK_SCENARIO
+$hadVersionEnv = Test-Path Env:MOCK_VERSION
+$originalVersionEnv = $env:MOCK_VERSION
+$env:MOCK_VERSION = "0.0.1"
 $results = New-Object System.Collections.Generic.List[object]
 $cases = @(
     @{ Name="normal"; Expected="Available"; Stage="更新アセット確認" },
@@ -150,12 +153,15 @@ try {
 } finally {
     try {
         Write-Information -MessageData "[INFO] 疑似APIを元のシナリオ $($originalHealth.scenario) に戻します。"
+        $env:MOCK_VERSION = [string]$originalHealth.version
         Invoke-MockScenario -Scenario ([string]$originalHealth.scenario) -TimeoutSeconds $StartupTimeoutSeconds
     } catch {
         Write-Warning "疑似APIの元状態への復元に失敗しました: $($_.Exception.Message)"
     }
     if ($hadScenarioEnv) { $env:MOCK_SCENARIO = $originalScenarioEnv }
     else { Remove-Item Env:MOCK_SCENARIO -ErrorAction SilentlyContinue }
+    if ($hadVersionEnv) { $env:MOCK_VERSION = $originalVersionEnv }
+    else { Remove-Item Env:MOCK_VERSION -ErrorAction SilentlyContinue }
 }
 
 Write-Information -MessageData ""
