@@ -8,9 +8,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# PSScriptAnalyzerは同一プロセス内で並列実行すると、
-# Cmdletの出力スレッド制約に抵触する既知の制約があるため、
-# AnalyzerWorkerモードでは1ファイルを独立したPowerShellプロセスで検査する。
+# PSScriptAnalyzerの複数Runspace利用時に出力スレッド制約へ抵触する報告があるため、
+# AnalyzerWorkerモードでは1ファイルを独立したPowerShellプロセスで検査し、
+# 呼び出し元Runspaceや他のAnalyzer実行との状態共有を避ける。
 if ($AnalyzerWorker) {
     try {
         if ([string]::IsNullOrWhiteSpace($AnalyzerPath)) {
