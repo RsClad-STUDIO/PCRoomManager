@@ -21,8 +21,26 @@ foreach ($path in @($appSource,$updaterSource,(Join-Path $mockRoot "compose.yaml
 }
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw "docker コマンドが見つかりません。" }
 
+# Write-TestHostは対話型テストの進捗・結果を色付きで表示するために使用する。
+function Write-TestHost {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification='対話型E2Eテストの進捗と判定結果をホストへ色付き表示するため、Write-TestHostを意図的に使用します。')]
+    param(
+        [Parameter(Position=0)][AllowNull()][AllowEmptyString()][object]$Object,
+        [System.ConsoleColor]$ForegroundColor
+    )
+    if ($PSBoundParameters.ContainsKey('ForegroundColor')) {
+        Write-Host $Object -ForegroundColor $ForegroundColor
+    } else {
+        Write-Host $Object
+    }
+}
+
 $existingMutex = $null
-try { $existingMutex = [System.Threading.Mutex]::OpenExisting("Local\PCRoomManager.Instance") } catch { }
+try {
+    $existingMutex = [System.Threading.Mutex]::OpenExisting("Local\PCRoomManager.Instance")
+} catch [System.Threading.WaitHandleCannotBeOpenedException] {
+    # 既存Mutexがない状態は、アプリが起動していない正常な状態。
+}
 if ($existingMutex) {
     $existingMutex.Dispose()
     throw "PCRoomManagerが起動しています。通常終了してから実行してください。"
@@ -102,11 +120,11 @@ function Get-IsolatedAppProcess {
 }
 
 try {
-    Write-Host "=== PCRoomManager エンドツーエンド隔離更新テスト ===" -ForegroundColor Cyan
-    Write-Host "更新対象は専用一時フォルダーのみです。"
-    Write-Host "本番ソース、dist、config.json、pc_list.json、GitHub Releaseは変更しません。"
-    Write-Host "実PCへの操作は行わないでください。"
-    Write-Host ""
+    Write-TestHost "=== PCRoomManager エンドツーエンド隔離更新テスト ===" -ForegroundColor Cyan
+    Write-TestHost "更新対象は専用一時フォルダーのみです。"
+    Write-TestHost "本番ソース、dist、config.json、pc_list.json、GitHub Releaseは変更しません。"
+    Write-TestHost "実PCへの操作は行わないでください。"
+    Write-TestHost ""
 
     [void](New-Item -ItemType Directory -Path $appRoot -Force)
     [void](New-Item -ItemType Directory -Path $packageRoot -Force)
@@ -192,14 +210,14 @@ services:
         throw "疑似Release APIのアセット情報が想定と一致しません。"
     }
 
-    Write-Host "[PASS] テスト用Releaseパッケージ・manifest・SHA-256を生成しました。" -ForegroundColor Green
-    Write-Host "[PASS] Docker疑似Release APIが正常応答しました。" -ForegroundColor Green
-    Write-Host "テスト用アプリを起動します: $appRoot"
+    Write-TestHost "[PASS] テスト用Releaseパッケージ・manifest・SHA-256を生成しました。" -ForegroundColor Green
+    Write-TestHost "[PASS] Docker疑似Release APIが正常応答しました。" -ForegroundColor Green
+    Write-TestHost "テスト用アプリを起動します: $appRoot"
     $oldAppProcess = Start-Process -FilePath $powershellExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $targetScript) -PassThru
 
-    Write-Host ""
-    Write-Host "更新確認ダイアログが表示されたら、今回は「はい(Y)」を選択してください。" -ForegroundColor Yellow
-    Write-Host "更新後の画面が表示されるまで、このコンソールを閉じないでください。"
+    Write-TestHost ""
+    Write-TestHost "更新確認ダイアログが表示されたら、今回は「はい(Y)」を選択してください。" -ForegroundColor Yellow
+    Write-TestHost "更新後の画面が表示されるまで、このコンソールを閉じないでください。"
     [void](Read-Host "更新確認ダイアログで「はい」を選択した後、元のテストアプリが閉じたらEnterを押してください")
 
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
@@ -210,7 +228,7 @@ services:
     if (-not $oldAppProcess.HasExited) {
         throw "更新承認後、旧版テストアプリが90秒以内に終了しませんでした。ダイアログや画面を確認してください。"
     }
-    Write-Host "[PASS] 更新承認後に旧版アプリが終了しました。" -ForegroundColor Green
+    Write-TestHost "[PASS] 更新承認後に旧版アプリが終了しました。" -ForegroundColor Green
 
     $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
     $successMatch = $null
@@ -266,15 +284,15 @@ services:
     $newAppProcess.Refresh()
     if ($newAppProcess.HasExited) { throw "新版アプリが起動直後に終了しました。" }
 
-    Write-Host ""
-    Write-Host "[PASS] ZIPダウンロード・SHA-256・manifest検証を経由しました。" -ForegroundColor Green
-    Write-Host "[PASS] 実Updaterが隔離コピーを新版へ置換しました。" -ForegroundColor Green
-    Write-Host "[PASS] .previousに更新前アプリが保持されています。" -ForegroundColor Green
-    Write-Host "[PASS] config.json / pc_list.jsonは更新前後で同一です。" -ForegroundColor Green
-    Write-Host "[PASS] 新版APP_VERSION=0.0.1、起動PID=$newAppProcessId を確認しました。" -ForegroundColor Green
-    Write-Host ""
-    Write-Host "新版GUIでE2E-UPDATE-TEST-01 / 02の2台が表示されることを確認してください。"
-    Write-Host "実PC操作ボタンは押さないでください。"
+    Write-TestHost ""
+    Write-TestHost "[PASS] ZIPダウンロード・SHA-256・manifest検証を経由しました。" -ForegroundColor Green
+    Write-TestHost "[PASS] 実Updaterが隔離コピーを新版へ置換しました。" -ForegroundColor Green
+    Write-TestHost "[PASS] .previousに更新前アプリが保持されています。" -ForegroundColor Green
+    Write-TestHost "[PASS] config.json / pc_list.jsonは更新前後で同一です。" -ForegroundColor Green
+    Write-TestHost "[PASS] 新版APP_VERSION=0.0.1、起動PID=$newAppProcessId を確認しました。" -ForegroundColor Green
+    Write-TestHost ""
+    Write-TestHost "新版GUIでE2E-UPDATE-TEST-01 / 02の2台が表示されることを確認してください。"
+    Write-TestHost "実PC操作ボタンは押さないでください。"
     [void](Read-Host "新版アプリを通常終了してからEnterを押してください")
 
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -286,23 +304,23 @@ services:
     }
 
     $testPassed = $true
-    Write-Host "[PASS] 新版テストアプリが正常終了しました。" -ForegroundColor Green
+    Write-TestHost "[PASS] 新版テストアプリが正常終了しました。" -ForegroundColor Green
 }
 catch {
-    Write-Host ("[FAIL] " + $_.Exception.Message) -ForegroundColor Red
+    Write-TestHost ("[FAIL] " + $_.Exception.Message) -ForegroundColor Red
 }
 finally {
     if ($composeStarted) {
         try { Invoke-TestCompose -Arguments @("down","--remove-orphans") }
         catch { Write-Warning "今回作成した疑似Release APIコンテナの停止に失敗しました: $($_.Exception.Message)" }
     }
-    Write-Host ""
-    Write-Host "診断・結果確認用の隔離フォルダーを保持しています:" -ForegroundColor Yellow
-    Write-Host $tempRoot
-    Write-Host "本番アプリ・本番設定・本番distは変更していません。"
+    Write-TestHost ""
+    Write-TestHost "診断・結果確認用の隔離フォルダーを保持しています:" -ForegroundColor Yellow
+    Write-TestHost $tempRoot
+    Write-TestHost "本番アプリ・本番設定・本番distは変更していません。"
 }
 
 if (-not $testPassed) { exit 1 }
-Write-Host ""
-Write-Host "エンドツーエンド隔離更新テスト完了。" -ForegroundColor Green
+Write-TestHost ""
+Write-TestHost "エンドツーエンド隔離更新テスト完了。" -ForegroundColor Green
 exit 0
