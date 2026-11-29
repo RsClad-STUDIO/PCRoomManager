@@ -3048,9 +3048,10 @@ try {
             }.GetNewClosure()
             $closeApplication = {
                 $form.Close()
-                # ShowDialog()で表示されたモーダルフォームは、Close後も
-                # IsDisposedがfalseのままになる場合がある。終了キャンセルの有無はVisibleで判定する。
-                return (-not [bool]$form.Visible)
+                # FormClosingハンドラーは終了を許可した場合のみAppClosingをtrueにする。
+                # ShowDialog()の終了・非表示化はClose()呼び出し元へ戻った後に完了するため、
+                # Visible/IsDisposedではなく、同期的に実行されるFormClosingの判定結果を使う。
+                return [bool]$Script:AppClosing
             }.GetNewClosure()
             $stopUpdater = {
                 param($process)
