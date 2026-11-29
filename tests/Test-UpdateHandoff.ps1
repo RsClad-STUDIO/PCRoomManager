@@ -1,0 +1,190 @@
+﻿[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$appPath = Join-Path $repoRoot "PCRoomManager.ps1"
+if (-not (Test-Path -LiteralPath $appPath -PathType Leaf)) {
+    throw "PCRoomManager.ps1 が見つかりません: $appPath"
+}
+
+$tokens = $null
+$parseErrors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($appPath, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count -gt 0) {
+    throw "PCRoomManager.ps1 のParserエラー: $($parseErrors[0].Message)"
+}
+
+$functionNodes = @($ast.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -eq "Invoke-UpdateHandoff"
+}, $true))
+if ($functionNodes.Count -ne 1) {
+    throw "Invoke-UpdateHandoffを一意に取得できません: $($functionNodes.Count) 件"
+}
+Invoke-Expression $functionNodes[0].Extent.Text
+
+$testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Handoff-Test-" + [guid]::NewGuid().ToString("N"))
+$passed = 0
+$failed = 0
+
+function Write-TestResult {
+    param([string]$Name,[bool]$Success,[string]$Detail)
+    if ($Success) {
+        $script:passed++
+        Write-Host ("[PASS] {0}: {1}" -f $Name,$Detail) -ForegroundColor Green
+    } else {
+        $script:failed++
+        Write-Host ("[FAIL] {0}: {1}" -f $Name,$Detail) -ForegroundColor Red
+    }
+}
+
+function New-HandoffFixture {
+    param([string]$Name)
+    $root = Join-Path $testRoot $Name
+    [void](New-Item -ItemType Directory -Path $root -Force)
+    $paths = @{
+        TempRoot = $root
+        PowerShellPath = (Join-Path $root "powershell.exe")
+        UpdaterPath = (Join-Path $root "Update-Application.ps1")
+        TargetScriptPath = (Join-Path $root "PCRoomManager.ps1")
+        ArchivePath = (Join-Path $root "package.zip")
+    }
+    foreach ($path in @($paths.PowerShellPath,$paths.UpdaterPath,$paths.TargetScriptPath,$paths.ArchivePath)) {
+        [IO.File]::WriteAllText($path,"test")
+    }
+    return $paths
+}
+
+function New-HandoffState {
+    return @{
+        StartCount = 0
+        CloseCount = 0
+        StopCount = 0
+        CloseAllowed = $true
+        FailStart = $false
+        StartedPath = $null
+        ArgumentLine = $null
+        StoppedProcessId = 0
+    }
+}
+
+function New-HandoffParameters {
+    param([hashtable]$Fixture,[hashtable]$State)
+    return @{
+        PowerShellPath = $Fixture.PowerShellPath
+        UpdaterPath = $Fixture.UpdaterPath
+        TargetScriptPath = $Fixture.TargetScriptPath
+        ArchivePath = $Fixture.ArchivePath
+        ExpectedVersion = "1.2.3"
+        ParentProcessId = 1234
+        TempRoot = $Fixture.TempRoot
+        StartProcess = {
+            param($filePath,$argumentLine)
+            $state.StartCount++
+            $state.StartedPath = $filePath
+            $state.ArgumentLine = $argumentLine
+            if ($state.FailStart) { throw "simulated start failure" }
+            return [pscustomobject]@{ Id = 4321 }
+        }.GetNewClosure()
+        CloseApplication = {
+            $state.CloseCount++
+            return [bool]$state.CloseAllowed
+        }.GetNewClosure()
+        StopProcess = {
+            param($process)
+            $state.StopCount++
+            $state.StoppedProcessId = $process.Id
+        }.GetNewClosure()
+    }
+}
+
+try {
+    [void](New-Item -ItemType Directory -Path $testRoot -Force)
+
+    # 操作中はUpdaterを起動せず、検証済みパッケージを破棄する。
+    $fixture = New-HandoffFixture -Name "action-running"
+    $state = New-HandoffState
+    $parameters = New-HandoffParameters -Fixture $fixture -State $state
+    $parameters.ActionRunning = $true
+    $result = Invoke-UpdateHandoff @parameters
+    $ok = ($result.Blocked -and -not $result.Started -and $state.StartCount -eq 0 -and $state.CloseCount -eq 0 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
+    Write-TestResult -Name "action-running" -Success $ok -Detail "Updater起動なし、アプリ終了なし、一時フォルダー削除"
+
+    # 編集モード中も同様に起動を抑止する。
+    $fixture = New-HandoffFixture -Name "edit-mode"
+    $state = New-HandoffState
+    $parameters = New-HandoffParameters -Fixture $fixture -State $state
+    $parameters.EditMode = $true
+    $result = Invoke-UpdateHandoff @parameters
+    $ok = ($result.Blocked -and -not $result.Started -and $state.StartCount -eq 0 -and $state.CloseCount -eq 0 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
+    Write-TestResult -Name "edit-mode" -Success $ok -Detail "Updater起動なし、アプリ終了なし、一時フォルダー削除"
+
+    # 承認済み経路は、検証済みファイルのパスと引数を渡してからアプリを閉じる。
+    $fixture = New-HandoffFixture -Name "success"
+    $state = New-HandoffState
+    $parameters = New-HandoffParameters -Fixture $fixture -State $state
+    $result = Invoke-UpdateHandoff @parameters
+    $expectedArgs = @(
+        ('-File "{0}"' -f $fixture.UpdaterPath),
+        ('-TargetScriptPath "{0}"' -f $fixture.TargetScriptPath),
+        ('-ArchivePath "{0}"' -f $fixture.ArchivePath),
+        '-ExpectedVersion "1.2.3"',
+        '-ParentProcessId 1234'
+    )
+    $argsMatch = $true
+    foreach ($expectedArg in $expectedArgs) {
+        if (-not $state.ArgumentLine.Contains($expectedArg)) { $argsMatch = $false }
+    }
+    $ok = ($result.Started -and -not $result.Blocked -and $result.ProcessId -eq 4321 -and
+        $state.StartCount -eq 1 -and $state.StartedPath -eq $fixture.PowerShellPath -and
+        $state.CloseCount -eq 1 -and $state.StopCount -eq 0 -and $argsMatch -and
+        (Test-Path -LiteralPath $fixture.TempRoot -PathType Container))
+    Write-TestResult -Name "approved-handoff" -Success $ok -Detail "Updater引数・検証済みパッケージパス・起動後のアプリ終了を確認"
+
+    # プロセス起動に失敗した場合、アプリは閉じず一時フォルダーを削除する。
+    $fixture = New-HandoffFixture -Name "start-failure"
+    $state = New-HandoffState
+    $state.FailStart = $true
+    $parameters = New-HandoffParameters -Fixture $fixture -State $state
+    $threw = $false
+    try { $null = Invoke-UpdateHandoff @parameters } catch { $threw = $true }
+    $ok = ($threw -and $state.StartCount -eq 1 -and $state.CloseCount -eq 0 -and $state.StopCount -eq 0 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
+    Write-TestResult -Name "start-failure" -Success $ok -Detail "アプリを閉じず、Updater起動失敗時の一時フォルダー削除"
+
+    # FormClosing等でアプリ終了がキャンセルされた場合、Updaterを停止して一時ファイルを破棄する。
+    $fixture = New-HandoffFixture -Name "close-cancelled"
+    $state = New-HandoffState
+    $state.CloseAllowed = $false
+    $parameters = New-HandoffParameters -Fixture $fixture -State $state
+    $threw = $false
+    try { $null = Invoke-UpdateHandoff @parameters } catch { $threw = $true }
+    $ok = ($threw -and $state.StartCount -eq 1 -and $state.CloseCount -eq 1 -and
+        $state.StopCount -eq 1 -and $state.StoppedProcessId -eq 4321 -and
+        -not (Test-Path -LiteralPath $fixture.TempRoot))
+    Write-TestResult -Name "close-cancelled" -Success $ok -Detail "起動済みUpdater停止、アプリ終了失敗時の一時フォルダー削除"
+
+    # 必須ファイルが欠けている場合は起動せず、安全に後始末する。
+    $fixture = New-HandoffFixture -Name "missing-archive"
+    Remove-Item -LiteralPath $fixture.ArchivePath -Force
+    $state = New-HandoffState
+    $parameters = New-HandoffParameters -Fixture $fixture -State $state
+    $threw = $false
+    try { $null = Invoke-UpdateHandoff @parameters } catch { $threw = $true }
+    $ok = ($threw -and $state.StartCount -eq 0 -and $state.CloseCount -eq 0 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
+    Write-TestResult -Name "missing-archive" -Success $ok -Detail "必須ファイル欠落時は起動せず、一時フォルダー削除"
+}
+catch {
+    Write-TestResult -Name "harness" -Success $false -Detail $_.Exception.Message
+}
+finally {
+    if (Test-Path -LiteralPath $testRoot -PathType Container) {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host ""
+Write-Host ("===== UI→Updater引き継ぎ隔離テスト結果: {0} PASS / {1} FAIL =====" -f $passed,$failed)
+if ($failed -gt 0) { throw "UI→Updater引き継ぎ隔離テストに失敗しました。" }
+Write-Host "[INFO] Start-Processはテスト用コールバックで置き換えました。実Updater・実アプリは起動していません。"
