@@ -1,7 +1,8 @@
 ﻿[CmdletBinding()]
 param(
     [string]$ReleaseApiUrl = "http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest",
-    [int]$ExpectedApiStatusCode = 0
+    [int]$ExpectedApiStatusCode = 0,
+    [switch]$ExpectedDownloadFailure
 )
 
 $ErrorActionPreference = "Stop"
@@ -69,6 +70,7 @@ function Invoke-EmbeddedUpdateScript {
 }
 
 $downloadResult = $null
+$expectedFailureTempRoot = $null
 
 try {
     $apiUri = [Uri]$ReleaseApiUrl
@@ -160,29 +162,66 @@ try {
     Write-Host "[INFO] アプリ本体と同じダウンロード・検証スクリプトを専用Runspaceで実行します。"
     $downloadResult = Invoke-EmbeddedUpdateScript -ScriptText $scriptTexts.downloadScript -Argument $releaseInfo
 
-    if (-not $downloadResult -or -not $downloadResult.Success) {
-        $reason = if ($downloadResult -and $downloadResult.Error) { [string]$downloadResult.Error } else { "結果を取得できませんでした。" }
-        throw "更新パッケージの取得・検証に失敗しました: $reason"
-    }
+    if ($ExpectedDownloadFailure) {
+        if (-not $downloadResult -or $downloadResult.Success -or -not $downloadResult.Error) {
+            throw "ZIP途中切断時にダウンロード失敗として検出されませんでした。"
+        }
+        if (-not $downloadResult.TempRoot -or -not (Test-Path -LiteralPath $downloadResult.TempRoot -PathType Container)) {
+            throw "失敗時の一時フォルダーを確認できません。"
+        }
 
-    if (-not (Test-Path -LiteralPath $downloadResult.ZipPath -PathType Leaf)) {
-        throw "検証済みZIPが一時フォルダーに見つかりません。"
-    }
-    if (-not (Test-Path -LiteralPath $downloadResult.UpdaterPath -PathType Leaf)) {
-        throw "ZIP内のUpdate-Application.ps1が見つかりません。"
-    }
+        $expectedFailureTempRoot = [string]$downloadResult.TempRoot
+        $partialZipPath = Join-Path $expectedFailureTempRoot $zipName
+        $hashPath = "$partialZipPath.sha256"
+        if (-not (Test-Path -LiteralPath $partialZipPath -PathType Leaf)) {
+            throw "途中切断されたZIPの部分ファイルが確認できません。"
+        }
+        if ((Get-Item -LiteralPath $partialZipPath).Length -le 0) {
+            throw "途中切断されたZIPの受信データが空です。"
+        }
+        if (Test-Path -LiteralPath $hashPath -PathType Leaf) {
+            throw "ZIP受信失敗後にSHA-256ファイルまで取得されています。処理順序を確認してください。"
+        }
 
-    Write-Host "[PASS] アプリ本体の更新確認処理でRelease APIからアセット情報を取得"
-    Write-Host "[PASS] ZIPとSHA-256ファイルをダウンロード"
-    Write-Host "[PASS] ZIPのSHA-256照合"
-    Write-Host "[PASS] ZIP展開とrelease-manifest.json検証"
-    Write-Host "[PASS] PCRoomManager.ps1のSHA-256検証"
-    Write-Host "[PASS] Update-Application.ps1の存在確認"
-    Write-Host "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
+        Write-Host "[PASS] ZIP本体のHTTP応答途中切断をダウンロード失敗として検出"
+        Write-Host "[PASS] 不完全なZIPを検証・展開・Updater引き継ぎへ進めない"
+        Write-Host "[INFO] 部分ZIPはテスト終了時に一時フォルダーごと削除します。"
+    } else {
+        if (-not $downloadResult -or -not $downloadResult.Success) {
+            $reason = if ($downloadResult -and $downloadResult.Error) { [string]$downloadResult.Error } else { "結果を取得できませんでした。" }
+            throw "更新パッケージの取得・検証に失敗しました: $reason"
+        }
+
+        if (-not (Test-Path -LiteralPath $downloadResult.ZipPath -PathType Leaf)) {
+            throw "検証済みZIPが一時フォルダーに見つかりません。"
+        }
+        if (-not (Test-Path -LiteralPath $downloadResult.UpdaterPath -PathType Leaf)) {
+            throw "ZIP内のUpdate-Application.ps1が見つかりません。"
+        }
+
+        Write-Host "[PASS] アプリ本体の更新確認処理でRelease APIからアセット情報を取得"
+        Write-Host "[PASS] ZIPとSHA-256ファイルをダウンロード"
+        Write-Host "[PASS] ZIPのSHA-256照合"
+        Write-Host "[PASS] ZIP展開とrelease-manifest.json検証"
+        Write-Host "[PASS] PCRoomManager.ps1のSHA-256検証"
+        Write-Host "[PASS] Update-Application.ps1の存在確認"
+        Write-Host "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
+    }
 }
 finally {
     if ($downloadResult -and $downloadResult.TempRoot -and (Test-Path -LiteralPath $downloadResult.TempRoot -PathType Container)) {
         Remove-Item -LiteralPath $downloadResult.TempRoot -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host "[INFO] テスト用一時ファイルを削除しました。"
     }
+}
+
+if ($ExpectedDownloadFailure) {
+    if (-not $expectedFailureTempRoot) {
+        throw "ZIP途中切断テストの一時フォルダー情報がありません。"
+    }
+    if (Test-Path -LiteralPath $expectedFailureTempRoot) {
+        throw "ZIP途中切断テストの一時フォルダーが削除されていません: $expectedFailureTempRoot"
+    }
+    Write-Host "[PASS] ZIP途中切断で生成された部分ファイルと一時フォルダーを削除"
+    Write-Host "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
 }
