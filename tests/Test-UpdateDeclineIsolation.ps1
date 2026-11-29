@@ -1,10 +1,4 @@
 ﻿#requires -Version 5.1
-[CmdletBinding()]
-param(
-    [ValidateRange(30,180)]
-    [int]$StartupTimeoutSeconds = 90
-)
-
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
