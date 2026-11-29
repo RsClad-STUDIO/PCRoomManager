@@ -3256,6 +3256,7 @@ function New-SeatButton {
                 }
                 catch {
                     # フォーム終了と競合した場合はプロセス終了時の解放に任せる。
+                    Write-Log "ContextMenuStripの遅延破棄をスキップしました（フォーム終了と競合）" -Level DEBUG
                 }
             }
         })
