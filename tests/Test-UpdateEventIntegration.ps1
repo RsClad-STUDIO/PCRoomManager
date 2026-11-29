@@ -66,6 +66,7 @@ function New-UpdateFixture {
 
 function New-CallbackState {
     return @{
+        Approve = $true
         ConfirmCount = 0
         DownloadCount = 0
         StartCount = 0
@@ -82,14 +83,14 @@ function New-CallbackState {
     }
 }
 
-function New-CheckCallbacks {
-    param([hashtable]$State,[bool]$Approve = $true)
+function New-CheckCallback {
+    param([hashtable]$State)
     $captured = $State
     $confirm = {
         param($release)
         $captured.ConfirmCount++
         $captured.LastRelease = $release
-        return $Approve
+        return [bool]$captured.Approve
     }.GetNewClosure()
     $download = {
         param($release)
@@ -112,7 +113,7 @@ function New-CheckCallbacks {
     }
 }
 
-function New-DownloadCallbacks {
+function New-DownloadCallback {
     param([hashtable]$State,[bool]$FailStart = $false,[bool]$CloseAllowed = $true)
     $captured = $State
     $captured.FailStart = $FailStart
@@ -155,7 +156,7 @@ try {
     # 更新あり -> 承認 -> ダウンロード完了 -> Updater起動要求までを連続して検証する。
     $fixture = New-UpdateFixture -Name "success"
     $state = New-CallbackState
-    $checkCallbacks = New-CheckCallbacks -State $state
+    $checkCallbacks = New-CheckCallback -State $state
     $release = @{
         Available = $true
         Current = "1.0.0"
@@ -171,7 +172,7 @@ try {
         UpdaterPath = $fixture.UpdaterPath
         Version = "1.1.0"
     }
-    $downloadCallbacks = New-DownloadCallbacks -State $state
+    $downloadCallbacks = New-DownloadCallback -State $state
     $downloadStatus = Invoke-ReleaseUpdateDownloadCompletion -Result $downloadResult -PowerShellPath $fixture.PowerShellPath -TargetScriptPath $fixture.TargetScriptPath -ParentProcessId 1234 -StartProcess $downloadCallbacks.StartProcess -CloseApplication $downloadCallbacks.CloseApplication -StopProcess $downloadCallbacks.StopProcess -WriteLog $downloadCallbacks.WriteLog -ShowMessage $downloadCallbacks.ShowMessage
     $success = ($checkStatus -eq "DownloadStarted" -and $downloadStatus -eq "HandoffStarted" -and
         $state.ConfirmCount -eq 1 -and $state.DownloadCount -eq 1 -and
@@ -183,14 +184,15 @@ try {
 
     # ユーザーが更新確認をキャンセルした場合、ダウンロードを開始しない。
     $state = New-CallbackState
-    $callbacks = New-CheckCallbacks -State $state -Approve $false
+    $state.Approve = $false
+    $callbacks = New-CheckCallback -State $state
     $status = Invoke-ReleaseUpdateCheckCompletion -Result $release -ConfirmUpdate $callbacks.ConfirmUpdate -StartDownload $callbacks.StartDownload -WriteLog $callbacks.WriteLog -ShowMessage $callbacks.ShowMessage
     Write-TestResult -Name "user-cancel" -Success ($status -eq "Cancelled" -and $state.ConfirmCount -eq 1 -and $state.DownloadCount -eq 0) -Detail "キャンセル時にダウンロード開始なし"
 
     # 更新なし・更新確認エラーでは承認やダウンロードを開始しない。
     foreach ($mode in @("no-update","check-failed")) {
         $state = New-CallbackState
-        $callbacks = New-CheckCallbacks -State $state
+        $callbacks = New-CheckCallback -State $state
         $result = if ($mode -eq "no-update") {
             @{ Available=$false; Version="1.0.0"; HttpStatusCode=200 }
         } else {
@@ -205,7 +207,7 @@ try {
     # 更新承認後に操作中／編集モードを検出した場合、ダウンロードを開始しない。
     foreach ($mode in @("action-running","edit-mode")) {
         $state = New-CallbackState
-        $callbacks = New-CheckCallbacks -State $state
+        $callbacks = New-CheckCallback -State $state
         $parameters = @{
             Result = $release
             ConfirmUpdate = $callbacks.ConfirmUpdate
@@ -224,7 +226,7 @@ try {
     foreach ($mode in @("download-failed","app-closing")) {
         $fixture = New-UpdateFixture -Name $mode
         $state = New-CallbackState
-        $callbacks = New-DownloadCallbacks -State $state
+        $callbacks = New-DownloadCallback -State $state
         $result = if ($mode -eq "download-failed") {
             @{ Success=$false; TempRoot=$fixture.TempRoot; Error="simulated download failure" }
         } else {
@@ -241,7 +243,7 @@ try {
     foreach ($mode in @("late-action-running","late-edit-mode")) {
         $fixture = New-UpdateFixture -Name $mode
         $state = New-CallbackState
-        $callbacks = New-DownloadCallbacks -State $state
+        $callbacks = New-DownloadCallback -State $state
         $result = @{ Success=$true; TempRoot=$fixture.TempRoot; ZipPath=$fixture.ArchivePath; UpdaterPath=$fixture.UpdaterPath; Version="1.1.0" }
         $parameters = @{
             Result = $result
@@ -265,7 +267,7 @@ try {
     # Updater起動失敗時はアプリを閉じず、一時フォルダーを削除する。
     $fixture = New-UpdateFixture -Name "updater-start-failure"
     $state = New-CallbackState
-    $callbacks = New-DownloadCallbacks -State $state -FailStart $true
+    $callbacks = New-DownloadCallback -State $state -FailStart $true
     $result = @{ Success=$true; TempRoot=$fixture.TempRoot; ZipPath=$fixture.ArchivePath; UpdaterPath=$fixture.UpdaterPath; Version="1.1.0" }
     $status = Invoke-ReleaseUpdateDownloadCompletion -Result $result -PowerShellPath $fixture.PowerShellPath -TargetScriptPath $fixture.TargetScriptPath -ParentProcessId 1234 -StartProcess $callbacks.StartProcess -CloseApplication $callbacks.CloseApplication -StopProcess $callbacks.StopProcess -WriteLog $callbacks.WriteLog -ShowMessage $callbacks.ShowMessage
     $ok = ($status -eq "HandoffFailed" -and $state.StartCount -eq 1 -and $state.CloseCount -eq 0 -and $state.StopCount -eq 0 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
@@ -274,7 +276,7 @@ try {
     # フォーム終了がキャンセルされた場合、起動済みUpdaterを停止する。
     $fixture = New-UpdateFixture -Name "close-cancelled"
     $state = New-CallbackState
-    $callbacks = New-DownloadCallbacks -State $state -CloseAllowed $false
+    $callbacks = New-DownloadCallback -State $state -CloseAllowed $false
     $result = @{ Success=$true; TempRoot=$fixture.TempRoot; ZipPath=$fixture.ArchivePath; UpdaterPath=$fixture.UpdaterPath; Version="1.1.0" }
     $status = Invoke-ReleaseUpdateDownloadCompletion -Result $result -PowerShellPath $fixture.PowerShellPath -TargetScriptPath $fixture.TargetScriptPath -ParentProcessId 1234 -StartProcess $callbacks.StartProcess -CloseApplication $callbacks.CloseApplication -StopProcess $callbacks.StopProcess -WriteLog $callbacks.WriteLog -ShowMessage $callbacks.ShowMessage
     $ok = ($status -eq "HandoffFailed" -and $state.StartCount -eq 1 -and $state.CloseCount -eq 1 -and $state.StopCount -eq 1 -and $state.StoppedProcessId -eq 4321 -and -not (Test-Path -LiteralPath $fixture.TempRoot))
