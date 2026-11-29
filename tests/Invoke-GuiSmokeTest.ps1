@@ -266,8 +266,9 @@ function Click-DialogChoice {
         [ValidateSet("Yes", "No", "OK", "Cancel", "Add")][string]$Choice
     )
     $names = switch ($Choice) {
-        "Yes" { @("はい", "Yes") }
-        "No" { @("いいえ", "No") }
+        # WindowsのMessageBoxはUIA Nameにアクセスキーを含める場合がある。
+        "Yes" { @("はい(Y)", "はい", "Yes") }
+        "No" { @("いいえ(N)", "いいえ", "No") }
         "OK" { @("OK") }
         "Cancel" { @("キャンセル", "Cancel") }
         "Add" { @("追加", "Add") }
