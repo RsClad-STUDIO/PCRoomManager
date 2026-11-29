@@ -1,0 +1,92 @@
+#requires -Version 5.1
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$testPaths = @(
+    (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
+    (Join-Path $PSScriptRoot "Test-UpdateHandoff.ps1"),
+    (Join-Path $PSScriptRoot "Test-UpdaterIntegration.ps1")
+)
+$scriptPaths = @(
+    (Join-Path $repoRoot "PCRoomManager.ps1"),
+    (Join-Path $repoRoot "Update-Application.ps1"),
+    (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
+    (Join-Path $PSScriptRoot "Test-UpdateHandoff.ps1"),
+    (Join-Path $PSScriptRoot "Test-UpdaterIntegration.ps1"),
+    $PSCommandPath
+)
+
+foreach ($path in @($scriptPaths + $testPaths)) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "検証対象ファイルが見つかりません: $path"
+    }
+}
+
+Write-Output "===== PowerShell 5.1 Parser検証 ====="
+$parseFailed = $false
+foreach ($path in ($scriptPaths | Select-Object -Unique)) {
+    $tokens = $null
+    $parseErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$parseErrors)
+    if ($parseErrors.Count -gt 0) {
+        $parseFailed = $true
+        foreach ($parseError in $parseErrors) {
+            Write-Output ("[FAIL] {0}:{1}: {2}" -f $path,$parseError.Extent.StartLineNumber,$parseError.Message)
+        }
+    } else {
+        Write-Output ("[PASS] {0}" -f (Split-Path -Leaf $path))
+    }
+}
+if ($parseFailed) { throw "PowerShell Parser検証に失敗しました。" }
+
+Write-Output ""
+Write-Output "===== PSScriptAnalyzer検証 ====="
+if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
+    $analyzerResults = @(Invoke-ScriptAnalyzer -Path ($scriptPaths | Select-Object -Unique))
+    if ($analyzerResults.Count -gt 0) {
+        $analyzerResults | Format-Table -AutoSize
+        throw ("PSScriptAnalyzerで {0} 件の指摘が見つかりました。" -f $analyzerResults.Count)
+    }
+    Write-Output "[PASS] PSScriptAnalyzer: 指摘なし"
+} else {
+    Write-Warning "PSScriptAnalyzerが見つからないため、この検証のみスキップしました。"
+}
+
+Write-Output ""
+Write-Output "===== 更新機能の隔離テスト ====="
+$powerShellExe = Join-Path $PSHOME "powershell.exe"
+if (-not (Test-Path -LiteralPath $powerShellExe -PathType Leaf)) {
+    throw "Windows PowerShell実行ファイルが見つかりません: $powerShellExe"
+}
+
+$results = New-Object System.Collections.Generic.List[object]
+foreach ($testPath in $testPaths) {
+    $testName = Split-Path -Leaf $testPath
+    Write-Output ""
+    Write-Output ("--- {0} ---" -f $testName)
+    & $powerShellExe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $testPath
+    $exitCode = $LASTEXITCODE
+    $passed = ($exitCode -eq 0)
+    $results.Add([pscustomobject]@{
+        Test = $testName
+        Result = if ($passed) { "PASS" } else { "FAIL" }
+        ExitCode = $exitCode
+    })
+    if (-not $passed) {
+        Write-Output ("[FAIL] {0}: ExitCode={1}" -f $testName,$exitCode)
+    } else {
+        Write-Output ("[PASS] {0}" -f $testName)
+    }
+}
+
+Write-Output ""
+Write-Output "===== 一括検証結果 ====="
+$results | Format-Table -AutoSize
+$failed = @($results | Where-Object { $_.Result -ne "PASS" })
+if ($failed.Count -gt 0) {
+    throw ("更新機能の隔離テストに失敗しました: {0}/{1}" -f $failed.Count,$results.Count)
+}
+Write-Output ("[PASS] Parser / Analyzer / 更新機能テスト {0} 項目が完了しました。" -f $results.Count)
+Write-Output "[INFO] 実Updaterによる置換・実アプリ終了・再起動・リモートPC操作は行っていません。"
