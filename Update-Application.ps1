@@ -15,7 +15,10 @@ $archiveTempRoot = $null
 
 function Show-UpdateFailure {
     param([string]$Message)
-    if ($NonInteractive) { return }
+    if ($NonInteractive) {
+        Write-Output ("UPDATER_FAILURE: " + $Message)
+        return
+    }
     try {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show(
