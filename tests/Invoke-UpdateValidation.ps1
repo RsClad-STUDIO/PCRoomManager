@@ -7,11 +7,13 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $testPaths = @(
     (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdateHandoff.ps1"),
-    (Join-Path $PSScriptRoot "Test-UpdaterIntegration.ps1")
+    (Join-Path $PSScriptRoot "Test-UpdaterIntegration.ps1"),
+    (Join-Path $PSScriptRoot "Test-ReleasePackage.ps1")
 )
 $scriptPaths = @(
     (Join-Path $repoRoot "PCRoomManager.ps1"),
     (Join-Path $repoRoot "Update-Application.ps1"),
+    (Join-Path $repoRoot "Build-Release.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdateHandoff.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdaterIntegration.ps1"),
