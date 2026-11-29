@@ -255,12 +255,12 @@ function Invoke-UiButton {
     ([System.Windows.Automation.InvokePattern]$pattern).Invoke()
 }
 
-function Click-Button {
+function Invoke-ButtonClick {
     param([System.Windows.Automation.AutomationElement]$Root, [string]$Name)
     Invoke-UiButton -Button (Find-Button -Root $Root -Name $Name)
 }
 
-function Click-DialogChoice {
+function Invoke-DialogChoice {
     param(
         [System.Windows.Automation.AutomationElement]$Dialog,
         [ValidateSet("Yes", "No", "OK", "Cancel", "Add")][string]$Choice
@@ -353,26 +353,26 @@ try {
     Add-TestResult "アプリ起動・メインウィンドウ表示"
 
     Invoke-UiButton -Button (Find-SeatButton -Root $main -PcName $normalPcName)
-    Click-Button -Root $main -Name "[-] 全解除"
-    Click-Button -Root $main -Name "[+] 全選択"
-    Click-Button -Root $main -Name "[-] 全解除"
+    Invoke-ButtonClick -Root $main -Name "[-] 全解除"
+    Invoke-ButtonClick -Root $main -Name "[+] 全選択"
+    Invoke-ButtonClick -Root $main -Name "[-] 全解除"
     Add-TestResult "座席選択・全選択・全解除"
 
     # すべてのリモート操作は共通確認で「いいえ」を選択し、コマンドを実行しない。
     Invoke-UiButton -Button (Find-SeatButton -Root $main -PcName $normalPcName)
     foreach ($actionButton in @("[WOL] 電源ON", "[OFF] シャットダウン", "[RST] 再起動", "[OUT] サインアウト")) {
         $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
-        Click-Button -Root $main -Name $actionButton
+        Invoke-ButtonClick -Root $main -Name $actionButton
         $dialog = Wait-Dialog -TargetProcess $process -Title "操作実行の確認"
         if ((Get-ElementNames -Root $dialog) -notmatch [regex]::Escape($normalPcName)) {
             throw "$actionButton の確認ダイアログに対象PC名が表示されていません。"
         }
-        Click-DialogChoice -Dialog $dialog -Choice No
+        Invoke-DialogChoice -Dialog $dialog -Choice No
     }
     Add-TestResult "WOL・シャットダウン・再起動・サインアウトの確認とキャンセル"
 
     $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
-    Click-Button -Root $main -Name "[MSG] メッセージ送信"
+    Invoke-ButtonClick -Root $main -Name "[MSG] メッセージ送信"
     $messageDialog = Wait-Dialog -TargetProcess $process -Title "メッセージ送信"
     $editCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
@@ -382,28 +382,28 @@ try {
     if ($editFields.Count -lt 1) { throw "メッセージ入力欄が見つかりません。" }
     $valuePattern = $editFields[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     ([System.Windows.Automation.ValuePattern]$valuePattern).SetValue("PCRoomManager GUI test - cancel")
-    Click-DialogChoice -Dialog $messageDialog -Choice OK
+    Invoke-DialogChoice -Dialog $messageDialog -Choice OK
     $confirm = Wait-Dialog -TargetProcess $process -Title "操作実行の確認"
-    Click-DialogChoice -Dialog $confirm -Choice No
+    Invoke-DialogChoice -Dialog $confirm -Choice No
     Add-TestResult "メッセージ入力・送信前キャンセル"
 
     $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
-    Click-Button -Root $main -Name "[-] 全解除"
+    Invoke-ButtonClick -Root $main -Name "[-] 全解除"
     Invoke-UiButton -Button (Find-SeatButton -Root $main -PcName $teacherPcName)
-    Click-Button -Root $main -Name "[WOL] 電源ON"
+    Invoke-ButtonClick -Root $main -Name "[WOL] 電源ON"
     $confirm = Wait-Dialog -TargetProcess $process -Title "操作実行の確認"
-    Click-DialogChoice -Dialog $confirm -Choice Yes
+    Invoke-DialogChoice -Dialog $confirm -Choice Yes
     $teacherDialog = Wait-Dialog -TargetProcess $process -Title "先生用PC保護"
     if ((Get-ElementNames -Root $teacherDialog) -notmatch [regex]::Escape($teacherPcName)) {
         throw "先生用PC保護ダイアログに対象PC名が表示されていません。"
     }
-    Click-DialogChoice -Dialog $teacherDialog -Choice No
+    Invoke-DialogChoice -Dialog $teacherDialog -Choice No
     Add-TestResult "先生用PC保護の確認とキャンセル"
 
     $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
-    Click-Button -Root $main -Name "[構成編集]"
+    Invoke-ButtonClick -Root $main -Name "[構成編集]"
     $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
-    Click-Button -Root $main -Name "[+PC] PC追加"
+    Invoke-ButtonClick -Root $main -Name "[+PC] PC追加"
     $addDialog = Wait-Dialog -TargetProcess $process -Title "PC追加"
     $editFields = $addDialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
     if ($editFields.Count -lt 3) { throw "PC追加ダイアログの入力欄が3つ見つかりません。" }
@@ -412,10 +412,10 @@ try {
         $pattern = $editFields[$index].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         ([System.Windows.Automation.ValuePattern]$pattern).SetValue($values[$index])
     }
-    Click-DialogChoice -Dialog $addDialog -Choice Add
+    Invoke-DialogChoice -Dialog $addDialog -Choice Add
     $main = Wait-MainWindow -TargetProcess $process -TimeoutSeconds 5
     $null = Find-SeatButton -Root $main -PcName "PCRM-TEST-02"
-    Click-Button -Root $main -Name "[構成編集] 終了"
+    Invoke-ButtonClick -Root $main -Name "[構成編集] 終了"
     Start-Sleep -Milliseconds 500
 
     $savedList = @(Get-Content -LiteralPath (Join-Path $appDir "pc_list.json") -Raw -Encoding UTF8 | ConvertFrom-Json)
