@@ -57,11 +57,22 @@ try {
         $node.Left.VariablePath.UserPath -eq "downloadScript"
     }, $true)
 
-    if ($assignments.Count -ne 1 -or $assignments[0].Right -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
-        throw 'アプリ内のダウンロード処理 here-string を一意に取得できません。'
+    if ($assignments.Count -ne 1) {
+        throw "アプリ内のダウンロード処理の代入文を一意に取得できません: $($assignments.Count) 件"
     }
 
-    $downloadScript = $assignments[0].Right.Value
+    # AssignmentStatementAst.Right は PipelineAst で包まれるため、
+    # 右辺配下から here-string の StringConstantExpressionAst を取得する。
+    $stringNodes = @($assignments[0].Right.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+    }, $true))
+
+    if ($stringNodes.Count -ne 1) {
+        throw "アプリ内のダウンロード処理 here-string を一意に取得できません: $($stringNodes.Count) 件"
+    }
+
+    $downloadScript = $stringNodes[0].Value
     $releaseInfo = @{
         Version = $version
         ZipName = $zipName
