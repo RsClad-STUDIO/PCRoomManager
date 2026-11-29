@@ -14,6 +14,7 @@ $stagePath = $null
 $archiveTempRoot = $null
 
 function Write-UpdaterLog {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部Updaterログ関数です。ログ追記は確認なしで実施する必要があります。')]
     param(
         [Parameter(Mandatory=$true)][string]$Message,
         [ValidateSet("INFO","WARN","ERROR")][string]$Level = "INFO"
