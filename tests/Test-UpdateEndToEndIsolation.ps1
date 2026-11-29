@@ -21,7 +21,6 @@ foreach ($path in @($appSource,$updaterSource,(Join-Path $mockRoot "compose.yaml
 }
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw "docker コマンドが見つかりません。" }
 
-# 本番アプリが起動中なら何も変更せず中止する。
 $existingMutex = $null
 try { $existingMutex = [System.Threading.Mutex]::OpenExisting("Local\PCRoomManager.Instance") } catch { }
 if ($existingMutex) {
@@ -29,7 +28,6 @@ if ($existingMutex) {
     throw "PCRoomManagerが起動しています。通常終了してから実行してください。"
 }
 
-# このテスト専用のDocker APIを127.0.0.1:8080に割り当てる。既存サービスがあれば中止。
 $portProbe = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback,8080)
 try {
     $portProbe.Start()
@@ -97,7 +95,6 @@ try {
     [void](New-Item -ItemType Directory -Path $packageRoot -Force)
     [void](New-Item -ItemType Directory -Path $distRoot -Force)
 
-    # ダミーPC台帳と設定を新規作成。本番ファイルは読み込み・コピーしない。
     $testPcList = @(
         [ordered]@{ Name="E2E-UPDATE-TEST-01"; IP="192.0.2.10"; MAC="00-00-00-00-00-00"; X=20; Y=110 },
         [ordered]@{ Name="E2E-UPDATE-TEST-02"; IP="192.0.2.11"; MAC="00-00-00-00-00-00"; X=138; Y=110 }
@@ -110,7 +107,6 @@ try {
     $pcListHashBefore = (Get-FileHash -LiteralPath $pcListPath -Algorithm SHA256).Hash
     $configHashBefore = (Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash
 
-    # 旧版テストアプリはAPI URLだけlocalhostへ変更。新版パッケージはさらにAPP_VERSIONを更新する。
     $sourceText = [IO.File]::ReadAllText($appSource,[Text.Encoding]::UTF8)
     $urlPattern = '(?m)^(\s*RELEASE_API_URL\s*=\s*)"https://api\.github\.com/repos/RsClad-STUDIO/PCRoomManager/releases/latest"'
     if ([regex]::Matches($sourceText,$urlPattern).Count -ne 1) {
@@ -146,7 +142,6 @@ try {
     [IO.File]::WriteAllText($checksumPath,("$zipHash  $zipName" + [Environment]::NewLine),(New-Object Text.UTF8Encoding($false)))
     $oldAppHash = (Get-FileHash -LiteralPath $targetScript -Algorithm SHA256).Hash
 
-    # リポジトリのcompose.yamlやdistには触れず、一時composeと一時アセットを使用する。
     $buildContext = $mockRoot.Replace('\','/')
     $dataPath = $distRoot.Replace('\','/')
     $composeText = @"
@@ -166,8 +161,8 @@ services:
     restart: "no"
 "@
     [IO.File]::WriteAllText($composeFile,$composeText,(New-Object Text.UTF8Encoding($false)))
-    Invoke-TestCompose -Arguments @("up","-d","--build")
     $composeStarted = $true
+    Invoke-TestCompose -Arguments @("up","-d","--build")
     Wait-TestApi
 
     $releaseApi = Invoke-RestMethod -Uri $apiUrl -TimeoutSec 5
@@ -199,7 +194,6 @@ services:
     }
     Write-Host "[PASS] 更新承認後に旧版アプリが終了しました。" -ForegroundColor Green
 
-    # Updater成功ログから新版PIDを取得。失敗時はロールバック結果を診断用に残す。
     $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
     $successMatch = $null
     do {
