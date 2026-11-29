@@ -83,9 +83,8 @@ try {
     if (Test-Path -LiteralPath $backupPath) {
         Remove-Item -LiteralPath $backupPath -Force
     }
-    [IO.File]::Copy($TargetScriptPath, $backupPath, $true)
     [IO.File]::Copy($newScriptPath, $tempScriptPath, $true)
-    [IO.File]::Replace($tempScriptPath, $TargetScriptPath, $null)
+    [IO.File]::Replace($tempScriptPath, $TargetScriptPath, $backupPath)
     $replacementStarted = $true
 
     $powerShellExe = Join-Path $PSHOME "powershell.exe"
