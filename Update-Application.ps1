@@ -139,10 +139,58 @@ function Test-ExtractSignedReleaseArchive {
 
     Write-UpdaterLog -Message "Parent application exited; continuing update."
 
-    $stagePath=Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-"+[guid]::NewGuid().ToString("N"))
-    $manifest=Test-ExtractSignedReleaseArchive -ArchivePath $ArchivePath -DestinationPath $stagePath -ExpectedVersion $ExpectedVersion -PublicKeyXml $publicKeyXml -RunningUpdaterPath $PSCommandPath
-    $newScriptPath=Join-Path $stagePath "PCRoomManager.ps1"
-    $newUpdaterPath=Join-Path $stagePath "Update-Application.ps1"
+    $stagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-" + [guid]::NewGuid().ToString("N"))
+    $null = Test-ExtractSignedReleaseArchive -ArchivePath $ArchivePath -DestinationPath $stagePath -ExpectedVersion $ExpectedVersion -PublicKeyXml $publicKeyXml -RunningUpdaterPath $PSCommandPath
+
+    $manifestPath = Join-Path $stagePath "release-manifest.json"
+    $newScriptPath = Join-Path $stagePath "PCRoomManager.ps1"
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $newScriptPath -PathType Leaf)) {
+        throw "更新パッケージの構成が正しくありません。"
+    }
+
+    $signaturePath = Join-Path $stagePath "release-manifest.sig"
+    $newUpdaterPath = Join-Path $stagePath "Update-Application.ps1"
+    if (-not (Test-Path -LiteralPath $signaturePath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $newUpdaterPath -PathType Leaf)) {
+        throw "署名またはUpdaterファイルがありません。署名付きパッケージのみ更新できます。"
+    }
+
+    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
+    $signatureText = [IO.File]::ReadAllText($signaturePath).Trim()
+    try { $signatureBytes = [Convert]::FromBase64String($signatureText) }
+    catch { throw "release-manifest.sig のBase64形式が不正です。" }
+    $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+    try {
+        $rsa.FromXmlString($publicKeyXml)
+        if (-not $rsa.VerifyData($manifestBytes,$sha256,$signatureBytes)) {
+            throw "リリースマニフェストの電子署名が無効です。"
+        }
+    } finally {
+        $sha256.Dispose()
+        $rsa.Dispose()
+    }
+
+    $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
+    if ([string]$manifest.version -ne $ExpectedVersion -or
+        [string]$manifest.appFile -cne "PCRoomManager.ps1" -or
+        [string]$manifest.updaterFile -cne "Update-Application.ps1" -or
+        [string]$manifest.appSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+        [string]$manifest.updaterSha256 -notmatch '^[A-Fa-f0-9]{64}$') {
+        throw "署名済みマニフェストのバージョン・ファイル名・ハッシュ形式が不正です。"
+    }
+
+    $actualAppHash = (Get-FileHash -LiteralPath $newScriptPath -Algorithm SHA256).Hash
+    $actualUpdaterHash = (Get-FileHash -LiteralPath $newUpdaterPath -Algorithm SHA256).Hash
+    $runningUpdaterHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+    if ($actualAppHash -ine [string]$manifest.appSha256) {
+        throw "アプリケーション本体のSHA-256検証に失敗しました。"
+    }
+    if ($actualUpdaterHash -ine [string]$manifest.updaterSha256 -or
+        $runningUpdaterHash -ine [string]$manifest.updaterSha256) {
+        throw "UpdaterのSHA-256検証に失敗しました。"
+    }
 
     Write-UpdaterLog -Message "Manifest signature and application/Updater SHA-256 validation passed."
 
@@ -234,6 +282,7 @@ function Test-ExtractSignedReleaseArchive {
 
     $stagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-" + [guid]::NewGuid().ToString("N"))
     [void](New-Item -ItemType Directory -Path $stagePath -Force)
+    Expand-Archive -LiteralPath $ArchivePath -DestinationPath $stagePath -Force
 
     $manifestPath = Join-Path $stagePath "release-manifest.json"
     $newScriptPath = Join-Path $stagePath "PCRoomManager.ps1"
@@ -392,6 +441,7 @@ try {
 
     $stagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-" + [guid]::NewGuid().ToString("N"))
     [void](New-Item -ItemType Directory -Path $stagePath -Force)
+    Expand-Archive -LiteralPath $ArchivePath -DestinationPath $stagePath -Force
 
     $manifestPath = Join-Path $stagePath "release-manifest.json"
     $newScriptPath = Join-Path $stagePath "PCRoomManager.ps1"
