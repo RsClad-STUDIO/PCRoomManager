@@ -148,6 +148,19 @@ $env:MOCK_SCENARIO = "signature-mismatch"
 docker compose -f .\tests\mock-release\compose.yaml up --build
 ~~~
 
+シナリオ別の検証コマンド（疑似サーバー起動後、別のPowerShellで実行）:
+
+~~~powershell
+# APIリダイレクト拒否（302を期待）
+.\tests\Test-UpdateDownload.ps1 -ExpectedApiStatusCode 302
+
+# アセットの許可外リダイレクト・サイズ超過をダウンロード段階で拒否
+.\tests\Test-UpdateDownload.ps1 -ExpectedTransportFailure
+
+# ZIPパストラバーサル・重複・余分なエントリ・ファイルサイズ超過を展開前に拒否
+.\tests\Test-UpdateDownload.ps1 -ExpectedPackageValidationFailure
+~~~
+
 シナリオ変更時は、起動中のコンテナを停止してから再起動してください。
 
 ## 5. Phase 3ロジック回帰テスト
