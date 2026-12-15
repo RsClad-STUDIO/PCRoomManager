@@ -141,8 +141,6 @@ function Test-ExtractSignedReleaseArchive {
 
     $stagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-" + [guid]::NewGuid().ToString("N"))
     $null = Test-ExtractSignedReleaseArchive -ArchivePath $ArchivePath -DestinationPath $stagePath -ExpectedVersion $ExpectedVersion -PublicKeyXml $publicKeyXml -RunningUpdaterPath $PSCommandPath
-    [void](New-Item -ItemType Directory -Path $stagePath -Force)
-
     $manifestPath = Join-Path $stagePath "release-manifest.json"
     $newScriptPath = Join-Path $stagePath "PCRoomManager.ps1"
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or
