@@ -16,6 +16,9 @@ $script:ParentIds = New-Object System.Collections.ArrayList
 $script:ArchiveRoots = New-Object System.Collections.ArrayList
 $passed = 0
 $failed = 0
+$script:TestRsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider(2048)
+$script:TestPublicKeyXml = $script:TestRsa.ToXmlString($false)
+$script:ProductionPublicKeyXml = '<RSAKeyValue><Modulus>wONZzwC/kEPqEm4ddyWsH81vIfyRx8hDdd7x17mUZownXVySCZ5uha07lIwuU7zWnVKqjRfxjtD6s+TlaHzEbBeUyri5iGVB9l/zbDQNxX4t35Nh+bx/U2kghUy0zKXZwd4mdK/zyFNudVimSP327Iu8bJZ1t9ZvdvfEng3qcmS/SvnkfedQHjl/yRjk2lawbYhAvqgUHJhPjSj6toprE7lwK1XJxeB00TJs6huVgSxiDHQ0YvkmOcXdyOat61eotNabBMg+I8KfA9S4e8fo+/vCHnAbQPQPsnKTXc2WT1zxT6T7TTaKr/IZbl1aAwm25Busw2CsT4zf4m/ioHC8BQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
 
 function Write-TestResult {
     param([string]$Name,[bool]$Success,[string]$Detail)
@@ -100,17 +103,25 @@ function Invoke-UpdaterScenario {
     $oldAppText = Get-DummyAppScriptText -MarkerPath $oldMarker -StayAlive $true
     [IO.File]::WriteAllText($targetScript,$oldAppText,(New-Object Text.UTF8Encoding($true)))
     [IO.File]::WriteAllText($newScript,$NewAppText,(New-Object Text.UTF8Encoding($true)))
-    Copy-Item -LiteralPath $updaterSource -Destination $packageUpdater -Force
+    $updaterText = [IO.File]::ReadAllText($updaterSource,[Text.Encoding]::UTF8).Replace($script:ProductionPublicKeyXml,$script:TestPublicKeyXml)
+    [IO.File]::WriteAllText($packageUpdater,$updaterText,(New-Object Text.UTF8Encoding($true)))
 
     $newHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
+    $updaterHash = (Get-FileHash -LiteralPath $packageUpdater -Algorithm SHA256).Hash
     $manifestVersion = if ($ManifestValid) { "9.9.9" } else { "9.9.8" }
     $manifest = [ordered]@{
         version = $manifestVersion
         appFile = "PCRoomManager.ps1"
         appSha256 = $newHash
+        updaterFile = "Update-Application.ps1"
+        updaterSha256 = $updaterHash
         createdUtc = [DateTime]::UtcNow.ToString("o")
     }
     [IO.File]::WriteAllText($manifestPath,(ConvertTo-Json -InputObject $manifest -Depth 3),(New-Object Text.UTF8Encoding($false)))
+    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
+    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+    try { $signatureBytes = $script:TestRsa.SignData($manifestBytes,$sha256) } finally { $sha256.Dispose() }
+    [IO.File]::WriteAllText((Join-Path $packageRoot "release-manifest.sig"),[Convert]::ToBase64String($signatureBytes),(New-Object Text.UTF8Encoding($false)))
     Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $archivePath -CompressionLevel Optimal
 
     # Updaterの親プロセス待機を、テストランナーとは独立した短命プロセスで再現する。
@@ -225,6 +236,7 @@ finally {
     foreach ($archiveRoot in $script:ArchiveRoots) {
         if (Test-Path -LiteralPath $archiveRoot -PathType Container) { Remove-Item -LiteralPath $archiveRoot -Recurse -Force -ErrorAction SilentlyContinue }
     }
+    if ($TestRsa) { $TestRsa.Dispose() }
     if (Test-Path -LiteralPath $testRoot -PathType Container) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
