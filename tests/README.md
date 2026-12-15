@@ -130,13 +130,14 @@ Dockerを停止し、環境変数を変更して再起動します。Fiddlerの�
 | missing-manifest | マニフェストなし | パッケージ検証失敗 |
 | missing-app | アプリ本体なし | パッケージ検証失敗 |
 | manifest-version-mismatch | マニフェストの版が不一致 | パッケージ検証失敗 |
-| manifest-hash-mismatch | アプリ本体ハッシュが不一致 | パッケージ検証失敗 |
+| manifest-hash-mismatch | マニフェスト改変（署名不一致） | 署名検証失敗 |
+| signature-mismatch | 署名ファイル改変 | 署名検証失敗 |
 
 例:
 
 ~~~powershell
 $env:MOCK_VERSION = "0.0.1"
-$env:MOCK_SCENARIO = "bad-hash"
+`$env:MOCK_SCENARIO = "signature-mismatch"
 docker compose -f .\tests\mock-release\compose.yaml up --build
 ~~~
 
