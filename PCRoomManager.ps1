@@ -2989,7 +2989,8 @@ try {
 function Assert-AllowedUpdateDownloadUri {
  param([string]$Url,[bool]$LoopbackMode)
  $u=$null;if(-not [Uri]::TryCreate($Url,[UriKind]::Absolute,[ref]$u)){throw "更新アセットURLが絶対URLではありません。"}
- if($u.UserInfo -or $u.Fragment -or $u.Query){throw "更新アセットURLにユーザー情報・クエリ・フラグメントは許可されていません。"}
+ if($u.UserInfo -or $u.Fragment){throw "更新アセットURLにユーザー情報・フラグメントは許可されていません。"}
+ if($u.Query -and $u.Host -notin @("release-assets.githubusercontent.com","objects.githubusercontent.com")){throw "更新アセットURLのクエリは許可されたGitHub CDN以外では使用できません。"}
  if($LoopbackMode){if($u.Scheme -cne "http" -or $u.Host -notin @("127.0.0.1","localhost") -or $u.Port -ne 8080 -or $u.AbsolutePath -notmatch '^/assets/[A-Za-z0-9._-]+$'){throw "テスト用アセットURLが許可されたローカル疑似サーバーの範囲外です。"}}
  else{if($u.Scheme -cne "https" -or $u.Port -ne 443 -or $u.Host -notin @("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com")){throw "更新アセットURLが許可されたHTTPSホストではありません。"};if($u.Host -ceq "github.com" -and $u.AbsolutePath -notmatch '^/RsClad-STUDIO/PCRoomManager/releases/download/v\d+\.\d+\.\d+/PCRoomManager-v\d+\.\d+\.\d+\.zip(?:\.sha256)?$'){throw "GitHubアセットURLのパスが許可された形式ではありません。"}}
  return $u
