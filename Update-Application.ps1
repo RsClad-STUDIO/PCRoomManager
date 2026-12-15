@@ -111,11 +111,11 @@ try {
     $zipArchive = $null
     try {
         $zipStream = [IO.File]::Open($ArchivePath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-        $zipArchive = New-Object System.IO.Compression.ZipArchive($zipStream,[IO.Compression.ZipArchiveMode]::Read,$false)
+        $zipArchive = [System.IO.Compression.ZipArchive]::new($zipStream,[IO.Compression.ZipArchiveMode]::Read,$false)
         $allowedNames = @("PCRoomManager.ps1","Update-Application.ps1","release-manifest.json","release-manifest.sig")
         $limits = @{"PCRoomManager.ps1"=8MB;"Update-Application.ps1"=2MB;"release-manifest.json"=64KB;"release-manifest.sig"=4KB}
         if ($zipArchive.Entries.Count -ne 4) { throw "ZIPのファイル数が不正です。" }
-        $seen = New-Object "System.Collections.Generic.HashSet[string]" ([StringComparer]::OrdinalIgnoreCase)
+        $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $zipEntries = @{}
         [long]$totalUncompressed = 0
         foreach ($entry in $zipArchive.Entries) {
