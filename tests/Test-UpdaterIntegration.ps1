@@ -80,6 +80,7 @@ function Invoke-UpdaterScenario {
         [Parameter(Mandatory=$true)][string]$NewAppText,
         [Parameter(Mandatory=$true)][bool]$ManifestValid,
         [bool]$SignatureValid = $true,
+        [ValidateSet("None","App","Updater")][string]$TamperFile = "None",
         [Parameter(Mandatory=$true)][bool]$ExpectNewApp,
         [bool]$ExpectRollback = $false,
         [Parameter(Mandatory=$true)][string]$NewMarkerPath
@@ -125,6 +126,11 @@ function Invoke-UpdaterScenario {
     try { $signatureBytes = $script:TestRsa.SignData($manifestBytes,$sha256) } finally { $sha256.Dispose() }
     if (-not $SignatureValid) { $signatureBytes[0] = [byte]($signatureBytes[0] -bxor 1) }
     [IO.File]::WriteAllText((Join-Path $packageRoot "release-manifest.sig"),[Convert]::ToBase64String($signatureBytes),(New-Object Text.UTF8Encoding($false)))
+    if ($TamperFile -eq "App") {
+        [IO.File]::AppendAllText($newScript,"# tampered after signing")
+    } elseif ($TamperFile -eq "Updater") {
+        [IO.File]::AppendAllText($packageUpdater,"# tampered after signing")
+    }
     Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $archivePath -CompressionLevel Optimal
 
     # Updaterの親プロセス待機を、テストランナーとは独立した短命プロセスで再現する。
@@ -225,6 +231,8 @@ try {
     Invoke-UpdaterScenario -Name "rollback" -NewAppText (Get-DummyAppScriptText -MarkerPath $rollbackMarker -StayAlive $false) -ManifestValid $true -ExpectNewApp $false -ExpectRollback $true -NewMarkerPath $rollbackMarker
     Invoke-UpdaterScenario -Name "manifest-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "should-not-run.pid") -StayAlive $true) -ManifestValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "should-not-run.pid")
     Invoke-UpdaterScenario -Name "signature-invalid" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid") -StayAlive $true) -ManifestValid $true -SignatureValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid")
+    Invoke-UpdaterScenario -Name "app-hash-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "app-hash-should-not-run.pid") -StayAlive $true) -ManifestValid $true -TamperFile App -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "app-hash-should-not-run.pid")
+    Invoke-UpdaterScenario -Name "updater-hash-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "updater-hash-should-not-run.pid") -StayAlive $true) -ManifestValid $true -TamperFile Updater -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "updater-hash-should-not-run.pid")
 }
 catch {
     Write-TestResult -Name "harness" -Success $false -Detail $_.Exception.Message
@@ -248,5 +256,5 @@ finally {
 
 Write-Information -MessageData ""
 Write-Information -MessageData ("===== Updater隔離テスト結果: {0} PASS / {1} FAIL =====" -f $passed,$failed)
-if ($failed -gt 0 -or $passed -ne 4) { exit 1 }
+if ($failed -gt 0 -or $passed -ne 6) { exit 1 }
 exit 0
