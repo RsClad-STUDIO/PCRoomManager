@@ -37,6 +37,8 @@ def rewrite_zip(source, mode):
             if mode == "missing-app" and name == "PCRoomManager.ps1":
                 continue
             payload = original.read(name)
+            if name == "release-manifest.sig" and mode == "signature-mismatch":
+                payload = (b"A" if not payload.startswith(b"A") else b"B") + payload[1:]
             if name == "release-manifest.json" and mode in (
                 "manifest-version-mismatch", "manifest-hash-mismatch"
             ):
@@ -58,7 +60,7 @@ def package_bytes():
 
     mutations = (
         "missing-manifest", "missing-app",
-        "manifest-version-mismatch", "manifest-hash-mismatch"
+        "manifest-version-mismatch", "manifest-hash-mismatch", "signature-mismatch"
     )
     if SCENARIO == "bad-zip":
         zip_data = b"This is intentionally not a ZIP archive."
