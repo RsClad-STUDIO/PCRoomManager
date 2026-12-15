@@ -33,6 +33,25 @@ try {
 }
 
 $appText = [IO.File]::ReadAllText($appSource, [Text.Encoding]::UTF8)
+$updaterText = [IO.File]::ReadAllText($updaterSource, [Text.Encoding]::UTF8)
+$appKeyMatch = [regex]::Match($appText,'(?m)^\$publicKeyXml\s*=\s*"(?<Key><RSAKeyValue>.*?</RSAKeyValue>)"')
+$updaterKeyMatch = [regex]::Match($updaterText,'(?m)^\$publicKeyXml\s*=\s*"(?<Key><RSAKeyValue>.*?</RSAKeyValue>)"')
+if (-not $appKeyMatch.Success -or -not $updaterKeyMatch.Success -or
+    $appKeyMatch.Groups["Key"].Value -cne $updaterKeyMatch.Groups["Key"].Value) {
+    throw "アプリとUpdaterに組み込まれた公開鍵が一致しません。"
+}
+$embeddedRsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+try {
+    $embeddedRsa.FromXmlString($appKeyMatch.Groups["Key"].Value)
+    $signingPublic = $rsa.ExportParameters($false)
+    $embeddedPublic = $embeddedRsa.ExportParameters($false)
+    if ([Convert]::ToBase64String($signingPublic.Modulus) -cne [Convert]::ToBase64String($embeddedPublic.Modulus) -or
+        [Convert]::ToBase64String($signingPublic.Exponent) -cne [Convert]::ToBase64String($embeddedPublic.Exponent)) {
+        throw "指定された秘密鍵はアプリ/Updaterに組み込まれた公開鍵と一致しません。"
+    }
+} finally {
+    $embeddedRsa.Dispose()
+}
 $versionPattern = '(?m)^(\s*APP_VERSION\s*=\s*)"0\.0\.0-dev"'
 $versionMatches = [regex]::Matches($appText, $versionPattern)
 if ($versionMatches.Count -ne 1) { throw "APP_VERSION の開発版定義が1か所見つかりません。ソースを確認してください。" }
