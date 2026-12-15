@@ -137,7 +137,7 @@ Dockerを停止し、環境変数を変更して再起動します。Fiddlerの�
 
 ~~~powershell
 $env:MOCK_VERSION = "0.0.1"
-`$env:MOCK_SCENARIO = "signature-mismatch"
+$env:MOCK_SCENARIO = "signature-mismatch"
 docker compose -f .\tests\mock-release\compose.yaml up --build
 ~~~
 
