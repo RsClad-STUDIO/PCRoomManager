@@ -33,6 +33,12 @@ try {
     foreach ($name in @("Build-Release.ps1","PCRoomManager.ps1","Update-Application.ps1")) {
         Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination (Join-Path $testRoot $name)
     }
+    foreach ($name in @("PCRoomManager.ps1","Update-Application.ps1")) {
+        $keyFile = Join-Path $testRoot $name
+        $keyText = [IO.File]::ReadAllText($keyFile,[Text.Encoding]::UTF8)
+        $keyText = [regex]::Replace($keyText,'(?m)^(\$publicKeyXml\s*=\s*")[^"]+(")$',('$1' + $publicKeyXml + '$2'))
+        [IO.File]::WriteAllText($keyFile,$keyText,(New-Object Text.UTF8Encoding($true)))
+    }
 
     $version = "9.8.7"
     $buildScript = Join-Path $testRoot "Build-Release.ps1"
