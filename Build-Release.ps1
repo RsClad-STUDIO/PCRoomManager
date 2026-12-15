@@ -1,7 +1,10 @@
 ﻿param(
     [Parameter(Mandatory=$true)]
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version
+    [string]$Version,
+    [Parameter(Mandatory=$true)]
+    [ValidateNotNullOrEmpty()]
+    [string]$SigningKeyPath
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +18,19 @@ $zipPath = Join-Path $distPath $zipName
 
 if (-not (Test-Path -LiteralPath $appSource -PathType Leaf)) { throw "PCRoomManager.ps1 が見つかりません。" }
 if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf)) { throw "Update-Application.ps1 が見つかりません。" }
+if (-not (Test-Path -LiteralPath $SigningKeyPath -PathType Leaf)) { throw "署名用秘密鍵が見つかりません: $SigningKeyPath" }
+
+$rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+try {
+    $rsa.FromXmlString([IO.File]::ReadAllText($SigningKeyPath,[Text.Encoding]::UTF8))
+    $privateParameters = $rsa.ExportParameters($true)
+    if ($rsa.KeySize -ne 2048 -or -not $privateParameters.D -or $privateParameters.D.Length -eq 0) {
+        throw "署名鍵は秘密パラメーターを含むRSA-2048鍵である必要があります。"
+    }
+} catch {
+    $rsa.Dispose()
+    throw ("署名用秘密鍵を読み込めません: " + $_.Exception.Message)
+}
 
 $appText = [IO.File]::ReadAllText($appSource, [Text.Encoding]::UTF8)
 $versionPattern = '(?m)^(\s*APP_VERSION\s*=\s*)"0\.0\.0-dev"'
@@ -33,17 +49,30 @@ try {
     [IO.File]::WriteAllText($releaseAppPath, $appText, (New-Object Text.UTF8Encoding($true)))
     Copy-Item -LiteralPath $updaterSource -Destination (Join-Path $packagePath "Update-Application.ps1")
 
+    $releaseUpdaterPath = Join-Path $packagePath "Update-Application.ps1"
     $appHash = (Get-FileHash -LiteralPath $releaseAppPath -Algorithm SHA256).Hash
+    $updaterHash = (Get-FileHash -LiteralPath $releaseUpdaterPath -Algorithm SHA256).Hash
     $manifest = [ordered]@{
         version = $Version
         appFile = "PCRoomManager.ps1"
         appSha256 = $appHash
+        updaterFile = "Update-Application.ps1"
+        updaterSha256 = $updaterHash
         createdUtc = [DateTime]::UtcNow.ToString("o")
     }
     $manifestJson = ConvertTo-Json -InputObject $manifest -Depth 3
+    $manifestPath = Join-Path $packagePath "release-manifest.json"
+    [IO.File]::WriteAllText($manifestPath,$manifestJson,(New-Object Text.UTF8Encoding($false)))
+    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
+    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+    try {
+        $signatureBytes = $rsa.SignData($manifestBytes,$sha256)
+    } finally {
+        $sha256.Dispose()
+    }
     [IO.File]::WriteAllText(
-        (Join-Path $packagePath "release-manifest.json"),
-        $manifestJson,
+        (Join-Path $packagePath "release-manifest.sig"),
+        [Convert]::ToBase64String($signatureBytes),
         (New-Object Text.UTF8Encoding($false))
     )
 
@@ -61,6 +90,7 @@ try {
     Write-Output $checksumPath
     Write-Output "GitHub Release tag: v$Version"
 } finally {
+    if ($rsa) { $rsa.Dispose() }
     if (Test-Path -LiteralPath $packagePath) {
         Remove-Item -LiteralPath $packagePath -Recurse -Force -ErrorAction SilentlyContinue
     }
