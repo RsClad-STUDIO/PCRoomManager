@@ -8,8 +8,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $InformationPreference = "Continue"
-if ($ExpectedApiStatusCode -ne 0 -and ($ExpectedApiStatusCode -lt 400 -or $ExpectedApiStatusCode -gt 599)) {
-    throw "ExpectedApiStatusCode は400～599、または未指定の0を指定してください。"
+if ($ExpectedApiStatusCode -ne 0 -and ($ExpectedApiStatusCode -lt 300 -or $ExpectedApiStatusCode -gt 599)) {
+    throw "ExpectedApiStatusCode は300～599、または未指定の0を指定してください。"
 }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appPath = Join-Path $repoRoot "PCRoomManager.ps1"
