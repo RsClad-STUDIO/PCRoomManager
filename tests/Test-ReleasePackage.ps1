@@ -68,6 +68,12 @@ try {
     try { $signatureValid = $rsa.VerifyData($manifestBytes,$sha256,$signatureBytes) } finally { $sha256.Dispose() }
     Write-TestResult -Name "manifest-signature" -Success $signatureValid -Detail "テスト用RSA公開鍵で生バイト列の署名を検証"
     if (-not $signatureValid) { throw "リリースマニフェストの署名が一致しません。" }
+    $tamperedSignature = [byte[]]$signatureBytes.Clone()
+    $tamperedSignature[0] = [byte]($tamperedSignature[0] -bxor 1)
+    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+    try { $tamperedSignatureRejected = -not $rsa.VerifyData($manifestBytes,$sha256,$tamperedSignature) } finally { $sha256.Dispose() }
+    Write-TestResult -Name "tampered-signature-rejected" -Success $tamperedSignatureRejected -Detail "署名の1ビット改変を拒否"
+    if (-not $tamperedSignatureRejected) { throw "改変された署名を拒否できませんでした。" }
 
     $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
     $releaseAppPath = Join-Path $expandedPath "PCRoomManager.ps1"
