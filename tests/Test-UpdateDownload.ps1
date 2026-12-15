@@ -9,8 +9,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 $InformationPreference = "Continue"
-$failureModeCount = @($ExpectedDownloadFailure,$ExpectedTransportFailure,$ExpectedPackageValidationFailure | Where-Object { $_ }).Count
-if ($failureModeCount -gt 1) { throw "失敗シナリオ用スイッチは同時に1つだけ指定してください。" }
+$failureModes = @()
+if ($ExpectedDownloadFailure) { $failureModes += "download" }
+if ($ExpectedTransportFailure) { $failureModes += "transport" }
+if ($ExpectedPackageValidationFailure) { $failureModes += "package" }
+if ($failureModes.Count -gt 1) { throw "失敗シナリオ用スイッチは同時に1つだけ指定してください。" }
 if ($ExpectedApiStatusCode -ne 0 -and ($ExpectedApiStatusCode -lt 300 -or $ExpectedApiStatusCode -gt 599)) {
     throw "ExpectedApiStatusCode は300～599、または未指定の0を指定してください。"
 }
