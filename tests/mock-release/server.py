@@ -34,6 +34,7 @@ def rewrite_zip(source, mode):
         for name in original.namelist():
             if mode == "missing-manifest" and name == "release-manifest.json": continue
             if mode == "missing-app" and name == "PCRoomManager.ps1": continue
+            if mode == "duplicate-entry" and name == "Update-Application.ps1": continue
             payload = original.read(name)
             target_name = "../PCRoomManager.ps1" if mode == "zip-traversal" and name == "PCRoomManager.ps1" else name
             if mode == "oversized-app" and name == "PCRoomManager.ps1": payload = b"X" * (8 * 1024 * 1024 + 1)
