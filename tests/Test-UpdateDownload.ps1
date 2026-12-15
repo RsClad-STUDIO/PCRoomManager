@@ -211,9 +211,9 @@ try {
         Write-Information -MessageData "[PASS] アプリ本体の更新確認処理でRelease APIからアセット情報を取得"
         Write-Information -MessageData "[PASS] ZIPとSHA-256ファイルをダウンロード"
         Write-Information -MessageData "[PASS] ZIPのSHA-256照合"
-        Write-Information -MessageData "[PASS] ZIP展開とrelease-manifest.json検証"
+        Write-Information -MessageData "[PASS] ZIP展開とrelease-manifest.jsonの電子署名検証"
         Write-Information -MessageData "[PASS] PCRoomManager.ps1のSHA-256検証"
-        Write-Information -MessageData "[PASS] Update-Application.ps1の存在確認"
+        Write-Information -MessageData "[PASS] Update-Application.ps1のSHA-256検証"
         Write-Information -MessageData "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
     }
 }
