@@ -191,9 +191,9 @@ try {
         Write-Information -MessageData "[INFO] 部分ZIPはテスト終了時に一時フォルダーごと削除します。"
     } elseif ($ExpectedPackageValidationFailure) {
         if (-not $downloadResult -or $downloadResult.Success -or -not $downloadResult.Error) {
-            throw "署名不正の更新パッケージが拒否されませんでした。"
+            throw "ZIP構造または電子署名が不正な更新パッケージが拒否されませんでした。"
         }
-        Write-Information -MessageData "[PASS] 電子署名が不正な更新パッケージをアプリ側で拒否"
+        Write-Information -MessageData "[PASS] ZIP構造または電子署名が不正な更新パッケージをアプリ側で拒否"
         Write-Information -MessageData "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
     } else {
         if (-not $downloadResult -or -not $downloadResult.Success) {
@@ -211,7 +211,7 @@ try {
         Write-Information -MessageData "[PASS] アプリ本体の更新確認処理でRelease APIからアセット情報を取得"
         Write-Information -MessageData "[PASS] ZIPとSHA-256ファイルをダウンロード"
         Write-Information -MessageData "[PASS] ZIPのSHA-256照合"
-        Write-Information -MessageData "[PASS] ZIP展開とrelease-manifest.jsonの電子署名検証"
+        Write-Information -MessageData "[PASS] 展開前のZIP構造・署名・内部ファイルSHA-256検証と安全な展開"
         Write-Information -MessageData "[PASS] PCRoomManager.ps1のSHA-256検証"
         Write-Information -MessageData "[PASS] Update-Application.ps1のSHA-256検証"
         Write-Information -MessageData "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"

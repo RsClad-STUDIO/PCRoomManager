@@ -2772,8 +2772,12 @@ $stage = "APIへの接続"
 $httpStatus = $null
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $request = [Net.HttpWebRequest]::Create([string]$inputData.ReleaseApiUrl)
-    $request.Method = "GET"
+    $apiUri=$null
+    if(-not [Uri]::TryCreate([string]$inputData.ReleaseApiUrl,[UriKind]::Absolute,[ref]$apiUri)){throw "Release API URL is invalid."}
+    $isLoopbackApi=($apiUri.Scheme -ceq "http" -and $apiUri.Host -in @("127.0.0.1","localhost") -and $apiUri.Port -eq 8080 -and $apiUri.AbsolutePath -ceq "/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest" -and -not $apiUri.Query -and -not $apiUri.UserInfo)
+    $isProductionApi=($apiUri.Scheme -ceq "https" -and $apiUri.Host -ceq "api.github.com" -and $apiUri.Port -eq 443 -and $apiUri.AbsolutePath -ceq "/repos/RsClad-STUDIO/PCRoomManager/releases/latest" -and -not $apiUri.Query -and -not $apiUri.UserInfo)
+    if(-not ($isLoopbackApi -or $isProductionApi)){throw "Release API URL is not allowlisted."}
+    $request=[Net.HttpWebRequest]::Create($apiUri);$request.AllowAutoRedirect=$false;$request.Method="GET"
     $request.UserAgent = "PCRoomManager"
     $request.Accept = "application/vnd.github+json"
     $request.Timeout = 7000
@@ -2784,8 +2788,11 @@ try {
         $response = $request.GetResponse()
         $httpStatus = [int]$response.StatusCode
         $stage = "API応答の読み取り"
-        $reader = New-Object System.IO.StreamReader($response.GetResponseStream(), [Text.Encoding]::UTF8)
-        $json = $reader.ReadToEnd()
+        if($httpStatus -ne 200){throw "Release API returned an unexpected HTTP status."}
+        if($response.ContentLength -gt 1MB){throw "Release API response exceeds 1 MiB."}
+        $reader=New-Object System.IO.StreamReader($response.GetResponseStream(),[Text.Encoding]::UTF8);$builder=New-Object Text.StringBuilder;[char[]]$chars=New-Object char[] 8192
+        while(($n=$reader.Read($chars,0,$chars.Length)) -gt 0){if($builder.Length+$n -gt 1MB){throw "Release API response exceeds 1 MiB."};[void]$builder.Append($chars,0,$n)}
+        $json=$builder.ToString()
     } finally {
         if ($reader) { $reader.Dispose() }
         if ($response) { $response.Dispose() }
@@ -2812,6 +2819,13 @@ try {
     $hashAsset = @($release.assets | Where-Object { $_.name -eq "$zipName.sha256" } | Select-Object -First 1)
     if ($zipAsset.Count -eq 0 -or $hashAsset.Count -eq 0) {
         return @{ Available=$false; Error="Release package assets are missing."; Stage=$stage; HttpStatusCode=$httpStatus }
+    }
+    foreach($asset in @(@{Url=[string]$zipAsset[0].browser_download_url;Name=$zipName},@{Url=[string]$hashAsset[0].browser_download_url;Name=("$zipName.sha256")})){
+        $assetUri=$null
+        if(-not [Uri]::TryCreate($asset.Url,[UriKind]::Absolute,[ref]$assetUri) -or $assetUri.UserInfo -or $assetUri.Query -or $assetUri.Fragment){throw "Release asset URL is invalid."}
+        $local=($isLoopbackApi -and $assetUri.Scheme -ceq "http" -and $assetUri.Host -in @("127.0.0.1","localhost") -and $assetUri.Port -eq 8080 -and $assetUri.AbsolutePath -ceq ("/assets/"+$asset.Name))
+        $github=($isProductionApi -and $assetUri.Scheme -ceq "https" -and $assetUri.Host -ceq "github.com" -and $assetUri.Port -eq 443 -and $assetUri.AbsolutePath -ceq ("/RsClad-STUDIO/PCRoomManager/releases/download/$tag/"+$asset.Name))
+        if(-not ($local -or $github)){throw "Release asset URL is outside the allowlist."}
     }
     return @{
         Available=$true
@@ -2971,39 +2985,88 @@ $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [gui
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     [void](New-Item -ItemType Directory -Path $tempRoot -Force)
-    function Save-RemoteUpdateFile {
-        param([string]$Url,[string]$Path)
-        $request = [Net.HttpWebRequest]::Create($Url)
-        $request.Method = "GET"
-        $request.UserAgent = "PCRoomManager"
-        $request.Timeout = 30000
-        $request.ReadWriteTimeout = 30000
-        $response = $null
-        $inputStream = $null
-        $outputStream = $null
-        try {
-            $response = $request.GetResponse()
-            $inputStream = $response.GetResponseStream()
-            $outputStream = [IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-            [long]$bytesReceived = 0
-            [byte[]]$buffer = New-Object byte[] 65536
-            while (($readCount = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                $outputStream.Write($buffer, 0, $readCount)
-                $bytesReceived += $readCount
-            }
-            if ($response.ContentLength -ge 0 -and $bytesReceived -ne $response.ContentLength) {
-                throw ("ダウンロード応答が途中で終了しました。受信: {0} bytes / 期待: {1} bytes" -f $bytesReceived, $response.ContentLength)
-            }
-        } finally {
-            if ($outputStream) { $outputStream.Dispose() }
-            if ($inputStream) { $inputStream.Dispose() }
-            if ($response) { $response.Dispose() }
-        }
-    }
+
+function Assert-AllowedUpdateDownloadUri {
+ param([string]$Url,[bool]$LoopbackMode)
+ $u=$null;if(-not [Uri]::TryCreate($Url,[UriKind]::Absolute,[ref]$u)){throw "更新アセットURLが絶対URLではありません。"}
+ if($u.UserInfo -or $u.Fragment -or $u.Query){throw "更新アセットURLにユーザー情報・クエリ・フラグメントは許可されていません。"}
+ if($LoopbackMode){if($u.Scheme -cne "http" -or $u.Host -notin @("127.0.0.1","localhost") -or $u.Port -ne 8080 -or $u.AbsolutePath -notmatch '^/assets/[A-Za-z0-9._-]+$'){throw "テスト用アセットURLが許可されたローカル疑似サーバーの範囲外です。"}}
+ else{if($u.Scheme -cne "https" -or $u.Port -ne 443 -or $u.Host -notin @("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com")){throw "更新アセットURLが許可されたHTTPSホストではありません。"};if($u.Host -ceq "github.com" -and $u.AbsolutePath -notmatch '^/RsClad-STUDIO/PCRoomManager/releases/download/v\d+\.\d+\.\d+/PCRoomManager-v\d+\.\d+\.\d+\.zip(?:\.sha256)?$'){throw "GitHubアセットURLのパスが許可された形式ではありません。"}}
+ return $u
+}
+function Save-RemoteUpdateFile {
+ param([string]$Url,[string]$Path,[long]$MaximumBytes,[bool]$LoopbackMode)
+ $now=$Url;$res=$null;$ins=$null;$outs=$null
+ try{for($i=0;$i -le 5;$i++){
+  $null=Assert-AllowedUpdateDownloadUri $now $LoopbackMode
+  $req=[Net.HttpWebRequest]::Create($now);$req.Method="GET";$req.UserAgent="PCRoomManager";$req.Timeout=30000;$req.ReadWriteTimeout=30000;$req.AllowAutoRedirect=$false;$res=$null
+  try{$res=$req.GetResponse()}catch [Net.WebException]{if($_.Exception.Response){$res=[Net.HttpWebResponse]$_.Exception.Response}else{throw}}
+  $code=[int]$res.StatusCode
+  if($code -in @(301,302,303,307,308)){if($i -ge 5){throw "更新アセットのリダイレクト回数が上限を超えました。"};$loc=[string]$res.Headers["Location"];if(-not $loc){throw "更新アセットのリダイレクト先がありません。"};$now=[Uri]::new([Uri]$now,[string]$loc).AbsoluteUri;$res.Dispose();$res=$null;continue}
+  if($code -ne 200){throw ("更新アセットのHTTPステータスが不正です: {0}" -f $code)}
+  if($res.ContentLength -gt $MaximumBytes){throw "更新アセットがダウンロードサイズ上限を超えています。"}
+  $ins=$res.GetResponseStream();$outs=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None);[long]$got=0;[byte[]]$buf=New-Object byte[] 65536
+  while(($n=$ins.Read($buf,0,$buf.Length)) -gt 0){$got+=$n;if($got -gt $MaximumBytes){throw "更新アセットの受信サイズが上限を超えました。"};$outs.Write($buf,0,$n)}
+  if($res.ContentLength -ge 0 -and $got -ne $res.ContentLength){throw ("ダウンロード応答が途中で終了しました。受信: {0} bytes / 期待: {1} bytes" -f $got,$res.ContentLength)};return
+ };throw "更新アセットのダウンロードに失敗しました。"}finally{if($outs){$outs.Dispose()};if($ins){$ins.Dispose()};if($res){$res.Dispose()}}
+}
+
+function Get-ReleaseZipEntryBytes {
+ param([object]$Entry,[long]$MaximumBytes)
+ if($Entry.Length -lt 0 -or $Entry.Length -gt $MaximumBytes){throw ("ZIP内ファイルのサイズ上限を超えています: {0}" -f $Entry.FullName)}
+ $s=$null;$m=$null
+ try{$s=$Entry.Open();$m=New-Object IO.MemoryStream;[byte[]]$b=New-Object byte[] 8192;[long]$n=0
+  while(($r=$s.Read($b,0,$b.Length)) -gt 0){$n+=$r;if($n -gt $MaximumBytes){throw "ZIP内ファイルの展開サイズ上限を超えています。"};$m.Write($b,0,$r)}
+  if($n -ne $Entry.Length){throw "ZIP内ファイルの実サイズがヘッダー情報と一致しません。"};return ,$m.ToArray()
+ }finally{if($m){$m.Dispose()};if($s){$s.Dispose()}}
+}
+function Test-ExtractSignedReleaseArchive {
+ param([string]$ArchivePath,[string]$DestinationPath,[string]$ExpectedVersion,[string]$PublicKeyXml,[string]$RunningUpdaterPath)
+ if((Get-Item -LiteralPath $ArchivePath).Length -gt 64MB){throw "更新ZIPが最大サイズ64 MiBを超えています。"}
+ Add-Type -AssemblyName System.IO.Compression
+ $fs=$null;$z=$null;$rsa=$null;$sha=$null
+ try{
+  $fs=[IO.File]::Open($ArchivePath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  $z=[System.IO.Compression.ZipArchive]::new($fs,[System.IO.Compression.ZipArchiveMode]::Read,$false)
+  $allowed=@("PCRoomManager.ps1","Update-Application.ps1","release-manifest.json","release-manifest.sig")
+  $limits=@{"PCRoomManager.ps1"=8MB;"Update-Application.ps1"=2MB;"release-manifest.json"=64KB;"release-manifest.sig"=4KB}
+  if($z.Entries.Count -ne 4){throw "ZIPのファイル数が不正です。4ファイルのみ許可されています。"}
+  $seen=[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);$entries=@{};[long]$total=0
+  foreach($e in $z.Entries){$n=[string]$e.FullName
+   if([string]::IsNullOrWhiteSpace($n) -or $n.Contains("/") -or $n.Contains("\") -or $n.Contains(":") -or $n.StartsWith(".") -or $n -cnotin $allowed){throw ("ZIP内に許可されていないパスまたはファイル名があります: {0}" -f $n)}
+   if(-not $seen.Add($n)){throw ("ZIP内に重複ファイル名があります: {0}" -f $n)}
+   if($e.Length -gt $limits[$n]){throw ("ZIP内ファイルのサイズ上限を超えています: {0}" -f $n)}
+   $total+=$e.Length;if($total -gt 12MB){throw "ZIPの合計展開サイズが12 MiBを超えています。"};$entries[$n]=$e
+  }
+  foreach($n in $allowed){if(-not $entries.ContainsKey($n)){throw ("ZIP内に必要なファイルがありません: {0}" -f $n)}}
+  $mb=Get-ReleaseZipEntryBytes $entries["release-manifest.json"] 64KB
+  $sigText=[Text.Encoding]::UTF8.GetString((Get-ReleaseZipEntryBytes $entries["release-manifest.sig"] 4KB)).Trim()
+  try{$sig=[Convert]::FromBase64String($sigText)}catch{throw "リリース署名ファイルのBase64形式が不正です。"}
+  $rsa=New-Object Security.Cryptography.RSACryptoServiceProvider;$sha=New-Object Security.Cryptography.SHA256CryptoServiceProvider
+  try{$rsa.FromXmlString($PublicKeyXml);if(-not $rsa.VerifyData($mb,$sha,$sig)){throw "リリースマニフェストの電子署名が無効です。"}}finally{$sha.Dispose();$sha=$null;$rsa.Dispose();$rsa=$null}
+  $manifest=ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($mb))
+  if([string]$manifest.version -ne $ExpectedVersion -or [string]$manifest.appFile -cne "PCRoomManager.ps1" -or [string]$manifest.updaterFile -cne "Update-Application.ps1" -or [string]$manifest.appSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or [string]$manifest.updaterSha256 -notmatch '^[A-Fa-f0-9]{64}$'){throw "署名済みマニフェストのバージョン・ファイル名・ハッシュ形式が不正です。"}
+  $ab=Get-ReleaseZipEntryBytes $entries["PCRoomManager.ps1"] 8MB;$ub=Get-ReleaseZipEntryBytes $entries["Update-Application.ps1"] 2MB
+  $ha=[Security.Cryptography.SHA256]::Create();$hu=[Security.Cryptography.SHA256]::Create()
+  try{$ah=[BitConverter]::ToString($ha.ComputeHash($ab)).Replace("-","");$uh=[BitConverter]::ToString($hu.ComputeHash($ub)).Replace("-","")}finally{$ha.Dispose();$hu.Dispose()}
+  if($ah -ine [string]$manifest.appSha256){throw "アプリケーション本体のSHA-256検証に失敗しました。"}
+  if($uh -ine [string]$manifest.updaterSha256){throw "Updater本体のSHA-256検証に失敗しました。"}
+  if($RunningUpdaterPath){$rh=(Get-FileHash -LiteralPath $RunningUpdaterPath -Algorithm SHA256).Hash;if($rh -ine [string]$manifest.updaterSha256){throw "実行中UpdaterのSHA-256検証に失敗しました。"}}
+  if(Test-Path -LiteralPath $DestinationPath){throw "ZIP展開先が既に存在します。既存データ保護のため展開を中止しました。"}
+  [void](New-Item -ItemType Directory -Path $DestinationPath -ErrorAction Stop)
+  [IO.File]::WriteAllBytes((Join-Path $DestinationPath "PCRoomManager.ps1"),$ab)
+  [IO.File]::WriteAllBytes((Join-Path $DestinationPath "Update-Application.ps1"),$ub)
+  [IO.File]::WriteAllBytes((Join-Path $DestinationPath "release-manifest.json"),$mb)
+  [IO.File]::WriteAllBytes((Join-Path $DestinationPath "release-manifest.sig"),[Text.Encoding]::UTF8.GetBytes($sigText))
+  return $manifest
+ }finally{if($sha){$sha.Dispose()};if($rsa){$rsa.Dispose()};if($z){$z.Dispose()};if($fs){$fs.Dispose()}}
+}
+
     $zipPath = Join-Path $tempRoot $info.ZipName
     $hashPath = "$zipPath.sha256"
-    Save-RemoteUpdateFile -Url $info.ZipUrl -Path $zipPath
-    Save-RemoteUpdateFile -Url $info.HashUrl -Path $hashPath
+    $loopbackMode = ([Uri]$info.ZipUrl).Host -in @("127.0.0.1","localhost")
+    Save-RemoteUpdateFile -Url $info.ZipUrl -Path $zipPath -MaximumBytes 64MB -LoopbackMode $loopbackMode
+    Save-RemoteUpdateFile -Url $info.HashUrl -Path $hashPath -MaximumBytes 4KB -LoopbackMode $loopbackMode
     $hashText = [IO.File]::ReadAllText($hashPath).Trim()
     if ($hashText -notmatch '^(?<Hash>[A-Fa-f0-9]{64})(?:\s+.*)?$') { throw "SHA-256ファイルの形式が不正です。" }
     $expectedHash = $Matches.Hash.ToUpperInvariant()
@@ -3011,40 +3074,9 @@ try {
     if ($actualHash -ne $expectedHash) { throw "更新ZIPのSHA-256が一致しません。" }
 
     $packagePath = Join-Path $tempRoot "package"
-    Expand-Archive -LiteralPath $zipPath -DestinationPath $packagePath -Force
-    $manifestPath = Join-Path $packagePath "release-manifest.json"
+    $manifest = Test-ExtractSignedReleaseArchive -ArchivePath $zipPath -DestinationPath $packagePath -ExpectedVersion ([string]$info.Version) -PublicKeyXml $publicKeyXml
     $appPath = Join-Path $packagePath "PCRoomManager.ps1"
     $updaterPath = Join-Path $packagePath "Update-Application.ps1"
-    foreach ($required in @($manifestPath,$appPath,$updaterPath)) {
-        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "更新パッケージに必要なファイルがありません。" }
-    }
-    $signaturePath = Join-Path $packagePath "release-manifest.sig"
-    if (-not (Test-Path -LiteralPath $signaturePath -PathType Leaf)) { throw "リリース署名ファイルがありません。署名付きパッケージのみ更新できます。" }
-    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
-    $signatureText = [IO.File]::ReadAllText($signaturePath).Trim()
-    try { $signatureBytes = [Convert]::FromBase64String($signatureText) }
-    catch { throw "リリース署名ファイルのBase64形式が不正です。" }
-    $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
-    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
-    try {
-        $rsa.FromXmlString($publicKeyXml)
-        if (-not $rsa.VerifyData($manifestBytes,$sha256,$signatureBytes)) { throw "リリースマニフェストの電子署名が無効です。" }
-    } finally {
-        $sha256.Dispose()
-        $rsa.Dispose()
-    }
-    $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
-    if ([string]$manifest.version -ne [string]$info.Version -or
-        [string]$manifest.appFile -cne "PCRoomManager.ps1" -or
-        [string]$manifest.updaterFile -cne "Update-Application.ps1" -or
-        [string]$manifest.appSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
-        [string]$manifest.updaterSha256 -notmatch '^[A-Fa-f0-9]{64}$') {
-        throw "署名済みマニフェストのバージョン・ファイル名・ハッシュ形式が不正です。"
-    }
-    $appHash = (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash
-    $updaterHash = (Get-FileHash -LiteralPath $updaterPath -Algorithm SHA256).Hash
-    if ($appHash -ine [string]$manifest.appSha256) { throw "アプリケーション本体の検証に失敗しました。" }
-    if ($updaterHash -ine [string]$manifest.updaterSha256) { throw "Updater本体の検証に失敗しました。" }
     return @{ Success=$true; TempRoot=$tempRoot; ZipPath=$zipPath; UpdaterPath=$updaterPath; Version=$info.Version }
 } catch {
     return @{ Success=$false; TempRoot=$tempRoot; Error=$_.Exception.Message }

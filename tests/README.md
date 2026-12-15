@@ -125,6 +125,9 @@ Dockerを停止し、環境変数を変更して再起動します。Fiddlerの�
 | asset-500 | ダウンロード500 | 更新準備失敗を表示 |
 | asset-delay | アセット応答が30秒超遅延 | ダウンロード失敗を表示 |
 | asset-truncate | Content-Lengthより短い応答 | ダウンロード失敗を表示 |
+| api-redirect | APIが許可外ホストへリダイレクト | 更新確認をスキップ |
+| asset-redirect | アセットが許可外ホストへリダイレクト | ダウンロード失敗 |
+| asset-oversize | ZIP応答が64 MiB上限超過 | ダウンロード失敗 |
 | bad-hash | ZIPとSHA-256が不一致 | ハッシュ検証失敗 |
 | bad-zip | ハッシュは一致するがZIP破損 | 展開失敗 |
 | missing-manifest | マニフェストなし | パッケージ検証失敗 |
@@ -132,6 +135,10 @@ Dockerを停止し、環境変数を変更して再起動します。Fiddlerの�
 | manifest-version-mismatch | マニフェストの版が不一致 | パッケージ検証失敗 |
 | manifest-hash-mismatch | マニフェスト改変（署名不一致） | 署名検証失敗 |
 | signature-mismatch | 署名ファイル改変 | 署名検証失敗 |
+| zip-traversal | ZIP内に親ディレクトリ参照を含む | 展開前に拒否 |
+| duplicate-entry | ZIP内に重複ファイル名 | 展開前に拒否 |
+| extra-entry | ZIP内に許可外ファイル | 展開前に拒否 |
+| oversized-app | アプリ本体が8 MiB上限超過 | 展開前に拒否 |
 
 例:
 

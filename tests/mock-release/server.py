@@ -32,23 +32,20 @@ def rewrite_zip(source, mode):
         output_stream, "w", compression=zipfile.ZIP_DEFLATED
     ) as changed:
         for name in original.namelist():
-            if mode == "missing-manifest" and name == "release-manifest.json":
-                continue
-            if mode == "missing-app" and name == "PCRoomManager.ps1":
-                continue
+            if mode == "missing-manifest" and name == "release-manifest.json": continue
+            if mode == "missing-app" and name == "PCRoomManager.ps1": continue
             payload = original.read(name)
-            if name == "release-manifest.sig" and mode == "signature-mismatch":
-                payload = (b"A" if not payload.startswith(b"A") else b"B") + payload[1:]
-            if name == "release-manifest.json" and mode in (
-                "manifest-version-mismatch", "manifest-hash-mismatch"
-            ):
+            target_name = "../PCRoomManager.ps1" if mode == "zip-traversal" and name == "PCRoomManager.ps1" else name
+            if mode == "oversized-app" and name == "PCRoomManager.ps1": payload = b"X" * (8 * 1024 * 1024 + 1)
+            if name == "release-manifest.sig" and mode == "signature-mismatch": payload = (b"A" if not payload.startswith(b"A") else b"B") + payload[1:]
+            if name == "release-manifest.json" and mode in ("manifest-version-mismatch", "manifest-hash-mismatch"):
                 manifest = json.loads(payload.decode("utf-8-sig"))
-                if mode == "manifest-version-mismatch":
-                    manifest["version"] = "9.9.9"
-                else:
-                    manifest["appSha256"] = "0" * 64
+                if mode == "manifest-version-mismatch": manifest["version"] = "9.9.9"
+                else: manifest["appSha256"] = "0" * 64
                 payload = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
-            changed.writestr(name, payload)
+            changed.writestr(target_name, payload)
+        if mode == "duplicate-entry": changed.writestr("PCRoomManager.ps1", original.read("PCRoomManager.ps1"))
+        elif mode == "extra-entry": changed.writestr("unexpected.txt", b"unexpected")
     return output_stream.getvalue()
 
 
@@ -60,7 +57,8 @@ def package_bytes():
 
     mutations = (
         "missing-manifest", "missing-app",
-        "manifest-version-mismatch", "manifest-hash-mismatch", "signature-mismatch"
+        "manifest-version-mismatch", "manifest-hash-mismatch", "signature-mismatch",
+        "zip-traversal", "duplicate-entry", "extra-entry", "oversized-app"
     )
     if SCENARIO == "bad-zip":
         zip_data = b"This is intentionally not a ZIP archive."
@@ -118,6 +116,12 @@ class Handler(BaseHTTPRequestHandler):
     def handle_release_api(self):
         if SCENARIO == "api-delay":
             time.sleep(float(os.environ.get("MOCK_API_DELAY_SECONDS") or "10"))
+        if SCENARIO == "api-redirect":
+            self.send_response(302)
+            self.send_header("Location", "https://evil.invalid/release")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if SCENARIO == "api-404":
             self.send_json(404, {"message": "Not Found"})
             return
@@ -155,6 +159,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         if SCENARIO == "asset-delay":
             time.sleep(float(os.environ.get("MOCK_ASSET_DELAY_SECONDS") or "35"))
+        if SCENARIO == "asset-redirect":
+            self.send_response(302)
+            self.send_header("Location", "https://evil.invalid/payload")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if SCENARIO == "asset-oversize":
+            self.send_response(200)
+            self.send_header("Content-Length", str(64 * 1024 * 1024 + 1))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            return
         if SCENARIO == "asset-404":
             self.send_json(404, {"message": "Asset not found"})
             return
