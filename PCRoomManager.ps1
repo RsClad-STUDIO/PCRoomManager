@@ -2966,6 +2966,7 @@ function Start-ReleaseUpdateDownload {
 
     $downloadScript = @'
 param($info)
+$publicKeyXml = "<RSAKeyValue><Modulus>wONZzwC/kEPqEm4ddyWsH81vIfyRx8hDdd7x17mUZownXVySCZ5uha07lIwuU7zWnVKqjRfxjtD6s+TlaHzEbBeUyri5iGVB9l/zbDQNxX4t35Nh+bx/U2kghUy0zKXZwd4mdK/zyFNudVimSP327Iu8bJZ1t9ZvdvfEng3qcmS/SvnkfedQHjl/yRjk2lawbYhAvqgUHJhPjSj6toprE7lwK1XJxeB00TJs6huVgSxiDHQ0YvkmOcXdyOat61eotNabBMg+I8KfA9S4e8fo+/vCHnAbQPQPsnKTXc2WT1zxT6T7TTaKr/IZbl1aAwm25Busw2CsT4zf4m/ioHC8BQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -3017,12 +3018,33 @@ try {
     foreach ($required in @($manifestPath,$appPath,$updaterPath)) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "更新パッケージに必要なファイルがありません。" }
     }
-    $manifest = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8)
-    if ([string]$manifest.version -ne [string]$info.Version -or [string]$manifest.appFile -ne "PCRoomManager.ps1") {
-        throw "更新パッケージのバージョン情報が一致しません。"
+    $signaturePath = Join-Path $packagePath "release-manifest.sig"
+    if (-not (Test-Path -LiteralPath $signaturePath -PathType Leaf)) { throw "リリース署名ファイルがありません。署名付きパッケージのみ更新できます。" }
+    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
+    $signatureText = [IO.File]::ReadAllText($signaturePath).Trim()
+    try { $signatureBytes = [Convert]::FromBase64String($signatureText) }
+    catch { throw "リリース署名ファイルのBase64形式が不正です。" }
+    $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+    try {
+        $rsa.FromXmlString($publicKeyXml)
+        if (-not $rsa.VerifyData($manifestBytes,$sha256,$signatureBytes)) { throw "リリースマニフェストの電子署名が無効です。" }
+    } finally {
+        $sha256.Dispose()
+        $rsa.Dispose()
+    }
+    $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
+    if ([string]$manifest.version -ne [string]$info.Version -or
+        [string]$manifest.appFile -cne "PCRoomManager.ps1" -or
+        [string]$manifest.updaterFile -cne "Update-Application.ps1" -or
+        [string]$manifest.appSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+        [string]$manifest.updaterSha256 -notmatch '^[A-Fa-f0-9]{64}$') {
+        throw "署名済みマニフェストのバージョン・ファイル名・ハッシュ形式が不正です。"
     }
     $appHash = (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash
-    if ($appHash -ne [string]$manifest.appSha256) { throw "アプリケーション本体の検証に失敗しました。" }
+    $updaterHash = (Get-FileHash -LiteralPath $updaterPath -Algorithm SHA256).Hash
+    if ($appHash -ine [string]$manifest.appSha256) { throw "アプリケーション本体の検証に失敗しました。" }
+    if ($updaterHash -ine [string]$manifest.updaterSha256) { throw "Updater本体の検証に失敗しました。" }
     return @{ Success=$true; TempRoot=$tempRoot; ZipPath=$zipPath; UpdaterPath=$updaterPath; Version=$info.Version }
 } catch {
     return @{ Success=$false; TempRoot=$tempRoot; Error=$_.Exception.Message }
