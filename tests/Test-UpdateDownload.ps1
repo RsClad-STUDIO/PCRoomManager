@@ -3,11 +3,14 @@ param(
     [string]$ReleaseApiUrl = "http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest",
     [int]$ExpectedApiStatusCode = 0,
     [switch]$ExpectedDownloadFailure,
+    [switch]$ExpectedTransportFailure,
     [switch]$ExpectedPackageValidationFailure
 )
 
 $ErrorActionPreference = "Stop"
 $InformationPreference = "Continue"
+$failureModeCount = @($ExpectedDownloadFailure,$ExpectedTransportFailure,$ExpectedPackageValidationFailure | Where-Object { $_ }).Count
+if ($failureModeCount -gt 1) { throw "失敗シナリオ用スイッチは同時に1つだけ指定してください。" }
 if ($ExpectedApiStatusCode -ne 0 -and ($ExpectedApiStatusCode -lt 300 -or $ExpectedApiStatusCode -gt 599)) {
     throw "ExpectedApiStatusCode は300～599、または未指定の0を指定してください。"
 }
@@ -190,6 +193,20 @@ try {
         Write-Information -MessageData "[PASS] ZIP本体のHTTP応答途中切断をダウンロード失敗として検出"
         Write-Information -MessageData "[PASS] 不完全なZIPを検証・展開・Updater引き継ぎへ進めない"
         Write-Information -MessageData "[INFO] 部分ZIPはテスト終了時に一時フォルダーごと削除します。"
+    } elseif ($ExpectedTransportFailure) {
+        if (-not $downloadResult -or $downloadResult.Success -or -not $downloadResult.Error) {
+            throw "URL/HTTP応答の異常がダウンロード段階で拒否されませんでした。"
+        }
+        if (-not $downloadResult.TempRoot -or -not (Test-Path -LiteralPath $downloadResult.TempRoot -PathType Container)) {
+            throw "通信失敗時の一時フォルダーを確認できません。"
+        }
+        $expectedFailureTempRoot = [string]$downloadResult.TempRoot
+        $partialZipPath = Join-Path $expectedFailureTempRoot $zipName
+        $hashPath = "$partialZipPath.sha256"
+        if (Test-Path -LiteralPath $partialZipPath) { throw "拒否されたアセットのZIPファイルが作成されています。" }
+        if (Test-Path -LiteralPath $hashPath) { throw "ZIP取得失敗後にSHA-256ファイルまで取得されています。" }
+        Write-Information -MessageData "[PASS] URLリダイレクトまたはサイズ上限超過をダウンロード段階で拒否"
+        Write-Information -MessageData "[INFO] ZIP/チェックサムのファイル作成前に停止し、Updaterは起動していません。"
     } elseif ($ExpectedPackageValidationFailure) {
         if (-not $downloadResult -or $downloadResult.Success -or -not $downloadResult.Error) {
             throw "ZIP構造または電子署名が不正な更新パッケージが拒否されませんでした。"
@@ -225,13 +242,17 @@ finally {
     }
 }
 
-if ($ExpectedDownloadFailure) {
+if ($ExpectedDownloadFailure -or $ExpectedTransportFailure) {
     if (-not $expectedFailureTempRoot) {
         throw "ZIP途中切断テストの一時フォルダー情報がありません。"
     }
     if (Test-Path -LiteralPath $expectedFailureTempRoot) {
         throw "ZIP途中切断テストの一時フォルダーが削除されていません: $expectedFailureTempRoot"
     }
-    Write-Information -MessageData "[PASS] ZIP途中切断で生成された部分ファイルと一時フォルダーを削除"
+    if ($ExpectedDownloadFailure) {
+        Write-Information -MessageData "[PASS] ZIP途中切断で生成された部分ファイルと一時フォルダーを削除"
+    } else {
+        Write-Information -MessageData "[PASS] URL/HTTP異常時の一時フォルダーを削除"
+    }
     Write-Information -MessageData "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
 }
