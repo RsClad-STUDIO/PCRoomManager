@@ -76,7 +76,7 @@ function Show-UpdateFailure {
 
 
 function Get-ReleaseZipEntryBytes {
- param([object]$Entry,[long]$MaximumBytes)
+ param([System.IO.Compression.ZipArchiveEntry]$Entry,[long]$MaximumBytes)
  if($Entry.Length -lt 0 -or $Entry.Length -gt $MaximumBytes){throw ("ZIP内ファイルのサイズ上限を超えています: {0}" -f $Entry.FullName)}
  $s=$null;$m=$null
  try{$s=$Entry.Open();$m=New-Object IO.MemoryStream;[byte[]]$b=New-Object byte[] 8192;[long]$n=0
@@ -86,17 +86,18 @@ function Get-ReleaseZipEntryBytes {
 }
 function Test-ExtractSignedReleaseArchive {
  param([string]$ArchivePath,[string]$DestinationPath,[string]$ExpectedVersion,[string]$PublicKeyXml,[string]$RunningUpdaterPath)
- if((Get-Item -LiteralPath $ArchivePath).Length -gt 64MB){throw "更新ZIPが最大サイズ64 MiBを超えています。"}
+ if((Get-Item -LiteralPath $ArchivePath -ErrorAction Stop).Length -gt 64MB){throw "更新ZIPが最大サイズ64 MiBを超えています。"}
  Add-Type -AssemblyName System.IO.Compression
  $fs=$null;$z=$null;$rsa=$null;$sha=$null
  try{
   $fs=[IO.File]::Open($ArchivePath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-  $z=[System.IO.Compression.ZipArchive]::new($fs,[System.IO.Compression.ZipArchiveMode]::Read,$false)
+  $z=New-Object System.IO.Compression.ZipArchive($fs,[System.IO.Compression.ZipArchiveMode]::Read,$false)
   $allowed=@("PCRoomManager.ps1","Update-Application.ps1","release-manifest.json","release-manifest.sig")
   $limits=@{"PCRoomManager.ps1"=8MB;"Update-Application.ps1"=2MB;"release-manifest.json"=64KB;"release-manifest.sig"=4KB}
   if($z.Entries.Count -ne 4){throw "ZIPのファイル数が不正です。4ファイルのみ許可されています。"}
-  $seen=[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);$entries=@{};[long]$total=0
-  foreach($e in $z.Entries){$n=[string]$e.FullName
+  $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase);$entries=@{};[long]$total=0
+  foreach($e in $z.Entries){
+   $n=[string]$e.FullName
    if([string]::IsNullOrWhiteSpace($n) -or $n.Contains("/") -or $n.Contains("\") -or $n.Contains(":") -or $n.StartsWith(".") -or $n -cnotin $allowed){throw ("ZIP内に許可されていないパスまたはファイル名があります: {0}" -f $n)}
    if(-not $seen.Add($n)){throw ("ZIP内に重複ファイル名があります: {0}" -f $n)}
    if($e.Length -gt $limits[$n]){throw ("ZIP内ファイルのサイズ上限を超えています: {0}" -f $n)}
@@ -104,12 +105,12 @@ function Test-ExtractSignedReleaseArchive {
   }
   foreach($n in $allowed){if(-not $entries.ContainsKey($n)){throw ("ZIP内に必要なファイルがありません: {0}" -f $n)}}
   $mb=Get-ReleaseZipEntryBytes $entries["release-manifest.json"] 64KB
-  $sigText=[Text.Encoding]::UTF8.GetString((Get-ReleaseZipEntryBytes $entries["release-manifest.sig"] 4KB)).Trim()
-  try{$sig=[Convert]::FromBase64String($sigText)}catch{throw "リリース署名ファイルのBase64形式が不正です。"}
+  $st=[Text.Encoding]::UTF8.GetString((Get-ReleaseZipEntryBytes $entries["release-manifest.sig"] 4KB)).Trim()
+  try{$sig=[Convert]::FromBase64String($st)}catch{throw "リリース署名ファイルのBase64形式が不正です。"}
   $rsa=New-Object Security.Cryptography.RSACryptoServiceProvider;$sha=New-Object Security.Cryptography.SHA256CryptoServiceProvider
   try{$rsa.FromXmlString($PublicKeyXml);if(-not $rsa.VerifyData($mb,$sha,$sig)){throw "リリースマニフェストの電子署名が無効です。"}}finally{$sha.Dispose();$sha=$null;$rsa.Dispose();$rsa=$null}
   $manifest=ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($mb))
-  if([string]$manifest.version -ne $ExpectedVersion -or [string]$manifest.appFile -cne "PCRoomManager.ps1" -or [string]$manifest.updaterFile -cne "Update-Application.ps1" -or [string]$manifest.appSha256 -notmatch '^[A-Fa-f0-9]{64}
+  if([string]$manifest.version -ne $ExpectedVersion -or [string]$manifest.appFile -cne "PCRoomManager.ps1" -or [string]$manifest.updaterFile -cne "Update-Application.ps1" -or -not [regex]::IsMatch([string]$manifest.appSha256,'^[A-Fa-f0-9]{64}
     $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     $candidateTempRoot = [IO.Path]::GetFullPath((Split-Path -Parent $ArchivePath))
     $candidateParent = [IO.Path]::GetDirectoryName($candidateTempRoot)
@@ -141,6 +142,7 @@ function Test-ExtractSignedReleaseArchive {
 
     $stagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-" + [guid]::NewGuid().ToString("N"))
     $null = Test-ExtractSignedReleaseArchive -ArchivePath $ArchivePath -DestinationPath $stagePath -ExpectedVersion $ExpectedVersion -PublicKeyXml $publicKeyXml -RunningUpdaterPath $PSCommandPath
+
     $manifestPath = Join-Path $stagePath "release-manifest.json"
     $newScriptPath = Join-Path $stagePath "PCRoomManager.ps1"
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or
@@ -249,7 +251,7 @@ function Test-ExtractSignedReleaseArchive {
         Remove-Item -LiteralPath $archiveTempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
- -or [string]$manifest.updaterSha256 -notmatch '^[A-Fa-f0-9]{64}
+) -or -not [regex]::IsMatch([string]$manifest.updaterSha256,'^[A-Fa-f0-9]{64}
     $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     $candidateTempRoot = [IO.Path]::GetFullPath((Split-Path -Parent $ArchivePath))
     $candidateParent = [IO.Path]::GetDirectoryName($candidateTempRoot)
@@ -281,6 +283,7 @@ function Test-ExtractSignedReleaseArchive {
 
     $stagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-" + [guid]::NewGuid().ToString("N"))
     [void](New-Item -ItemType Directory -Path $stagePath -Force)
+    Expand-Archive -LiteralPath $ArchivePath -DestinationPath $stagePath -Force
 
     $manifestPath = Join-Path $stagePath "release-manifest.json"
     $newScriptPath = Join-Path $stagePath "PCRoomManager.ps1"
@@ -390,22 +393,24 @@ function Test-ExtractSignedReleaseArchive {
         Remove-Item -LiteralPath $archiveTempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
-){throw "署名済みマニフェストのバージョン・ファイル名・ハッシュ形式が不正です。"}
+)){throw "署名済みマニフェストのバージョン・ファイル名・ハッシュ形式が不正です。"}
   $ab=Get-ReleaseZipEntryBytes $entries["PCRoomManager.ps1"] 8MB;$ub=Get-ReleaseZipEntryBytes $entries["Update-Application.ps1"] 2MB
   $ha=[Security.Cryptography.SHA256]::Create();$hu=[Security.Cryptography.SHA256]::Create()
   try{$ah=[BitConverter]::ToString($ha.ComputeHash($ab)).Replace("-","");$uh=[BitConverter]::ToString($hu.ComputeHash($ub)).Replace("-","")}finally{$ha.Dispose();$hu.Dispose()}
   if($ah -ine [string]$manifest.appSha256){throw "アプリケーション本体のSHA-256検証に失敗しました。"}
   if($uh -ine [string]$manifest.updaterSha256){throw "Updater本体のSHA-256検証に失敗しました。"}
-  if($RunningUpdaterPath){$rh=(Get-FileHash -LiteralPath $RunningUpdaterPath -Algorithm SHA256).Hash;if($rh -ine [string]$manifest.updaterSha256){throw "実行中UpdaterのSHA-256検証に失敗しました。"}}
+  $rh=(Get-FileHash -LiteralPath $RunningUpdaterPath -Algorithm SHA256).Hash
+  if($rh -ine [string]$manifest.updaterSha256){throw "実行中UpdaterのSHA-256検証に失敗しました。"}
   if(Test-Path -LiteralPath $DestinationPath){throw "ZIP展開先が既に存在します。既存データ保護のため展開を中止しました。"}
   [void](New-Item -ItemType Directory -Path $DestinationPath -ErrorAction Stop)
   [IO.File]::WriteAllBytes((Join-Path $DestinationPath "PCRoomManager.ps1"),$ab)
   [IO.File]::WriteAllBytes((Join-Path $DestinationPath "Update-Application.ps1"),$ub)
   [IO.File]::WriteAllBytes((Join-Path $DestinationPath "release-manifest.json"),$mb)
-  [IO.File]::WriteAllBytes((Join-Path $DestinationPath "release-manifest.sig"),[Text.Encoding]::UTF8.GetBytes($sigText))
+  [IO.File]::WriteAllBytes((Join-Path $DestinationPath "release-manifest.sig"),[Text.Encoding]::UTF8.GetBytes($st))
   return $manifest
  }finally{if($sha){$sha.Dispose()};if($rsa){$rsa.Dispose()};if($z){$z.Dispose()};if($fs){$fs.Dispose()}}
 }
+
 try {
     # ArchivePathはアプリ側が作成した専用一時フォルダー内にある場合だけ後始末する。
     $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
@@ -439,6 +444,7 @@ try {
 
     $stagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-" + [guid]::NewGuid().ToString("N"))
     [void](New-Item -ItemType Directory -Path $stagePath -Force)
+    Expand-Archive -LiteralPath $ArchivePath -DestinationPath $stagePath -Force
 
     $manifestPath = Join-Path $stagePath "release-manifest.json"
     $newScriptPath = Join-Path $stagePath "PCRoomManager.ps1"
