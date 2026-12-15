@@ -79,7 +79,9 @@ function Invoke-UpdaterScenario {
         [Parameter(Mandatory=$true)][string]$Name,
         [Parameter(Mandatory=$true)][string]$NewAppText,
         [Parameter(Mandatory=$true)][bool]$ManifestValid,
+        [bool]$SignatureValid = $true,
         [Parameter(Mandatory=$true)][bool]$ExpectNewApp,
+        [bool]$ExpectRollback = $false,
         [Parameter(Mandatory=$true)][string]$NewMarkerPath
     )
 
@@ -121,6 +123,7 @@ function Invoke-UpdaterScenario {
     $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
     $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
     try { $signatureBytes = $script:TestRsa.SignData($manifestBytes,$sha256) } finally { $sha256.Dispose() }
+    if (-not $SignatureValid) { $signatureBytes[0] = [byte]($signatureBytes[0] -bxor 1) }
     [IO.File]::WriteAllText((Join-Path $packageRoot "release-manifest.sig"),[Convert]::ToBase64String($signatureBytes),(New-Object Text.UTF8Encoding($false)))
     Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $archivePath -CompressionLevel Optimal
 
@@ -177,7 +180,7 @@ function Invoke-UpdaterScenario {
             if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
         }
         Write-TestResult -Name $Name -Success $success -Detail $diagnostic
-    } elseif ($ManifestValid) {
+    } elseif ($ExpectRollback) {
         $oldRestored = ($actualText -ceq $oldAppText)
         $oldStarted = Wait-ForFile -Path $oldMarker -TimeoutSeconds 8
         if ($oldStarted) {
@@ -219,8 +222,9 @@ try {
     $rollbackMarker = Join-Path $testRoot "rollback-new.pid"
 
     Invoke-UpdaterScenario -Name "success" -NewAppText (Get-DummyAppScriptText -MarkerPath $successMarker -StayAlive $true) -ManifestValid $true -ExpectNewApp $true -NewMarkerPath $successMarker
-    Invoke-UpdaterScenario -Name "rollback" -NewAppText (Get-DummyAppScriptText -MarkerPath $rollbackMarker -StayAlive $false) -ManifestValid $true -ExpectNewApp $false -NewMarkerPath $rollbackMarker
+    Invoke-UpdaterScenario -Name "rollback" -NewAppText (Get-DummyAppScriptText -MarkerPath $rollbackMarker -StayAlive $false) -ManifestValid $true -ExpectNewApp $false -ExpectRollback $true -NewMarkerPath $rollbackMarker
     Invoke-UpdaterScenario -Name "manifest-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "should-not-run.pid") -StayAlive $true) -ManifestValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "should-not-run.pid")
+    Invoke-UpdaterScenario -Name "signature-invalid" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid") -StayAlive $true) -ManifestValid $true -SignatureValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid")
 }
 catch {
     Write-TestResult -Name "harness" -Success $false -Detail $_.Exception.Message
@@ -244,5 +248,5 @@ finally {
 
 Write-Information -MessageData ""
 Write-Information -MessageData ("===== Updater隔離テスト結果: {0} PASS / {1} FAIL =====" -f $passed,$failed)
-if ($failed -gt 0 -or $passed -ne 3) { exit 1 }
+if ($failed -gt 0 -or $passed -ne 4) { exit 1 }
 exit 0
