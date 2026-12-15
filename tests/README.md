@@ -16,7 +16,7 @@ GUIスモークテスト（no-updateシナリオ）だけなら、Releaseパッ�
 更新の正常系・ダウンロード異常系を試す場合は、リポジトリのルートでテスト用パッケージを作成します。
 
 ~~~powershell
-.\Build-Release.ps1 -Version 0.0.1
+.\Build-Release.ps1 -Version 0.0.1 -SigningKeyPath "$env:USERPROFILE\Documents\PCRoomManagerSigning\private-key.xml"
 ~~~
 
 distフォルダーにZIPとSHA-256ファイルが作成されます。
