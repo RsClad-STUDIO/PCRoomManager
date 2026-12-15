@@ -7,6 +7,8 @@
 )
 
 $ErrorActionPreference = "Stop"
+
+$publicKeyXml = "<RSAKeyValue><Modulus>wONZzwC/kEPqEm4ddyWsH81vIfyRx8hDdd7x17mUZownXVySCZ5uha07lIwuU7zWnVKqjRfxjtD6s+TlaHzEbBeUyri5iGVB9l/zbDQNxX4t35Nh+bx/U2kghUy0zKXZwd4mdK/zyFNudVimSP327Iu8bJZ1t9ZvdvfEng3qcmS/SvnkfedQHjl/yRjk2lawbYhAvqgUHJhPjSj6toprE7lwK1XJxeB00TJs6huVgSxiDHQ0YvkmOcXdyOat61eotNabBMg+I8KfA9S4e8fo+/vCHnAbQPQPsnKTXc2WT1zxT6T7TTaKr/IZbl1aAwm25Busw2CsT4zf4m/ioHC8BQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
 $backupPath = "$TargetScriptPath.previous"
 $tempScriptPath = "$TargetScriptPath.update-$([guid]::NewGuid().ToString('N'))"
 $replacementStarted = $false
@@ -114,17 +116,50 @@ try {
         throw "更新パッケージの構成が正しくありません。"
     }
 
-    $manifest = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8)
-    if ([string]$manifest.version -ne $ExpectedVersion -or
-        [string]$manifest.appFile -ne "PCRoomManager.ps1") {
-        throw "更新パッケージのバージョンまたはファイル名が一致しません。"
-    }
-    $actualAppHash = (Get-FileHash -LiteralPath $newScriptPath -Algorithm SHA256).Hash
-    if ($actualAppHash -ne [string]$manifest.appSha256) {
-        throw "アプリケーション本体のSHA-256検証に失敗しました。"
+    $signaturePath = Join-Path $stagePath "release-manifest.sig"
+    $newUpdaterPath = Join-Path $stagePath "Update-Application.ps1"
+    if (-not (Test-Path -LiteralPath $signaturePath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $newUpdaterPath -PathType Leaf)) {
+        throw "署名またはUpdaterファイルがありません。署名付きパッケージのみ更新できます。"
     }
 
-    Write-UpdaterLog -Message "Package manifest and application SHA-256 validation passed."
+    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
+    $signatureText = [IO.File]::ReadAllText($signaturePath).Trim()
+    try { $signatureBytes = [Convert]::FromBase64String($signatureText) }
+    catch { throw "release-manifest.sig のBase64形式が不正です。" }
+    $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+    try {
+        $rsa.FromXmlString($publicKeyXml)
+        if (-not $rsa.VerifyData($manifestBytes,$sha256,$signatureBytes)) {
+            throw "リリースマニフェストの電子署名が無効です。"
+        }
+    } finally {
+        $sha256.Dispose()
+        $rsa.Dispose()
+    }
+
+    $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
+    if ([string]$manifest.version -ne $ExpectedVersion -or
+        [string]$manifest.appFile -cne "PCRoomManager.ps1" -or
+        [string]$manifest.updaterFile -cne "Update-Application.ps1" -or
+        [string]$manifest.appSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+        [string]$manifest.updaterSha256 -notmatch '^[A-Fa-f0-9]{64}$') {
+        throw "署名済みマニフェストのバージョン・ファイル名・ハッシュ形式が不正です。"
+    }
+
+    $actualAppHash = (Get-FileHash -LiteralPath $newScriptPath -Algorithm SHA256).Hash
+    $actualUpdaterHash = (Get-FileHash -LiteralPath $newUpdaterPath -Algorithm SHA256).Hash
+    $runningUpdaterHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+    if ($actualAppHash -ine [string]$manifest.appSha256) {
+        throw "アプリケーション本体のSHA-256検証に失敗しました。"
+    }
+    if ($actualUpdaterHash -ine [string]$manifest.updaterSha256 -or
+        $runningUpdaterHash -ine [string]$manifest.updaterSha256) {
+        throw "UpdaterのSHA-256検証に失敗しました。"
+    }
+
+    Write-UpdaterLog -Message "Manifest signature and application/Updater SHA-256 validation passed."
 
     # 旧版を保持してから、同じフォルダー内の一時ファイルで置き換える。
     Write-UpdaterLog -Message "Replacing the application script; previous-version backup will be retained."
