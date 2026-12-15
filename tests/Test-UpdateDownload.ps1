@@ -26,6 +26,7 @@ function Get-HttpStatusCode {
     $request.UserAgent = "PCRoomManager-Download-Test"
     $request.Accept = "application/vnd.github+json"
     $request.Timeout = 10000
+    $request.AllowAutoRedirect = $false
     try {
         $response = $request.GetResponse()
         try { return [int]$response.StatusCode }
