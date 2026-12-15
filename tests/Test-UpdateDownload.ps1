@@ -2,7 +2,8 @@
 param(
     [string]$ReleaseApiUrl = "http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest",
     [int]$ExpectedApiStatusCode = 0,
-    [switch]$ExpectedDownloadFailure
+    [switch]$ExpectedDownloadFailure,
+    [switch]$ExpectedPackageValidationFailure
 )
 
 $ErrorActionPreference = "Stop"
@@ -164,6 +165,7 @@ try {
     $downloadResult = Invoke-EmbeddedUpdateScript -ScriptText $scriptTexts.downloadScript -Argument $releaseInfo
 
     if ($ExpectedDownloadFailure) {
+        if ($ExpectedPackageValidationFailure) { throw "ExpectedDownloadFailure と ExpectedPackageValidationFailure は同時に指定できません。" }
         if (-not $downloadResult -or $downloadResult.Success -or -not $downloadResult.Error) {
             throw "ZIP途中切断時にダウンロード失敗として検出されませんでした。"
         }
@@ -187,6 +189,12 @@ try {
         Write-Information -MessageData "[PASS] ZIP本体のHTTP応答途中切断をダウンロード失敗として検出"
         Write-Information -MessageData "[PASS] 不完全なZIPを検証・展開・Updater引き継ぎへ進めない"
         Write-Information -MessageData "[INFO] 部分ZIPはテスト終了時に一時フォルダーごと削除します。"
+    } elseif ($ExpectedPackageValidationFailure) {
+        if (-not $downloadResult -or $downloadResult.Success -or -not $downloadResult.Error) {
+            throw "署名不正の更新パッケージが拒否されませんでした。"
+        }
+        Write-Information -MessageData "[PASS] 電子署名が不正な更新パッケージをアプリ側で拒否"
+        Write-Information -MessageData "[INFO] Updaterは起動していません。アプリ本体・既存ファイルは変更していません。"
     } else {
         if (-not $downloadResult -or -not $downloadResult.Success) {
             $reason = if ($downloadResult -and $downloadResult.Error) { [string]$downloadResult.Error } else { "結果を取得できませんでした。" }
