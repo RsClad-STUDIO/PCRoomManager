@@ -231,7 +231,7 @@ try {
     Assert-SeatEdit "Right-click opens the seat context menu" ($null -ne $menu)
     $deleteMenuItem = $null
     foreach ($menuItem in $menu.Items) {
-        if ($menuItem -is [System.Windows.Forms.ToolStripMenuItem] -and $menuItem.Text -match "削除") {
+        if ($menuItem -is [System.Windows.Forms.ToolStripMenuItem] -and $menuItem.Name -eq "DeleteSeat") {
             $deleteMenuItem = $menuItem
             break
         }
