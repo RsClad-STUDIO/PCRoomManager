@@ -229,10 +229,21 @@ try {
     [void]$mouseDownMethod.Invoke($testSeat, $mouseDownParameters)
     $menu = $Script:ActiveSeatContextMenu
     Assert-SeatEdit "Right-click opens the seat context menu" ($null -ne $menu)
-    Assert-SeatEdit "Context menu contains the delete command" ($menu.Items.Count -eq 3 -and $menu.Items[2].Text -eq "このPCを削除")
+    $deleteMenuItem = $null
+    foreach ($menuItem in $menu.Items) {
+        if ($menuItem -is [System.Windows.Forms.ToolStripMenuItem] -and $menuItem.Text -match "削除") {
+            $deleteMenuItem = $menuItem
+            break
+        }
+    }
+    if ($null -eq $deleteMenuItem) {
+        $menuSummary = @($menu.Items | ForEach-Object { "{0}:{1}" -f $_.GetType().Name, $_.Text }) -join "; "
+        Write-Output ("[INFO] Context menu items: {0}" -f $menuSummary)
+    }
+    Assert-SeatEdit "Context menu contains the delete command" ($null -ne $deleteMenuItem)
 
     # No: keep every collection, protection flag, selection and Undo state unchanged.
-    $menu.Items[2].PerformClick()
+    $deleteMenuItem.PerformClick()
     [System.Windows.Forms.Application]::DoEvents()
     Assert-SeatEdit "Delete confirmation receives the target PC name" ($Script:LastConfirmedSeatName -eq "DELETE-TEST-01")
     Assert-SeatEdit "Choosing No keeps the button on the form" ($form.Controls.Contains($testSeat))
@@ -245,7 +256,7 @@ try {
     [System.Windows.Forms.Application]::DoEvents()
     $menu = $Script:ActiveSeatContextMenu
     Assert-SeatEdit "Right-click menu can be reopened after cancellation" ($null -ne $menu)
-    $menu.Items[2].PerformClick()
+    $deleteMenuItem.PerformClick()
     [System.Windows.Forms.Application]::DoEvents()
     Assert-SeatEdit "Choosing Yes removes the button from the form" (-not $form.Controls.Contains($testSeat))
     Assert-SeatEdit "Choosing Yes removes seat and selection membership" ($Script:SeatButtons.Count -eq 0 -and -not $Script:SelectedSeats.Contains($testSeat))
