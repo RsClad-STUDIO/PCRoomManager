@@ -3321,6 +3321,7 @@ function New-SeatButton {
 
         # 削除
         $deleteItem           = New-Object System.Windows.Forms.ToolStripMenuItem
+        $deleteItem.Name      = "DeleteSeat"
         $deleteItem.Text      = "このPCを削除"
         $deleteItem.ForeColor = [System.Drawing.Color]::Red
         $deleteItem.Add_Click({
