@@ -152,5 +152,38 @@ if ($sessionRegexMatch.Success) {
 Assert-Phase3 "実装のセッションID抽出パターンが通常・選択中セッション行に一致" $sessionRegexValid
 
 Write-Output ""
+
+Write-Output ""
+Write-Output "===== WOL / Shutdown / Restart / Message非破壊検証 ====="
+$otherActionChecks = @(
+    @{ Name = "WOL送信前に既存Ping状態を取得"; Pattern = '\$wolWasOnlineBeforeSend\s*=\s*Test-RemotePing.*?if \(\$Action -eq ''WOL''\)' },
+    @{ Name = "WOLのMAC区切り文字を正規化"; Pattern = '\$cleanMac\s*=\s*\$pc\.MAC\s*-replace\s*''[-:]''' },
+    @{ Name = "WOLのMAC形式を12桁16進数で検証"; Pattern = '\$cleanMac\.Length\s*-ne\s*12.*?\$cleanMac\s*-notmatch\s*''\^\[0-9A-Fa-f\]\{12\}\
+Write-Output "[INFO] 実ネットワーク、実PC操作、WinForms確認ダイアログ、実アプリ再起動は行っていません。"
+'' },
+    @{ Name = "WOLマジックパケット先頭にFFを6バイト設定"; Pattern = '\[byte\[\]\]\$packet\s*=\s*\(1\.\.6\s*\|\s*ForEach-Object\s*\{\s*0xFF\s*\}\)' },
+    @{ Name = "WOLマジックパケットにMACを16回追加"; Pattern = 'for \(\$i\s*=\s*0;\s*\$i\s*-lt\s*16;\s*\$i\+\+\)' },
+    @{ Name = "WOLはUDPブロードキャストのポート9を使用"; Pattern = '\$udp\.Connect\(\[System\.Net\.IPAddress\]::Broadcast,\s*9\)' },
+    @{ Name = "WOL送信後にUDPソケットをDispose"; Pattern = '\[void\]\$udp\.Send\(\$packet,\s*\$packet\.Length\).*?finally\s*\{\s*\$udp\.Dispose\(\)\s*\}' },
+    @{ Name = "送信前からOnlineのWOLはAlreadyOnlineに分類"; Pattern = 'if \(\$wolWasOnlineBeforeSend\).*?\$result\.ConfirmationStatus\s*=\s*''AlreadyOnline''' },
+    @{ Name = "WOL送信後のOnline確認は90秒"; Pattern = 'Wait-RemotePingState.*?-ExpectedOnline\s+\$true\s+-TimeoutMilliseconds\s+90000' },
+    @{ Name = "Shutdownはshutdown.exeの電源断引数を使用"; Pattern = '\$argList\s*=\s*''/s /m .*?/f /t 0 /c "Remote shutdown"''' },
+    @{ Name = "Shutdownコマンドのタイムアウトは60秒"; Pattern = 'shutdown\.exe.*?-TimeoutMilliseconds\s+60000' },
+    @{ Name = "Shutdown後のOffline確認は60秒"; Pattern = 'Wait-RemotePingState.*?-ExpectedOnline\s+\$false\s+-TimeoutMilliseconds\s+60000' },
+    @{ Name = "ShutdownのPing消失を電源断そのものと誤認しない"; Pattern = '電源断そのものの確認ではありません' },
+    @{ Name = "Restartはshutdown.exeの再起動引数を使用"; Pattern = '\$argList\s*=\s*''/r /m .*?/f /t 0 /c "Remote restart"''' },
+    @{ Name = "Restart後にOfflineを最大60秒確認"; Pattern = 'Wait-RemotePingState.*?-ExpectedOnline\s+\$false\s+-TimeoutMilliseconds\s+60000' },
+    @{ Name = "Restart後にOnline復帰を最大180秒確認"; Pattern = 'Wait-RemotePingState.*?-ExpectedOnline\s+\$true\s+-TimeoutMilliseconds\s+180000' },
+    @{ Name = "Message本文をWindows引数規則で引用"; Pattern = 'ConvertTo-WindowsQuotedArgument\s+-Value\s+\$MsgText' },
+    @{ Name = "Messageはmsg.exeで対象サーバーへ送信"; Pattern = '\$argList\s*=\s*''/server:\{0\} \* \{1\}''.*?\$msgExe\s*=\s*Join-Path.*?System32\\msg\.exe' },
+    @{ Name = "Messageコマンドのタイムアウトは60秒"; Pattern = 'msg\.exe.*?-TimeoutMilliseconds\s+60000' },
+    @{ Name = "WOL以外は事前Ping失敗時にSkipped"; Pattern = 'if \(\$Action -ne "WOL"\).*?if \(-not \$pingOk\).*?\$result\.Skipped\s*=\s*\$true' },
+    @{ Name = "状態確認は連続2回の応答を既定条件とする"; Pattern = 'ConsecutiveReplies\s*=\s*2' },
+    @{ Name = "Shutdown/Restartは未保存作業の消失を事前警告"; Pattern = 'if \(\$Action -eq "Shutdown" -or \$Action -eq "Restart"\).*?未保存の作業は失われる可能性があります' }
+)
+foreach ($check in $otherActionChecks) {
+    Assert-Phase3 $check.Name ([regex]::IsMatch($seatActionSource,$check.Pattern,[System.Text.RegularExpressions.RegexOptions]::Singleline))
+}
+
 Write-Output ("[PASS] Phase 3ロジックテスト {0} 項目" -f $script:TestCount)
 Write-Output "[INFO] 実ネットワーク、実PC操作、WinForms確認ダイアログ、実アプリ再起動は行っていません。"
