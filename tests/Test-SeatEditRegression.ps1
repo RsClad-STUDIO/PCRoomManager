@@ -29,6 +29,16 @@ function Write-Log {
     $null = $Level
 }
 
+function Get-SeatButtonText {
+    param([System.Windows.Forms.Button]$Button)
+    return [string]$Button.Tag.Name
+}
+
+function Get-SeatTooltip {
+    param([System.Windows.Forms.Button]$Button)
+    return [string]$Button.Tag.Name
+}
+
 function Get-AstFunction {
     param([System.Management.Automation.Language.Ast]$Ast, [string]$Name)
     $found = @($Ast.FindAll({
@@ -77,10 +87,14 @@ $dragEndText = Get-AstAssignmentScriptBlock -Ast $ast -VariableName "SeatDragEnd
 . ([scriptblock]::Create('$Script:SeatDragEnd = ' + $dragEndText))
 $undoText = (Get-AstFunction -Ast $ast -Name "Invoke-Undo").Extent.Text
 . ([scriptblock]::Create($undoText))
+$deleteText = (Get-AstFunction -Ast $ast -Name "Invoke-SeatDelete").Extent.Text
+. ([scriptblock]::Create($deleteText))
+$newSeatText = (Get-AstFunction -Ast $ast -Name "New-SeatButton").Extent.Text
+. ([scriptblock]::Create($newSeatText))
 
 # Initialize only the constants and state required by Invoke-Undo.
-$Script:CONST = @{ GRID_START_Y = 80 }
-$Script:COLOR = @{ EDIT_MODE = [System.Drawing.Color]::LightGray }
+$Script:CONST = @{ GRID_START_Y = 80; BTN_WIDTH = 100; BTN_HEIGHT = 60 }
+$Script:COLOR = @{ ONLINE = [System.Drawing.Color]::LightGreen; TEXT_NORMAL = [System.Drawing.Color]::Black; SELECTED = [System.Drawing.Color]::LightBlue; EDIT_MODE = [System.Drawing.Color]::LightGray }
 $Script:UndoStack = New-Object System.Collections.Stack
 $Script:SeatButtons = @()
 $Script:TeacherPCs = @()
@@ -159,17 +173,99 @@ try {
     Write-Output ""
     Write-Output "===== Delete operation safety checks (AST) ====="
     $newSeatFunction = (Get-AstFunction -Ast $ast -Name "New-SeatButton").Extent.Text
-    Assert-SeatEdit "Delete asks for Yes/No confirmation" ($newSeatFunction -match 'MessageBoxButtons\]::YesNo')
-    Assert-SeatEdit "Delete is cancelled unless Yes is selected" ($newSeatFunction -match 'DialogResult\]::Yes')
-    Assert-SeatEdit "Teacher and self-teacher flags are captured before deletion" ($newSeatFunction -match '(?s)\$wasTeacher\s*=.*TeacherPCs' -and $newSeatFunction -match '(?s)\$wasSelf\s*=.*SelfTeacherPCs')
-    Assert-SeatEdit "Deletion removes the seat from the collection and form" ($newSeatFunction -match '(?s)\$Script:SeatButtons\s*=.*Where-Object' -and $newSeatFunction -match '\$form\.Controls\.Remove\(\$btn\)')
-    Assert-SeatEdit "Deletion stores its state in the undo stack" ($newSeatFunction -match 'Action\s*=\s*["'']Delete["'']' -and $newSeatFunction -match 'WasTeacher\s*=\s*\$wasTeacher' -and $newSeatFunction -match 'WasSelf\s*=\s*\$wasSelf')
+    Assert-SeatEdit "Delete asks for Yes/No confirmation" ($deleteText -match 'MessageBoxButtons\]::YesNo')
+    Assert-SeatEdit "Delete is cancelled unless Yes is selected" ($deleteText -match 'DialogResult\]::Yes')
+    Assert-SeatEdit "Teacher and self-teacher flags are captured before deletion" ($deleteText -match '(?s)\$wasTeacher\s*=.*TeacherPCs' -and $deleteText -match '(?s)\$wasSelf\s*=.*SelfTeacherPCs')
+    Assert-SeatEdit "Deletion removes the seat from the collection and form" ($deleteText -match '(?s)\$Script:SeatButtons\s*=.*Where-Object' -and $deleteText -match '\$Form\.Controls\.Remove\(\$Button\)')
+    Assert-SeatEdit "Deletion stores its state in the undo stack" ($deleteText -match 'Action\s*=\s*["'']Delete["'']' -and $deleteText -match 'WasTeacher\s*=\s*\$wasTeacher' -and $deleteText -match 'WasSelf\s*=\s*\$wasSelf')
+    Assert-SeatEdit "Right-click handler invokes the shared deletion routine" ($newSeatText -match 'Invoke-SeatDelete' -and $newSeatText -match 'ContextMenuStrip')
 
+    Write-Output ""
+    Write-Output "===== Right-click menu and delete confirmation (automated UI) ====="
+    $Script:EditMode = $true
+    $Script:TeacherPCs = @("DELETE-TEST-01")
+    $Script:SelfTeacherPCs = @("DELETE-TEST-01")
+    $Script:SelectedSeats = New-Object System.Collections.Generic.List[System.Windows.Forms.Button]
+    $Script:UndoStack.Clear()
+    $Script:SeatButtons = @()
+    $Script:RightClickedBtn = $null
+    $Script:ActiveSeatContextMenu = $null
+    $Script:NextDeleteConfirmation = [System.Windows.Forms.DialogResult]::No
+    $Script:LastConfirmedSeatName = $null
+    $Script:SeatDeleteConfirmation = {
+        param([string]$SeatName)
+        $script:LastConfirmedSeatName = $SeatName
+        return $script:NextDeleteConfirmation
+    }
+    $Script:ToolTip = New-Object System.Windows.Forms.ToolTip
+    $form.StartPosition = "Manual"
+    $form.Location = New-Object System.Drawing.Point(-32000, -32000)
+    $form.ShowInTaskbar = $false
+    $form.Opacity = 0
+    $form.Show()
+    [System.Windows.Forms.Application]::DoEvents()
+
+    $testSeat = New-SeatButton -Pc @{ Name = "DELETE-TEST-01"; X = 10; Y = 10; IsTeacher = $true }
+    $form.Controls.Add($testSeat)
+    $Script:SeatButtons = @($testSeat)
+    $Script:SelectedSeats.Add($testSeat)
+    $mouseDownMethod = [System.Windows.Forms.Control].GetMethod(
+        "OnMouseDown",
+        [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic
+    )
+    if ($null -eq $mouseDownMethod) { throw "Could not locate Control.OnMouseDown for the UI regression test." }
+    $rightClickArgs = New-Object System.Windows.Forms.MouseEventArgs(
+        [System.Windows.Forms.MouseButtons]::Right, 1, 5, 5, 0
+    )
+
+    # A right-click outside edit mode must not open a menu.
+    $Script:EditMode = $false
+    [void]$mouseDownMethod.Invoke($testSeat, @($rightClickArgs))
+    Assert-SeatEdit "Right-click is ignored outside edit mode" ($null -eq $Script:ActiveSeatContextMenu)
+    $Script:EditMode = $true
+
+    # Trigger the real MouseDown handler and inspect the ContextMenuStrip it creates.
+    [void]$mouseDownMethod.Invoke($testSeat, @($rightClickArgs))
+    [System.Windows.Forms.Application]::DoEvents()
+    $menu = $Script:ActiveSeatContextMenu
+    Assert-SeatEdit "Right-click opens the seat context menu" ($null -ne $menu)
+    Assert-SeatEdit "Context menu contains the delete command" ($menu.Items.Count -eq 3 -and $menu.Items[2].Text -eq "このPCを削除")
+
+    # No: keep every collection, protection flag, selection and Undo state unchanged.
+    $menu.Items[2].PerformClick()
+    [System.Windows.Forms.Application]::DoEvents()
+    Assert-SeatEdit "Delete confirmation receives the target PC name" ($Script:LastConfirmedSeatName -eq "DELETE-TEST-01")
+    Assert-SeatEdit "Choosing No keeps the button on the form" ($form.Controls.Contains($testSeat))
+    Assert-SeatEdit "Choosing No keeps seat and selection membership" ($Script:SeatButtons.Count -eq 1 -and $Script:SeatButtons[0] -eq $testSeat -and $Script:SelectedSeats.Contains($testSeat))
+    Assert-SeatEdit "Choosing No preserves teacher protection and Undo state" (($Script:TeacherPCs -contains "DELETE-TEST-01") -and ($Script:SelfTeacherPCs -contains "DELETE-TEST-01") -and $Script:UndoStack.Count -eq 0)
+
+    # Yes: use the same real menu click handler, then run the actual Undo function.
+    $Script:NextDeleteConfirmation = [System.Windows.Forms.DialogResult]::Yes
+    [void]$mouseDownMethod.Invoke($testSeat, @($rightClickArgs))
+    [System.Windows.Forms.Application]::DoEvents()
+    $menu = $Script:ActiveSeatContextMenu
+    Assert-SeatEdit "Right-click menu can be reopened after cancellation" ($null -ne $menu)
+    $menu.Items[2].PerformClick()
+    [System.Windows.Forms.Application]::DoEvents()
+    Assert-SeatEdit "Choosing Yes removes the button from the form" (-not $form.Controls.Contains($testSeat))
+    Assert-SeatEdit "Choosing Yes removes seat and selection membership" ($Script:SeatButtons.Count -eq 0 -and -not $Script:SelectedSeats.Contains($testSeat))
+    Assert-SeatEdit "Choosing Yes removes both protection registrations" (-not ($Script:TeacherPCs -contains "DELETE-TEST-01") -and -not ($Script:SelfTeacherPCs -contains "DELETE-TEST-01"))
+    Assert-SeatEdit "Choosing Yes creates one Delete undo entry" ($Script:UndoStack.Count -eq 1 -and $Script:RightClickedBtn -eq $null)
+
+    Invoke-Undo
+    Assert-SeatEdit "Undo restores the deleted button and collection membership" ($form.Controls.Contains($testSeat) -and $Script:SeatButtons.Count -eq 1 -and $Script:SeatButtons[0] -eq $testSeat)
+    Assert-SeatEdit "Undo restores teacher and self-teacher protection" (($Script:TeacherPCs -contains "DELETE-TEST-01") -and ($Script:SelfTeacherPCs -contains "DELETE-TEST-01"))
+    Assert-SeatEdit "Undo restores IsTeacher and consumes the undo entry" ($testSeat.Tag.IsTeacher -eq $true -and $Script:UndoStack.Count -eq 0)
+
+    $Script:SeatDeleteConfirmation = $null
+    $Script:EditMode = $false
+    if ($null -ne $Script:ToolTip -and -not $Script:ToolTip.IsDisposed) { $Script:ToolTip.Dispose() }
     Write-Output ""
     Write-Output ("[PASS] Seat edit regression checks: {0}" -f $script:TestCount)
     Write-Output "[INFO] Uses temporary WinForms controls only. No application launch, settings writes, network requests, or remote PC operations."
 }
 finally {
+    if ($null -ne $Script:ActiveSeatContextMenu -and -not $Script:ActiveSeatContextMenu.IsDisposed) { $Script:ActiveSeatContextMenu.Dispose() }
     if ($null -ne $form -and -not $form.IsDisposed) { $form.Dispose() }
     $Script:UndoStack.Clear()
 }
