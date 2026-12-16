@@ -185,5 +185,84 @@ foreach ($check in $otherActionChecks) {
     Assert-Phase3 $check.Name ([regex]::IsMatch($seatActionSource,$check.Pattern,[System.Text.RegularExpressions.RegexOptions]::Singleline))
 }
 
+
+Write-Output ""
+Write-Output "===== 30秒応答なし・遅延完了の非破壊検証 ====="
+$appSourceText = Get-Content -LiteralPath $appPath -Raw -Encoding UTF8
+Assert-Phase3 "終了待機タイマーは30秒" ([regex]::IsMatch($appSourceText,'\$Script:CloseWaitTimer\.Interval\s*=\s*30000'))
+Assert-Phase3 "タイムアウト時に処理コンテキストをDetached化" ([regex]::IsMatch($appSourceText,'\$timedOutContext\.Detached\s*=\s*\$true'))
+Assert-Phase3 "タイムアウト時に結果不明PCを記録" ([regex]::IsMatch($appSourceText,'Add-UnknownActionRecord\s+-Context\s+\$timedOutContext'))
+Assert-Phase3 "タイムアウト時に画面側の実行状態を解除" ([regex]::IsMatch($appSourceText,'\$Script:ActiveActionContext\s*=\s*\$null[\s\S]{0,120}Reset-ActionState'))
+Assert-Phase3 "切り離し後の遅延完了は通常完了コールバックを呼ばない" ([regex]::IsMatch($appSourceText,'if \(\$capturedContext\.Detached\)\s*\{\s*Resolve-UnknownActionContext[\s\S]*?return\s*\}'))
+
+$functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Add-UnknownActionRecord"))
+. $functionScript
+$functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Resolve-UnknownActionContext"))
+. $functionScript
+$functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Reset-ActionState"))
+. $functionScript
+$functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Start-AsyncAction"))
+. $functionScript
+
+$script:UnknownActionTargets = New-Object System.Collections.ArrayList
+$contextA = [pscustomobject]@{
+    Id = "context-a"; Action = "Shutdown"; Detached = $true
+    Targets = @([pscustomobject]@{ Name = "PC-01" })
+}
+$contextB = [pscustomobject]@{
+    Id = "context-b"; Action = "Message"; Detached = $false
+    Targets = @([pscustomobject]@{ Name = "PC-02" })
+}
+Add-UnknownActionRecord -Context $contextA
+Add-UnknownActionRecord -Context $contextA
+Assert-Phase3 "同一コンテキスト・同一PCの結果不明記録を重複登録しない" ($script:UnknownActionTargets.Count -eq 1)
+Add-UnknownActionRecord -Context $contextB
+Assert-Phase3 "別コンテキストの結果不明記録は独立して保持" ($script:UnknownActionTargets.Count -eq 2)
+Resolve-UnknownActionContext -Context $contextA -Result $null
+Assert-Phase3 "遅延結果オブジェクト未取得時は結果不明記録を維持" ($script:UnknownActionTargets.Count -eq 2)
+$lateResult = [pscustomobject]@{ Unknown = @("PC-01 : delayed result unavailable") }
+Resolve-UnknownActionContext -Context $contextA -Result $lateResult
+$contextBRecord = @($script:UnknownActionTargets | Where-Object { $_.ContextId -eq "context-b" })
+$contextARecord = @($script:UnknownActionTargets | Where-Object { $_.ContextId -eq "context-a" })
+Assert-Phase3 "遅延完了時に対象コンテキストの古い記録だけを置換" ($contextBRecord.Count -eq 1 -and $contextARecord.Count -eq 1)
+Assert-Phase3 "遅延完了後も結果不明の対象PCを正確に保持" ($contextARecord[0].Name -eq "PC-01" -and $contextARecord[0].Reason -eq "PC-01 : delayed result unavailable")
+
+# Start-AsyncWorkをテストダブルに置き換え、実Runspace・Timer・ネットワークは起動しない。
+function Start-AsyncWork {
+    param(
+        [string]$TagName,
+        [scriptblock]$WorkScript,
+        [object]$WorkArgs,
+        [scriptblock]$OnComplete,
+        [scriptblock]$OnError
+    )
+    $script:CapturedAsyncComplete = $OnComplete
+    $script:CapturedAsyncError = $OnError
+}
+function Enter-ActivePingMode {}
+function Set-ConnectionStatus {}
+$script:pingTimer = $null
+$script:ActionRunning = $true
+$script:ActiveActionContext = [pscustomobject]@{ Id = "new-context" }
+$script:NormalCallbackCalled = $false
+Start-AsyncAction -WorkScript {} -WorkArgs $null -OnComplete { $script:NormalCallbackCalled = $true } -Context $contextA
+& $script:CapturedAsyncComplete ([pscustomobject]@{ Unknown = @() })
+Assert-Phase3 "切り離し済みジョブの遅延完了で通常コールバックを実行しない" (-not $script:NormalCallbackCalled)
+Assert-Phase3 "古いジョブの遅延完了で新しい操作コンテキストを解除しない" ($script:ActiveActionContext.Id -eq "new-context")
+Assert-Phase3 "古いジョブの遅延完了で新しい操作の実行状態を解除しない" ($script:ActionRunning)
+
+$normalContext = [pscustomobject]@{
+    Id = "normal-context"; Action = "Message"; Detached = $false
+    Targets = @([pscustomobject]@{ Name = "PC-03" })
+}
+$script:ActiveActionContext = $normalContext
+$script:ActionRunning = $true
+$script:NormalCallbackCalled = $false
+Start-AsyncAction -WorkScript {} -WorkArgs $null -OnComplete { $script:NormalCallbackCalled = $true } -Context $normalContext
+& $script:CapturedAsyncComplete ([pscustomobject]@{ Unknown = @() })
+Assert-Phase3 "通常完了時は結果コールバックを実行" $script:NormalCallbackCalled
+Assert-Phase3 "現在のジョブ完了時は操作コンテキストを解除" ($null -eq $script:ActiveActionContext)
+Assert-Phase3 "現在のジョブ完了時はActionRunningを解除" (-not $script:ActionRunning)
+
 Write-Output ("[PASS] Phase 3ロジックテスト {0} 項目" -f $script:TestCount)
 Write-Output "[INFO] 実ネットワーク、実PC操作、WinForms確認ダイアログ、実アプリ再起動は行っていません。"
