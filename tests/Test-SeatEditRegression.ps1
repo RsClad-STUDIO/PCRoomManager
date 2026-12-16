@@ -213,18 +213,20 @@ try {
         [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic
     )
     if ($null -eq $mouseDownMethod) { throw "Could not locate Control.OnMouseDown for the UI regression test." }
-    $rightClickArgs = New-Object System.Windows.Forms.MouseEventArgs(
+    $rightClickArgs = [System.Windows.Forms.MouseEventArgs]::new(
         [System.Windows.Forms.MouseButtons]::Right, 1, 5, 5, 0
     )
+    $mouseDownParameters = [object[]]::new(1)
+    $mouseDownParameters[0] = $rightClickArgs
 
     # A right-click outside edit mode must not open a menu.
     $Script:EditMode = $false
-    [void]$mouseDownMethod.Invoke($testSeat, @($rightClickArgs))
+    [void]$mouseDownMethod.Invoke($testSeat, $mouseDownParameters)
     Assert-SeatEdit "Right-click is ignored outside edit mode" ($null -eq $Script:ActiveSeatContextMenu)
     $Script:EditMode = $true
 
     # Trigger the real MouseDown handler and inspect the ContextMenuStrip it creates.
-    [void]$mouseDownMethod.Invoke($testSeat, @($rightClickArgs))
+    [void]$mouseDownMethod.Invoke($testSeat, $mouseDownParameters)
     $menu = $Script:ActiveSeatContextMenu
     Assert-SeatEdit "Right-click opens the seat context menu" ($null -ne $menu)
     Assert-SeatEdit "Context menu contains the delete command" ($menu.Items.Count -eq 3 -and $menu.Items[2].Text -eq "このPCを削除")
@@ -239,7 +241,7 @@ try {
 
     # Yes: use the same real menu click handler, then run the actual Undo function.
     $Script:NextDeleteConfirmation = [System.Windows.Forms.DialogResult]::Yes
-    [void]$mouseDownMethod.Invoke($testSeat, @($rightClickArgs))
+    [void]$mouseDownMethod.Invoke($testSeat, $mouseDownParameters)
     [System.Windows.Forms.Application]::DoEvents()
     $menu = $Script:ActiveSeatContextMenu
     Assert-SeatEdit "Right-click menu can be reopened after cancellation" ($null -ne $menu)
