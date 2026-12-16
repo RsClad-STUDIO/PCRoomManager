@@ -203,6 +203,10 @@ $functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Res
 . $functionScript
 $functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Start-AsyncAction"))
 . $functionScript
+$script:ActionRunning = $true
+Reset-ActionState
+Assert-Phase3 "Reset-ActionStateはActionRunningをfalseへ戻す" (-not $script:ActionRunning)
+. $functionScript
 
 $script:UnknownActionTargets = New-Object System.Collections.ArrayList
 $contextA = [pscustomobject]@{
