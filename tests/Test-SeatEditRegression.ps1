@@ -137,7 +137,7 @@ try {
     Assert-SeatEdit "削除UndoでSeatButtonsへ復元される" ($Script:SeatButtons.Count -eq 1 -and $Script:SeatButtons[0] -eq $deletedButton)
     Assert-SeatEdit "削除Undoで先生用PC登録が復元される" ($Script:TeacherPCs -contains "TEACHER-01")
     Assert-SeatEdit "削除UndoでIsTeacher表示状態が復元される" ($deletedButton.Tag.IsTeacher -eq $true)
-    Assert-SeatEdit "削除Undoでドラッグイベントが再登録される" ($deletedButton.GetType().GetEvent("MouseDown") -ne $null)
+    Assert-SeatEdit "削除Undoでドラッグイベント登録処理が含まれる" ($undoText -match "Add_MouseDown" -and $undoText -match "Add_MouseMove" -and $undoText -match "Add_MouseUp")
 
     Write-Output ""
     Write-Output "===== 削除操作の安全条件（AST確認） ====="
