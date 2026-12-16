@@ -23,6 +23,8 @@ function Assert-SeatEdit {
     Write-Output "[PASS] $Name"
 }
 
+function Write-Log { param([string]$Message, [string]$Level = "INFO") $null = $Message; $null = $Level }
+
 function Get-AstFunction {
     param([System.Management.Automation.Language.Ast]$Ast, [string]$Name)
     $matches = @($Ast.FindAll({
