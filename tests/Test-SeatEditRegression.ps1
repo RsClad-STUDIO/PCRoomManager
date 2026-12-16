@@ -23,6 +23,8 @@ function Assert-SeatEdit {
     Write-Output "[PASS] $Name"
 }
 
+function Get-NetIPAddress { return @() }
+
 function Write-Log {
     param([string]$Message, [string]$Level = "INFO")
     $null = $Message
@@ -91,11 +93,17 @@ $deleteText = (Get-AstFunction -Ast $ast -Name "Invoke-SeatDelete").Extent.Text
 . ([scriptblock]::Create($deleteText))
 $saveLayoutText = (Get-AstFunction -Ast $ast -Name "Save-PcListLayout").Extent.Text
 . ([scriptblock]::Create($saveLayoutText))
+$importPcListText = (Get-AstFunction -Ast $ast -Name "Import-PcList").Extent.Text
+. ([scriptblock]::Create($importPcListText))
+$importConfigText = (Get-AstFunction -Ast $ast -Name "Import-Config").Extent.Text
+. ([scriptblock]::Create($importConfigText))
+$convertJsonArrayText = (Get-AstFunction -Ast $ast -Name "ConvertFrom-JsonArray").Extent.Text
+. ([scriptblock]::Create($convertJsonArrayText))
 $newSeatText = (Get-AstFunction -Ast $ast -Name "New-SeatButton").Extent.Text
 . ([scriptblock]::Create($newSeatText))
 
 # Initialize only the constants and state required by Invoke-Undo.
-$Script:CONST = @{ GRID_START_Y = 80; BTN_WIDTH = 100; BTN_HEIGHT = 60 }
+$Script:CONST = @{ GRID_START_Y = 80; GRID_START_X = 20; GRID_COLS = 8; BTN_WIDTH = 100; BTN_HEIGHT = 60; SPACE_X = 18; SPACE_Y = 18; WINDOW_WIDTH = 1024; WINDOW_HEIGHT = 768 }
 $Script:COLOR = @{ ONLINE = [System.Drawing.Color]::LightGreen; TEXT_NORMAL = [System.Drawing.Color]::Black; SELECTED = [System.Drawing.Color]::LightBlue; EDIT_MODE = [System.Drawing.Color]::LightGray }
 $Script:UndoStack = New-Object System.Collections.Stack
 $Script:SeatButtons = @()
@@ -309,6 +317,26 @@ try {
         Assert-SeatEdit "Layout save preserves existing ProtectEnabled setting" ($savedConfig.ProtectEnabled -eq $false)
         Assert-SeatEdit "Layout save updates teacher registrations and form size" (@($savedConfig.TeacherPCs).Count -eq 1 -and $savedConfig.TeacherPCs[0] -eq "LAYOUT-TEACHER" -and $savedConfig.WindowWidth -eq 800 -and $savedConfig.WindowHeight -eq 600)
         Assert-SeatEdit "Layout save leaves no temporary files behind" (@(Get-ChildItem -LiteralPath $layoutTestRoot -Filter "*.tmp" -File).Count -eq 0)
+
+        # Reload both files through the same import functions used at application startup.
+        $originalComputerName = $env:COMPUTERNAME
+        try {
+            $env:COMPUTERNAME = "PCRoomManager-ISOLATED-TEST"
+            $Script:SelfTeacherPCs = @()
+            $Script:TeacherPCs = @()
+            $Script:ProtectEnabled = $true
+            $Script:WindowWidth = $Script:CONST.WINDOW_WIDTH
+            $Script:WindowHeight = $Script:CONST.WINDOW_HEIGHT
+            Import-Config
+            $reloadedSeats = Import-PcList
+            Assert-SeatEdit "Reload restores the saved PC identity and network fields" ($reloadedSeats.Count -eq 1 -and $reloadedSeats[0].Name -eq "LAYOUT-TEST-01" -and $reloadedSeats[0].IP -eq "192.0.2.10" -and $reloadedSeats[0].MAC -eq "00-11-22-33-44-55")
+            Assert-SeatEdit "Reload restores the saved seat coordinates" ($reloadedSeats[0].X -eq 235 -and $reloadedSeats[0].Y -eq 175)
+            Assert-SeatEdit "Reload restores protection and teacher registration" ($Script:ProtectEnabled -eq $false -and $Script:TeacherPCs.Count -eq 1 -and $Script:TeacherPCs[0] -eq "LAYOUT-TEACHER")
+            Assert-SeatEdit "Reload restores the saved window dimensions" ($Script:WindowWidth -eq 800 -and $Script:WindowHeight -eq 600)
+        }
+        finally {
+            $env:COMPUTERNAME = $originalComputerName
+        }
     }
     finally {
         if ($null -ne $layoutSeat -and -not $layoutSeat.IsDisposed) {
