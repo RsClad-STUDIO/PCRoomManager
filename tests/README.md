@@ -189,7 +189,17 @@ docker compose -f .\tests\mock-release\compose.yaml up --build
 
 Windows PowerShell 5.1で実行してください。実ネットワークへのPing/Get-NetNeighbor、リモートPC操作、実アプリの置換・再起動は行いません。Get-NetNeighbor自体のOS依存動作とWinForms確認ダイアログは別途実機確認の対象です。
 
-## 6. 現時点で自動化していない確認
+## 6. 座席編集・Undo回帰テスト
+
+ドラッグ移動、移動Undo、削除Undoによる座席・先生用PC保護情報の復元を、実アプリを起動せずWinFormsコントロールで検証します。削除確認・削除処理の安全条件はアプリ本体のASTを検査します。
+
+~~~powershell
+.\tests\Test-SeatEditRegression.ps1
+~~~
+
+Windows PowerShell 5.1の対話デスクトップ環境で実行してください。テストは一時フォーム内のコントロールのみを操作し、実際のPC一覧・設定ファイル・ネットワーク・リモートPCには触れません。
+
+## 7. 現時点で自動化していない確認
 
 以下はGUI自動化または更新統合テストの次段階で確認します。
 
@@ -203,7 +213,7 @@ Windows PowerShell 5.1で実行してください。実ネットワークへのP
 
 これらは未検証のまま完了扱いにしません。最後の実機テストで確認します。
 
-## 7. 注意事項
+## 8. 注意事項
 
 - このテスト環境はローカルPC上での検証用です。Dockerの8080番ポートを外部公開しないでください。
 - テスト用ZIPはBuild-Release.ps1で作成します。GitHub Releaseへの公開は不要です。
