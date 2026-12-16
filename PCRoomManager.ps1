@@ -3326,7 +3326,8 @@ function New-SeatButton {
         $deleteItem.Add_Click({
             $btn = $Script:RightClickedBtn
             if ($null -eq $btn) { return }
-            [void](Invoke-SeatDelete -Button $btn -Form $form -ConfirmAction $Script:SeatDeleteConfirmation)
+            $confirmAction = Get-Variable -Name SeatDeleteConfirmation -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+            [void](Invoke-SeatDelete -Button $btn -Form $form -ConfirmAction $confirmAction)
         })
         [void]$menu.Items.Add($deleteItem)
 
