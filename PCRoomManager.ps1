@@ -3194,6 +3194,52 @@ function Set-ConnectionStatus {
     $Script:StatusLabel.Text = "オンライン：$($online)台 / 応答なし：$($unavailable)台 / 未確認：$($unknown)台 | 最終確認：$checkedAt"
 }
 
+function Invoke-SeatDelete {
+    param(
+        [System.Windows.Forms.Button]$Button,
+        [System.Windows.Forms.Form]$Form,
+        [scriptblock]$ConfirmAction
+    )
+
+    if ($null -eq $Button -or $null -eq $Form) { return $false }
+    $name = [string]$Button.Tag.Name
+    if ([string]::IsNullOrWhiteSpace($name)) { return $false }
+
+    if ($null -eq $ConfirmAction) {
+        $ConfirmAction = {
+            param([string]$SeatName)
+            [System.Windows.Forms.MessageBox]::Show(
+                "「$SeatName」を削除しますか？`nこの操作は編集モード終了時に保存されます。",
+                "PC削除の確認",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+        }
+    }
+
+    $answer = & $ConfirmAction $name
+    if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return $false }
+
+    if ($Script:SelectedSeats.Contains($Button)) {
+        [void]$Script:SelectedSeats.Remove($Button)
+    }
+    # WasTeacher / WasSelfは保護リストを除去する前に評価する。
+    $wasTeacher = ($Script:TeacherPCs -contains $name)
+    $wasSelf = ($Script:SelfTeacherPCs -contains $name)
+    $Script:TeacherPCs = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
+    $Script:SelfTeacherPCs = @($Script:SelfTeacherPCs | Where-Object { $_ -ne $name })
+    $Script:SeatButtons = @($Script:SeatButtons | Where-Object { $_ -ne $Button })
+    $Form.Controls.Remove($Button)
+    # DisposeせずUndoスタックに積む(編集モード終了時にDispose)
+    $Script:UndoStack.Push([PSCustomObject]@{
+        Action      = 'Delete'
+        Button      = $Button
+        WasTeacher  = $wasTeacher
+        WasSelf     = $wasSelf
+    })
+    $Script:RightClickedBtn = $null
+    Write-Log "PCを削除: $name"
+    return $true
+}
 # =====================================================================
 # 座席ボタン生成(追加・削除でも再利用できるよう関数化)
 # =====================================================================
@@ -3239,6 +3285,7 @@ function New-SeatButton {
         $Script:RightClickedBtn = $eventSource
 
         $menu = New-Object System.Windows.Forms.ContextMenuStrip
+        $Script:ActiveSeatContextMenu = $menu
 
         # 先生用PC設定 / 解除
         $isTeacher        = ($Script:TeacherPCs -contains $eventSource.Tag.Name) -or ($Script:SelfTeacherPCs -contains $eventSource.Tag.Name)
@@ -3277,41 +3324,16 @@ function New-SeatButton {
         $deleteItem.Text      = "このPCを削除"
         $deleteItem.ForeColor = [System.Drawing.Color]::Red
         $deleteItem.Add_Click({
-            $btn  = $Script:RightClickedBtn
+            $btn = $Script:RightClickedBtn
             if ($null -eq $btn) { return }
-            $name = [string]$btn.Tag.Name
-            $ans  = [System.Windows.Forms.MessageBox]::Show(
-                "「$name」を削除しますか？`nこの操作は編集モード終了時に保存されます。",
-                "PC削除の確認",
-                [System.Windows.Forms.MessageBoxButtons]::YesNo,
-                [System.Windows.Forms.MessageBoxIcon]::Warning)
-            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-
-            if ($Script:SelectedSeats.Contains($btn)) {
-                [void]$Script:SelectedSeats.Remove($btn)
-            }
-            # WasTeacherはTeacherPCs除去前に評価する
-            $wasTeacher = ($Script:TeacherPCs -contains $name)
-            $wasSelf = ($Script:SelfTeacherPCs -contains $name)
-            $Script:TeacherPCs = @($Script:TeacherPCs | Where-Object { $_ -ne $name })
-            $Script:SelfTeacherPCs = @($Script:SelfTeacherPCs | Where-Object { $_ -ne $name })
-            $Script:SeatButtons = @($Script:SeatButtons | Where-Object { $_ -ne $btn })
-            $form.Controls.Remove($btn)
-            # Dispose せずUndoスタックに積む(編集モード終了時にDispose)
-            $Script:UndoStack.Push([PSCustomObject]@{
-                Action      = 'Delete'
-                Button      = $btn
-                WasTeacher  = $wasTeacher
-                WasSelf     = $wasSelf
-            })
-            $Script:RightClickedBtn = $null
-            Write-Log "PCを削除: $name"
+            [void](Invoke-SeatDelete -Button $btn -Form $form -ConfirmAction $Script:SeatDeleteConfirmation)
         })
         [void]$menu.Items.Add($deleteItem)
 
         $menu.Add_Closed({
             param($menuSender, $menuEventArgs)
             $null = $menuEventArgs
+            if ($Script:ActiveSeatContextMenu -eq $menuSender) { $Script:ActiveSeatContextMenu = $null }
 
             # Closedイベントの処理中にDisposeすると、WinForms側が
             # イベント終了処理で破棄済みContextMenuStripへアクセスする場合がある。
