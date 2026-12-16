@@ -89,6 +89,8 @@ $undoText = (Get-AstFunction -Ast $ast -Name "Invoke-Undo").Extent.Text
 . ([scriptblock]::Create($undoText))
 $deleteText = (Get-AstFunction -Ast $ast -Name "Invoke-SeatDelete").Extent.Text
 . ([scriptblock]::Create($deleteText))
+$saveLayoutText = (Get-AstFunction -Ast $ast -Name "Save-PcListLayout").Extent.Text
+. ([scriptblock]::Create($saveLayoutText))
 $newSeatText = (Get-AstFunction -Ast $ast -Name "New-SeatButton").Extent.Text
 . ([scriptblock]::Create($newSeatText))
 
@@ -268,12 +270,62 @@ try {
     Assert-SeatEdit "Undo restores teacher and self-teacher protection" (($Script:TeacherPCs -contains "DELETE-TEST-01") -and ($Script:SelfTeacherPCs -contains "DELETE-TEST-01"))
     Assert-SeatEdit "Undo restores IsTeacher and consumes the undo entry" ($testSeat.Tag.IsTeacher -eq $true -and $Script:UndoStack.Count -eq 0)
 
+    Write-Output ""
+    Write-Output "===== Seat layout persistence (isolated files) ====="
+    $layoutTestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("PCRoomManager-SeatLayout-" + [guid]::NewGuid().ToString("N"))
+    [void](New-Item -ItemType Directory -Path $layoutTestRoot)
+    try {
+        $Script:PcListPath = Join-Path $layoutTestRoot "pc_list.json"
+        $Script:ConfigPath = Join-Path $layoutTestRoot "config.json"
+        $Script:WindowWidth = 800
+        $Script:WindowHeight = 600
+        $Script:TeacherPCs = @("LAYOUT-TEACHER")
+        $Script:SeatButtons = @()
+        $layoutSeat = New-SeatButton -Pc @{
+            Name = "LAYOUT-TEST-01"
+            IP = "192.0.2.10"
+            MAC = "00-11-22-33-44-55"
+            X = 235
+            Y = 175
+            IsTeacher = $false
+        }
+        $layoutSeat.Location = New-Object System.Drawing.Point(235, 175)
+        $form.Controls.Add($layoutSeat)
+        $Script:SeatButtons = @($layoutSeat)
+        [System.IO.File]::WriteAllText(
+            $Script:ConfigPath,
+            '{"ProtectEnabled":false,"TeacherPCs":["OLD-TEACHER"],"WindowWidth":640,"WindowHeight":480}',
+            (New-Object System.Text.UTF8Encoding($true))
+        )
+
+        $layoutSaveResult = Save-PcListLayout
+        Assert-SeatEdit "Layout save reports complete success" ($layoutSaveResult.Status -eq "Success" -and $layoutSaveResult.PcListSaved -and $layoutSaveResult.ConfigSaved)
+
+        $savedPcList = @(ConvertFrom-Json -InputObject (Get-Content -LiteralPath $Script:PcListPath -Raw -Encoding UTF8))
+        Assert-SeatEdit "Saved layout preserves PC identity and network fields" ($savedPcList.Count -eq 1 -and $savedPcList[0].Name -eq "LAYOUT-TEST-01" -and $savedPcList[0].IP -eq "192.0.2.10" -and $savedPcList[0].MAC -eq "00-11-22-33-44-55")
+        Assert-SeatEdit "Saved layout persists current X/Y coordinates" ($savedPcList[0].X -eq 235 -and $savedPcList[0].Y -eq 175)
+
+        $savedConfig = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $Script:ConfigPath -Raw -Encoding UTF8)
+        Assert-SeatEdit "Layout save preserves existing ProtectEnabled setting" ($savedConfig.ProtectEnabled -eq $false)
+        Assert-SeatEdit "Layout save updates teacher registrations and form size" (@($savedConfig.TeacherPCs).Count -eq 1 -and $savedConfig.TeacherPCs[0] -eq "LAYOUT-TEACHER" -and $savedConfig.WindowWidth -eq 800 -and $savedConfig.WindowHeight -eq 600)
+        Assert-SeatEdit "Layout save leaves no temporary files behind" (@(Get-ChildItem -LiteralPath $layoutTestRoot -Filter "*.tmp" -File).Count -eq 0)
+    }
+    finally {
+        if ($null -ne $layoutSeat -and -not $layoutSeat.IsDisposed) {
+            $form.Controls.Remove($layoutSeat)
+            $layoutSeat.Dispose()
+        }
+        if (Test-Path -LiteralPath $layoutTestRoot) {
+            Remove-Item -LiteralPath $layoutTestRoot -Recurse -Force
+        }
+    }
+
     $Script:SeatDeleteConfirmation = $null
     $Script:EditMode = $false
     if ($null -ne $Script:ToolTip -and -not $Script:ToolTip.IsDisposed) { $Script:ToolTip.Dispose() }
     Write-Output ""
     Write-Output ("[PASS] Seat edit regression checks: {0}" -f $script:TestCount)
-    Write-Output "[INFO] Uses temporary WinForms controls only. No application launch, settings writes, network requests, or remote PC operations."
+    Write-Output "[INFO] Uses temporary WinForms controls and isolated temporary files only. No application data, network requests, or remote PC operations."
 }
 finally {
     if ($null -ne $Script:ActiveSeatContextMenu -and -not $Script:ActiveSeatContextMenu.IsDisposed) { $Script:ActiveSeatContextMenu.Dispose() }
