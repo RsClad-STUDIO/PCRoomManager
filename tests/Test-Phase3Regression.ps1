@@ -156,7 +156,7 @@ Write-Output ""
 Write-Output ""
 Write-Output "===== WOL / Shutdown / Restart / Message非破壊検証 ====="
 $otherActionChecks = @(
-    @{ Name = "WOL送信前に既存Ping状態を取得"; Pattern = '\$wolWasOnlineBeforeSend\s*=\s*Test-RemotePing.*?if \(\$Action -eq ''WOL''\)' },
+    @{ Name = "WOL送信前に既存Ping状態を取得"; Pattern = 'if \(\$Action -eq ''WOL''\).*?\$wolWasOnlineBeforeSend\s*=\s*Test-RemotePing' },
     @{ Name = "WOLのMAC区切り文字を正規化"; Pattern = '\$cleanMac\s*=\s*\$pc\.MAC\s*-replace\s*''[-:]''' },
     @{ Name = "WOLのMAC形式を12桁16進数で検証"; Pattern = '\$cleanMac\.Length\s*-ne\s*12.*?\$cleanMac\s*-notmatch\s*''\^\[0-9A-Fa-f\]\{12\}\
 Write-Output "[INFO] 実ネットワーク、実PC操作、WinForms確認ダイアログ、実アプリ再起動は行っていません。"
