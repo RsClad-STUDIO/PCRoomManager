@@ -111,6 +111,46 @@ try {
 finally {
     if (Test-Path -LiteralPath $testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }
+
+Write-Output ""
+Write-Output "===== SignOut処理の非破壊検証 ====="
+$seatActionSource = Get-SourceFunction -Ast $ast -Name "Invoke-SeatAction"
+$signOutChecks = @(
+    @{ Name = "SignOutが正式な操作種別として定義される"; Pattern = '\[ValidateSet\([^)]*"SignOut"[^)]*\)\]' },
+    @{ Name = "SignOutは共通の実行確認対象"; Pattern = 'SignOut\s*=\s*"サインアウト"' },
+    @{ Name = "前回結果不明時の高リスク操作にSignOutを含む"; Pattern = '\$highRiskActions\s*=\s*@\([^)]*"SignOut"' },
+    @{ Name = "先生用PC保護の対象にSignOutを含む"; Pattern = '\$protectedActions\s*=\s*@\([^)]*"SignOut"' },
+    @{ Name = "SignOut専用警告で未保存作業の消失を明示"; Pattern = '保存されていない作業は失われます' },
+    @{ Name = "保護確認と専用警告は処理開始前に実施"; Pattern = '(?s)\$protectedActions.*?サインアウト確認.*?\$targets\s*=' },
+    @{ Name = "実行前に対象PC情報をスナップショット化"; Pattern = '\$targets\s*=\s*@\(\$Script:SelectedSeats' },
+    @{ Name = "セッション照会はquery.exeを使用"; Pattern = 'query\.exe' },
+    @{ Name = "初回セッション照会に30秒のタイムアウトを設定"; Pattern = 'session /server:\$\(\$pc\.IP\).*?-TimeoutMilliseconds\s+30000' },
+    @{ Name = "セッションID 0をログオフ対象から除外"; Pattern = "Where-Object \{ \`$_ -and \`$_ -ne '0' \}" },
+    @{ Name = "セッションIDを重複排除して処理"; Pattern = 'Sort-Object -Unique' },
+    @{ Name = "対象セッションなしをSkippedとして扱う"; Pattern = '\$result\.Skipped\s*=\s*\$true' },
+    @{ Name = "ログオフはlogoff.exeを使用"; Pattern = 'logoff\.exe' },
+    @{ Name = "ログオフ1件あたり最大30秒"; Pattern = '\[Math\]::Min\(30000,\s*\$remainingMilliseconds\)' },
+    @{ Name = "SignOut全体に120秒の上限"; Pattern = '120000\s*-\s*\[int\]\$signOutTimer\.ElapsedMilliseconds' },
+    @{ Name = "実行後確認は最大3回"; Pattern = 'for \(\$attempt = 1; \$attempt -le 3; \$attempt\+\+\)' },
+    @{ Name = "実行後のセッション照会は10秒タイムアウト"; Pattern = 'session /server:\$\(\$pc\.IP\).*?-TimeoutMilliseconds\s+10000' },
+    @{ Name = "再確認の間隔は2秒"; Pattern = 'Start-Sleep -Milliseconds 2000' },
+    @{ Name = "対象セッション消失をConfirmedとする"; Pattern = "\$result\.ConfirmationStatus\s*=\s*'Confirmed'" },
+    @{ Name = "照会失敗・残存セッションをUnconfirmedとする"; Pattern = "\$result\.ConfirmationStatus\s*=\s*'Unconfirmed'" },
+    @{ Name = "タイムアウト時は結果不明として記録"; Pattern = '\$result\.Unknown\s*=\s*\$true' }
+)
+foreach ($check in $signOutChecks) {
+    Assert-Phase3 $check.Name ([regex]::IsMatch($seatActionSource,$check.Pattern))
+}
+
+$sessionRegexMatch = [regex]::Match($seatActionSource,"(?m)-match\s+'(\^\\s\*>?\\S\+\\s\+\.\*\\s\+\\\(\\d\+\\\)\\s\+\\S\+\\s\*\$)'")
+$sessionRegexValid = $false
+if ($sessionRegexMatch.Success) {
+    $sessionPattern = $sessionRegexMatch.Groups[1].Value
+    $sessionRegexValid = [regex]::IsMatch("console                  user                 12  Active","$sessionPattern") -and
+        [regex]::IsMatch(">rdp-tcp#4           user                 23  Active","$sessionPattern")
+}
+Assert-Phase3 "実装のセッションID抽出パターンが通常・選択中セッション行に一致" $sessionRegexValid
+
 Write-Output ""
 Write-Output ("[PASS] Phase 3ロジックテスト {0} 項目" -f $script:TestCount)
 Write-Output "[INFO] 実ネットワーク、実PC操作、WinForms確認ダイアログ、実アプリ再起動は行っていません。"
