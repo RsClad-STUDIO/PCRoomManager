@@ -125,7 +125,7 @@ $signOutChecks = @(
     @{ Name = "実行前に対象PC情報をスナップショット化"; Pattern = '\$targets\s*=\s*@\(\$Script:SelectedSeats' },
     @{ Name = "セッション照会はquery.exeを使用"; Pattern = 'query\.exe' },
     @{ Name = "初回セッション照会に30秒のタイムアウトを設定"; Pattern = 'session /server:\$\(\$pc\.IP\).*?-TimeoutMilliseconds\s+30000' },
-    @{ Name = "セッションID 0をログオフ対象から除外"; Pattern = "Where-Object \{ \`$_ -and \`$_ -ne '0' \}" },
+    @{ Name = "セッションID 0をログオフ対象から除外"; Pattern = 'Where-Object \{ \$_ -and \$_ -ne ''0'' \}' },
     @{ Name = "セッションIDを重複排除して処理"; Pattern = 'Sort-Object -Unique' },
     @{ Name = "対象セッションなしをSkippedとして扱う"; Pattern = '\$result\.Skipped\s*=\s*\$true' },
     @{ Name = "ログオフはlogoff.exeを使用"; Pattern = 'logoff\.exe' },
@@ -142,7 +142,7 @@ foreach ($check in $signOutChecks) {
     Assert-Phase3 $check.Name ([regex]::IsMatch($seatActionSource,$check.Pattern))
 }
 
-$sessionRegexMatch = [regex]::Match($seatActionSource,"(?m)-match\s+'(\^\\s\*>?\\S\+\\s\+\.\*\\s\+\\\(\\d\+\\\)\\s\+\\S\+\\s\*\$)'")
+$sessionRegexMatch = [regex]::Match($seatActionSource,"(?m)-match\s+'([^']+)'")
 $sessionRegexValid = $false
 if ($sessionRegexMatch.Success) {
     $sessionPattern = $sessionRegexMatch.Groups[1].Value
