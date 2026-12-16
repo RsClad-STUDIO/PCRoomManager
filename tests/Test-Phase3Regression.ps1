@@ -134,8 +134,8 @@ $signOutChecks = @(
     @{ Name = "実行後確認は最大3回"; Pattern = 'for \(\$attempt = 1; \$attempt -le 3; \$attempt\+\+\)' },
     @{ Name = "実行後のセッション照会は10秒タイムアウト"; Pattern = 'session /server:\$\(\$pc\.IP\).*?-TimeoutMilliseconds\s+10000' },
     @{ Name = "再確認の間隔は2秒"; Pattern = 'Start-Sleep -Milliseconds 2000' },
-    @{ Name = "対象セッション消失をConfirmedとする"; Pattern = "\$result\.ConfirmationStatus\s*=\s*'Confirmed'" },
-    @{ Name = "照会失敗・残存セッションをUnconfirmedとする"; Pattern = "\$result\.ConfirmationStatus\s*=\s*'Unconfirmed'" },
+    @{ Name = "対象セッション消失をConfirmedとする"; Pattern = '\$result\.ConfirmationStatus\s*=\s*''Confirmed''' },
+    @{ Name = "照会失敗・残存セッションをUnconfirmedとする"; Pattern = '\$result\.ConfirmationStatus\s*=\s*''Unconfirmed''' },
     @{ Name = "タイムアウト時は結果不明として記録"; Pattern = '\$result\.Unknown\s*=\s*\$true' }
 )
 foreach ($check in $signOutChecks) {
