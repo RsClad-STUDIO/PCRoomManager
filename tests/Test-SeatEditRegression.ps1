@@ -43,12 +43,23 @@ function Get-AstAssignmentScriptBlock {
     param([System.Management.Automation.Language.Ast]$Ast, [string]$VariableName)
     $found = @($Ast.FindAll({
         param($node)
-        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-            $node.Left.Extent.Text -match ('(?i)(?:\$Script:)?{0}$' -f [regex]::Escape($VariableName)) -and
-            $node.Right -is [System.Management.Automation.Language.ScriptBlockExpressionAst]
+        if ($node -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) {
+            return $false
+        }
+
+        # The script-block expression may be nested inside PipelineAst and
+        # CommandExpressionAst nodes, so inspect its ancestors for the assignment.
+        $assignment = $node.Parent
+        while ($null -ne $assignment -and
+            $assignment -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
+            $assignment = $assignment.Parent
+        }
+
+        if ($null -eq $assignment) { return $false }
+        return $assignment.Left.Extent.Text -match ('(?i)(?:\$Script:)?{0}$' -f [regex]::Escape($VariableName))
     }, $true))
     if ($found.Count -ne 1) { throw "Script block '$VariableName' definition count is $($found.Count)." }
-    return $found[0].Right.ScriptBlock.Extent.Text
+    return $found[0].ScriptBlock.Extent.Text
 }
 
 $script:TestCount = 0
