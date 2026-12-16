@@ -172,7 +172,6 @@ try {
 
     Write-Output ""
     Write-Output "===== Delete operation safety checks (AST) ====="
-    $newSeatFunction = (Get-AstFunction -Ast $ast -Name "New-SeatButton").Extent.Text
     Assert-SeatEdit "Delete asks for Yes/No confirmation" ($deleteText -match 'MessageBoxButtons\]::YesNo')
     Assert-SeatEdit "Delete is cancelled unless Yes is selected" ($deleteText -match 'DialogResult\]::Yes')
     Assert-SeatEdit "Teacher and self-teacher flags are captured before deletion" ($deleteText -match '(?s)\$wasTeacher\s*=.*TeacherPCs' -and $deleteText -match '(?s)\$wasSelf\s*=.*SelfTeacherPCs')
@@ -226,7 +225,6 @@ try {
 
     # Trigger the real MouseDown handler and inspect the ContextMenuStrip it creates.
     [void]$mouseDownMethod.Invoke($testSeat, @($rightClickArgs))
-    [System.Windows.Forms.Application]::DoEvents()
     $menu = $Script:ActiveSeatContextMenu
     Assert-SeatEdit "Right-click opens the seat context menu" ($null -ne $menu)
     Assert-SeatEdit "Context menu contains the delete command" ($menu.Items.Count -eq 3 -and $menu.Items[2].Text -eq "このPCを削除")
@@ -266,6 +264,7 @@ try {
 }
 finally {
     if ($null -ne $Script:ActiveSeatContextMenu -and -not $Script:ActiveSeatContextMenu.IsDisposed) { $Script:ActiveSeatContextMenu.Dispose() }
+    if ($null -ne $Script:ToolTip -and -not $Script:ToolTip.IsDisposed) { $Script:ToolTip.Dispose() }
     if ($null -ne $form -and -not $form.IsDisposed) { $form.Dispose() }
     $Script:UndoStack.Clear()
 }
