@@ -117,10 +117,16 @@ try {
         [System.Windows.Forms.MouseButtons]::Left, 1, 35, 25, 0
     )
     & $Script:SeatDragStart $button $startArgs
-    & $Script:SeatDragMove $button $moveArgs
-    & $Script:SeatDragEnd $button $endArgs
+    Assert-SeatEdit "Drag start captures the selected button" ($null -ne $Script:DragButton -and $Script:DragButton -eq $button)
+    Assert-SeatEdit "Drag start captures the pointer offset" ($Script:DragOffset.X -eq 5 -and $Script:DragOffset.Y -eq 5)
 
-    Assert-SeatEdit "Drag updates the button coordinates" ($button.Left -eq 50 -and $button.Top -eq 130)
+    & $Script:SeatDragMove $button $moveArgs
+    $dragDiagnostic = "button=({0},{1}); tag=({2},{3}); dragButtonMatches={4}; formSize=({5},{6})" -f $button.Left, $button.Top, $button.Tag.X, $button.Tag.Y, ($Script:DragButton -eq $button), $form.ClientSize.Width, $form.ClientSize.Height
+    Write-Output ("[INFO] Drag move result: " + $dragDiagnostic)
+    Assert-SeatEdit "Drag updates the button coordinates ($dragDiagnostic)" ($button.Left -eq 50 -and $button.Top -eq 130)
+    Assert-SeatEdit "Drag synchronizes Tag coordinates" ($button.Tag.X -eq 50 -and $button.Tag.Y -eq 130)
+
+    & $Script:SeatDragEnd $button $endArgs
     Assert-SeatEdit "Drag synchronizes Tag coordinates" ($button.Tag.X -eq 50 -and $button.Tag.Y -eq 130)
     Assert-SeatEdit "Drag records one undo entry" ($Script:UndoStack.Count -eq 1)
 
