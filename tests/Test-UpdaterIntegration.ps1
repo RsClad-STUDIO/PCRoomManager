@@ -169,6 +169,8 @@ function Invoke-UpdaterScenario {
     $updaterLogPath = Join-Path (Join-Path $scenarioRoot "Logs") "PCRoomManager.log"
     $updaterLogExists = Test-Path -LiteralPath $updaterLogPath -PathType Leaf
     $updaterLogText = if ($updaterLogExists) { [IO.File]::ReadAllText($updaterLogPath) } else { "" }
+    $updaterStdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
+    $successNotificationAbsent = -not $updaterStdout.Contains("UPDATER_SUCCESS:")
     if ($ExpectNewApp) {
         $newStarted = Wait-ForFile -Path $NewMarkerPath -TimeoutSeconds 8
         if ($newStarted) {
@@ -179,8 +181,9 @@ function Invoke-UpdaterScenario {
         $newHashOnDisk = (Get-FileHash -LiteralPath $targetScript -Algorithm SHA256).Hash
         $expectedHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
         $successLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update completed successfully.")
-        $success = ($newHashOnDisk -eq $expectedHash) -and $newStarted -and $successLogVerified
-        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); NewStarted=$newStarted; TargetHashMatch=$($newHashOnDisk -eq $expectedHash); PersistentLog=$successLogVerified"
+        $successNotificationVerified = $updaterStdout.Contains("UPDATER_SUCCESS: 9.9.9")
+        $success = ($newHashOnDisk -eq $expectedHash) -and $newStarted -and $successLogVerified -and $successNotificationVerified
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); NewStarted=$newStarted; TargetHashMatch=$($newHashOnDisk -eq $expectedHash); PersistentLog=$successLogVerified; SuccessNotification=$successNotificationVerified"
         if (-not $success) {
             if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
             if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
@@ -195,8 +198,8 @@ function Invoke-UpdaterScenario {
             if ([int]::TryParse($rawPid,[ref]$oldPid)) { [void]$script:StartedAppIds.Add($oldPid) }
         }
         $rollbackLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update failed:") -and $updaterLogText.Contains("Previous version restored and restart requested.")
-        $rollbackSuccess = ($oldRestored -and $oldStarted -and $rollbackLogVerified)
-        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldRestored=$oldRestored; OldStarted=$oldStarted; PersistentLog=$rollbackLogVerified"
+        $rollbackSuccess = ($oldRestored -and $oldStarted -and $rollbackLogVerified -and $successNotificationAbsent)
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldRestored=$oldRestored; OldStarted=$oldStarted; PersistentLog=$rollbackLogVerified; SuccessNotificationAbsent=$successNotificationAbsent"
         if (-not $rollbackSuccess) {
             if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
             if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
@@ -206,8 +209,8 @@ function Invoke-UpdaterScenario {
         $oldUnchanged = ($actualText -ceq $oldAppText)
         $backupAbsent = -not (Test-Path -LiteralPath "$targetScript.previous")
         $prevalidationLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update failed:") -and $updaterLogText.Contains("Update stopped before application replacement")
-        $prevalidationSuccess = ($oldUnchanged -and $backupAbsent -and $prevalidationLogVerified)
-        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldUnchanged=$oldUnchanged; BackupAbsent=$backupAbsent; PersistentLog=$prevalidationLogVerified"
+        $prevalidationSuccess = ($oldUnchanged -and $backupAbsent -and $prevalidationLogVerified -and $successNotificationAbsent)
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldUnchanged=$oldUnchanged; BackupAbsent=$backupAbsent; PersistentLog=$prevalidationLogVerified; SuccessNotificationAbsent=$successNotificationAbsent"
         if (-not $prevalidationSuccess) {
             if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
             if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
