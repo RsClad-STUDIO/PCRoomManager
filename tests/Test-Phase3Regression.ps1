@@ -158,7 +158,125 @@ Write-Output "===== WOL / Shutdown / Restart / Message非破壊検証 ====="
 $otherActionChecks = @(
     @{ Name = "WOL送信前に既存Ping状態を取得"; Pattern = 'if \(\$Action -eq ''WOL''\).*?\$wolWasOnlineBeforeSend\s*=\s*Test-RemotePing' },
     @{ Name = "WOLのMAC区切り文字を正規化"; Pattern = ([regex]::Escape('$cleanMac') + '\s*=\s*' + [regex]::Escape('$pc.MAC') + '\s*-replace\s*' + [regex]::Escape("'[-:]', ''")) },
-    @{ Name = "WOLのMAC形式を12桁16進数で検証"; Pattern = "\`$cleanMac\.Length\s*-ne\s*12.*?\`$cleanMac\s*-notmatch\s*'\^\[0-9A-Fa-f\]\{12\}\$'" },
+    @{ Name = "WOLのMAC形式を12桁16進数で検証"; Pattern = ([regex]::Escape('$cleanMac.Length') + '\s*-ne\s*12.*?' + [regex]::Escape('$cleanMac') + '\s*-notmatch\s*' + [regex]::Escape("'^[0-9A-Fa-f]{12}
+    @{ Name = "WOLマジックパケット先頭にFFを6バイト設定"; Pattern = '\[byte\[\]\]\$packet\s*=\s*\(1\.\.6\s*\|\s*ForEach-Object\s*\{\s*0xFF\s*\}\)' },
+    @{ Name = "WOLマジックパケットにMACを16回追加"; Pattern = 'for \(\$i\s*=\s*0;\s*\$i\s*-lt\s*16;\s*\$i\+\+\)' },
+    @{ Name = "WOLはUDPブロードキャストのポート9を使用"; Pattern = '\$udp\.Connect\(\[System\.Net\.IPAddress\]::Broadcast,\s*9\)' },
+    @{ Name = "WOL送信後にUDPソケットをDispose"; Pattern = '\[void\]\$udp\.Send\(\$packet,\s*\$packet\.Length\).*?finally\s*\{\s*\$udp\.Dispose\(\)\s*\}' },
+    @{ Name = "送信前からOnlineのWOLはAlreadyOnlineに分類"; Pattern = 'if \(\$wolWasOnlineBeforeSend\).*?\$result\.ConfirmationStatus\s*=\s*''AlreadyOnline''' },
+    @{ Name = "WOL送信後のOnline確認は90秒"; Pattern = 'Wait-RemotePingState.*?-ExpectedOnline\s+\$true\s+-TimeoutMilliseconds\s+90000' },
+    @{ Name = "Shutdownはshutdown.exeの電源断引数を使用"; Pattern = '\$argList\s*=\s*''/s /m .*?/f /t 0 /c "Remote shutdown"''' },
+    @{ Name = "Shutdownコマンドのタイムアウトは60秒"; Pattern = 'shutdown\.exe.*?-TimeoutMilliseconds\s+60000' },
+    @{ Name = "Shutdown後のOffline確認は60秒"; Pattern = 'Wait-RemotePingState.*?-ExpectedOnline\s+\$false\s+-TimeoutMilliseconds\s+60000' },
+    @{ Name = "ShutdownのPing消失を電源断そのものと誤認しない"; Pattern = '電源断そのものの確認ではありません' },
+    @{ Name = "Restartはshutdown.exeの再起動引数を使用"; Pattern = '\$argList\s*=\s*''/r /m .*?/f /t 0 /c "Remote restart"''' },
+    @{ Name = "Restart後にOfflineを最大60秒確認"; Pattern = 'Wait-RemotePingState.*?-ExpectedOnline\s+\$false\s+-TimeoutMilliseconds\s+60000' },
+    @{ Name = "Restart後にOnline復帰を最大180秒確認"; Pattern = 'Wait-RemotePingState.*?-ExpectedOnline\s+\$true\s+-TimeoutMilliseconds\s+180000' },
+    @{ Name = "Message本文をWindows引数規則で引用"; Pattern = 'ConvertTo-WindowsQuotedArgument\s+-Value\s+\$MsgText' },
+    @{ Name = "Messageはmsg.exeで対象サーバーへ送信"; Pattern = '\$argList\s*=\s*''/server:\{0\} \* \{1\}''.*?\$msgExe\s*=\s*Join-Path.*?System32\\msg\.exe' },
+    @{ Name = "Messageコマンドのタイムアウトは60秒"; Pattern = 'msg\.exe.*?-TimeoutMilliseconds\s+60000' },
+    @{ Name = "WOL以外は事前Ping失敗時にSkipped"; Pattern = 'if \(\$Action -ne "WOL"\).*?if \(-not \$pingOk\).*?\$result\.Skipped\s*=\s*\$true' },
+    @{ Name = "状態確認は連続2回の応答を既定条件とする"; Pattern = 'ConsecutiveReplies\s*=\s*2' },
+    @{ Name = "Shutdown/Restartは未保存作業の消失を事前警告"; Pattern = 'if \(\$Action -eq "Shutdown" -or \$Action -eq "Restart"\).*?未保存の作業は失われる可能性があります' }
+)
+foreach ($check in $otherActionChecks) {
+    Assert-Phase3 $check.Name ([regex]::IsMatch($seatActionSource,$check.Pattern,[System.Text.RegularExpressions.RegexOptions]::Singleline))
+}
+
+
+Write-Output ""
+Write-Output "===== 30秒応答なし・遅延完了の非破壊検証 ====="
+$appSourceText = Get-Content -LiteralPath $appPath -Raw -Encoding UTF8
+Assert-Phase3 "終了待機タイマーは30秒" ([regex]::IsMatch($appSourceText,'\$Script:CloseWaitTimer\.Interval\s*=\s*30000'))
+Assert-Phase3 "タイムアウト時に処理コンテキストをDetached化" ([regex]::IsMatch($appSourceText,'\$timedOutContext\.Detached\s*=\s*\$true'))
+Assert-Phase3 "タイムアウト時に結果不明PCを記録" ([regex]::IsMatch($appSourceText,'Add-UnknownActionRecord\s+-Context\s+\$timedOutContext'))
+Assert-Phase3 "タイムアウト時に画面側の実行状態を解除" ([regex]::IsMatch($appSourceText,'\$Script:ActiveActionContext\s*=\s*\$null[\s\S]{0,120}Reset-ActionState'))
+Assert-Phase3 "切り離し後の遅延完了は通常完了コールバックを呼ばない" ([regex]::IsMatch($appSourceText,'if \(\$capturedContext\.Detached\)\s*\{\s*Resolve-UnknownActionContext[\s\S]*?return\s*\}'))
+
+$functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Add-UnknownActionRecord"))
+. $functionScript
+$functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Resolve-UnknownActionContext"))
+. $functionScript
+$functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Reset-ActionState"))
+. $functionScript
+$functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Start-AsyncAction"))
+. $functionScript
+$script:ActionRunning = $true
+Reset-ActionState
+Assert-Phase3 "Reset-ActionStateはActionRunningをfalseへ戻す" (-not $script:ActionRunning)
+. $functionScript
+
+$script:UnknownActionTargets = New-Object System.Collections.ArrayList
+$contextA = [pscustomobject]@{
+    Id = "context-a"; Action = "Shutdown"; Detached = $true
+    Targets = @([pscustomobject]@{ Name = "PC-01" })
+}
+$contextB = [pscustomobject]@{
+    Id = "context-b"; Action = "Message"; Detached = $false
+    Targets = @([pscustomobject]@{ Name = "PC-02" })
+}
+Add-UnknownActionRecord -Context $contextA
+Add-UnknownActionRecord -Context $contextA
+Assert-Phase3 "同一コンテキスト・同一PCの結果不明記録を重複登録しない" ($script:UnknownActionTargets.Count -eq 1)
+Add-UnknownActionRecord -Context $contextB
+Assert-Phase3 "別コンテキストの結果不明記録は独立して保持" ($script:UnknownActionTargets.Count -eq 2)
+Resolve-UnknownActionContext -Context $contextA -Result $null
+Assert-Phase3 "遅延結果オブジェクト未取得時は結果不明記録を維持" ($script:UnknownActionTargets.Count -eq 2)
+$lateResult = [pscustomobject]@{ Unknown = @("PC-01 : delayed result unavailable") }
+Resolve-UnknownActionContext -Context $contextA -Result $lateResult
+$contextBRecord = @($script:UnknownActionTargets | Where-Object { $_.ContextId -eq "context-b" })
+$contextARecord = @($script:UnknownActionTargets | Where-Object { $_.ContextId -eq "context-a" })
+Assert-Phase3 "遅延完了時に対象コンテキストの古い記録だけを置換" ($contextBRecord.Count -eq 1 -and $contextARecord.Count -eq 1)
+Assert-Phase3 "遅延完了後も結果不明の対象PCを正確に保持" ($contextARecord[0].Name -eq "PC-01" -and $contextARecord[0].Reason -eq "PC-01 : delayed result unavailable")
+
+# Start-AsyncWorkをテストダブルに置き換え、実Runspace・Timer・ネットワークは起動しない。
+function Start-AsyncWork {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='実Runspaceを起動しないテスト用スタブです。')]
+    param(
+        [string]$TagName,
+        [scriptblock]$WorkScript,
+        [object]$WorkArgs,
+        [scriptblock]$OnComplete,
+        [scriptblock]$OnError
+    )
+    # 呼び出し側との引数互換性を維持するテスト用スタブのため、未使用引数を明示的に受け取る。
+    $null = $TagName
+    $null = $WorkScript
+    $null = $WorkArgs
+    $script:CapturedAsyncComplete = $OnComplete
+    $script:CapturedAsyncError = $OnError
+}
+function Enter-ActivePingMode {}
+function Set-ConnectionStatus {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='実Runspaceを起動しないテスト用スタブです。')]
+    param()
+}
+$script:pingTimer = $null
+$script:ActionRunning = $true
+$script:ActiveActionContext = [pscustomobject]@{ Id = "new-context" }
+$script:NormalCallbackCalled = $false
+Start-AsyncAction -WorkScript {} -WorkArgs $null -OnComplete { $script:NormalCallbackCalled = $true } -Context $contextA
+& $script:CapturedAsyncComplete ([pscustomobject]@{ Unknown = @() })
+Assert-Phase3 "切り離し済みジョブの遅延完了で通常コールバックを実行しない" (-not $script:NormalCallbackCalled)
+Assert-Phase3 "古いジョブの遅延完了で新しい操作コンテキストを解除しない" ($script:ActiveActionContext.Id -eq "new-context")
+Assert-Phase3 "古いジョブの遅延完了で新しい操作の実行状態を解除しない" ($script:ActionRunning)
+
+$normalContext = [pscustomobject]@{
+    Id = "normal-context"; Action = "Message"; Detached = $false
+    Targets = @([pscustomobject]@{ Name = "PC-03" })
+}
+$script:ActiveActionContext = $normalContext
+$script:ActionRunning = $true
+$script:NormalCallbackCalled = $false
+Start-AsyncAction -WorkScript {} -WorkArgs $null -OnComplete { $script:NormalCallbackCalled = $true } -Context $normalContext
+& $script:CapturedAsyncComplete ([pscustomobject]@{ Unknown = @() })
+Assert-Phase3 "通常完了時は結果コールバックを実行" $script:NormalCallbackCalled
+Assert-Phase3 "現在のジョブ完了時は操作コンテキストを解除" ($null -eq $script:ActiveActionContext)
+Assert-Phase3 "現在のジョブ完了時はActionRunningを解除" (-not $script:ActionRunning)
+
+Write-Output ("[PASS] Phase 3ロジックテスト {0} 項目" -f $script:TestCount)
+Write-Output "[INFO] 実ネットワーク、実PC操作、WinForms確認ダイアログ、実アプリ再起動は行っていません。"
+")) },
     @{ Name = "WOLマジックパケット先頭にFFを6バイト設定"; Pattern = '\[byte\[\]\]\$packet\s*=\s*\(1\.\.6\s*\|\s*ForEach-Object\s*\{\s*0xFF\s*\}\)' },
     @{ Name = "WOLマジックパケットにMACを16回追加"; Pattern = 'for \(\$i\s*=\s*0;\s*\$i\s*-lt\s*16;\s*\$i\+\+\)' },
     @{ Name = "WOLはUDPブロードキャストのポート9を使用"; Pattern = '\$udp\.Connect\(\[System\.Net\.IPAddress\]::Broadcast,\s*9\)' },
