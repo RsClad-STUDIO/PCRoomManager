@@ -1076,6 +1076,18 @@ function Set-SeatOnlineState {
 # =====================================================================
 # 高頻度 Ping モード切替
 # =====================================================================
+function Get-PingInterval {
+    param(
+        [Parameter(Mandatory=$true)][datetime]$Now,
+        [Parameter(Mandatory=$true)][datetime]$ActiveModeEnd,
+        [Parameter(Mandatory=$true)][int]$ActiveInterval,
+        [Parameter(Mandatory=$true)][int]$NormalInterval
+    )
+
+    if ($Now -lt $ActiveModeEnd) { return $ActiveInterval }
+    return $NormalInterval
+}
+
 function Enter-ActivePingMode {
     $Script:ActiveModeEnd = [datetime]::Now.AddMilliseconds($Script:CONST.PING_ACTIVE_DURATION)
     Write-Log "高頻度Pingモード開始 (終了: $($Script:ActiveModeEnd.ToString('HH:mm:ss')))"
@@ -3385,14 +3397,12 @@ $pingTimer.Interval = $Script:CONST.PING_INTERVAL_NORMAL
 $pingTimer.Add_Tick({
     try {
         $now = [datetime]::Now
-        if ($now -lt $Script:ActiveModeEnd) {
-            if ($pingTimer.Interval -ne $Script:CONST.PING_INTERVAL_ACTIVE) {
-                $pingTimer.Interval = $Script:CONST.PING_INTERVAL_ACTIVE
+        $nextInterval = Get-PingInterval -Now $now -ActiveModeEnd $Script:ActiveModeEnd -ActiveInterval $Script:CONST.PING_INTERVAL_ACTIVE -NormalInterval $Script:CONST.PING_INTERVAL_NORMAL
+        if ($pingTimer.Interval -ne $nextInterval) {
+            $pingTimer.Interval = $nextInterval
+            if ($nextInterval -eq $Script:CONST.PING_INTERVAL_ACTIVE) {
                 Write-Log "高頻度Pingモードへ切替 (更新間隔: 5秒)"
-            }
-        } else {
-            if ($pingTimer.Interval -ne $Script:CONST.PING_INTERVAL_NORMAL) {
-                $pingTimer.Interval = $Script:CONST.PING_INTERVAL_NORMAL
+            } else {
                 Write-Log "通常Pingモードへ復帰 (更新間隔: 30秒)"
             }
         }
