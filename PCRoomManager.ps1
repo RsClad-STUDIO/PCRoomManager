@@ -1106,6 +1106,7 @@ function Send-WOLPacket {
 # =====================================================================
 # Runspace ベースの汎用非同期アクション起動
 # =====================================================================
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
 function Start-AsyncWork {
     <#
     .SYNOPSIS
@@ -1127,7 +1128,6 @@ function Start-AsyncWork {
     .PARAMETER TagName
         ログ出力時に処理を識別するための任意ラベル(例: "PCInfo", "ProcessList")。
     #>
-    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部Runspace実行ヘルパーです。ShouldProcessの確認はUI側の操作開始処理で行うため、ここでは適用しません。')]
     param(
         [scriptblock]$WorkScript,
         [object]$WorkArgs,
@@ -3168,8 +3168,8 @@ function Set-StatusMessage {
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
 function Set-ConnectionStatus {
-    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。PowerShellコマンドレットとして公開せず、操作確認はUI側の呼び出し元で行うため、ShouldProcessは適用しません。')]
     param()
     # 操作中・編集モード中の表示を、Ping完了通知で上書きしない。
     if ($Script:ActionRunning -or $Script:EditMode -or $Script:AppClosing) { return }
