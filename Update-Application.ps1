@@ -74,6 +74,32 @@ function Show-UpdateFailure {
     }
 }
 
+function Show-UpdateSuccess {
+    param(
+        [Parameter(Mandatory=$true)][string]$Version,
+        [switch]$NonInteractive
+    )
+
+    if ($NonInteractive) {
+        Write-Output ("UPDATER_SUCCESS: " + $Version)
+        return
+    }
+
+    $message = "更新が正常に完了しました。" + [Environment]::NewLine + [Environment]::NewLine +
+        ("バージョン: {0}" -f $Version)
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show(
+            $message,
+            "PCRoomManager 更新完了",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    } catch {
+        # 通知表示の失敗で更新成功をロールバック扱いにしない。
+        Write-Warning ("更新完了ダイアログを表示できませんでした: " + $_.Exception.Message)
+    }
+}
+
 try {
     # ArchivePathはアプリ側が作成した専用一時フォルダー内にある場合だけ後始末する。
     $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
@@ -223,6 +249,7 @@ try {
     }
 
     Write-UpdaterLog -Message ("Update completed successfully. NewProcessId={0}" -f $newProcess.Id)
+    Show-UpdateSuccess -Version $ExpectedVersion -NonInteractive:$NonInteractive
     Write-Output "PCRoomManager $ExpectedVersion updated successfully."
 } catch {
     $failure = $_.Exception.Message
