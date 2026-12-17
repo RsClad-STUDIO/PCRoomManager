@@ -34,6 +34,8 @@ $functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Sav
 . $functionScript
 $functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Resolve-PingDetectionResult"))
 . $functionScript
+$functionScript = [scriptblock]::Create((Get-SourceFunction -Ast $ast -Name "Get-PingInterval"))
+. $functionScript
 
 Write-Output "===== 先生用PC保護判定 ====="
 Assert-Phase3 "ProtectEnabled=true + TeacherPCs対象は保護" (Test-IsProtectedPc -PcName "TEACHER-01" -ProtectEnabled $true -TeacherPCs @("TEACHER-01"))
@@ -57,6 +59,11 @@ $zeroResult = Resolve-PingDetectionResult -PingSucceeded $false -TimedOut $false
 Assert-Phase3 "ゼロMACはARP到達判定に使用しない" ((-not $zeroResult.Online) -and $zeroResult.Detection -eq "None")
 $timeoutResult = Resolve-PingDetectionResult -PingSucceeded $false -TimedOut $true -Neighbors @($reachable)
 Assert-Phase3 "Ping timeout時はARP情報より未確認を優先" ((-not $timeoutResult.Online) -and $timeoutResult.Detection -eq "Timeout")
+
+$activeEnd = [datetime]::new(2026, 12, 17, 12, 0, 0)
+Assert-Phase3 "高頻度Ping終了直前は5秒間隔" ((Get-PingInterval -Now $activeEnd.AddTicks(-1) -ActiveModeEnd $activeEnd -ActiveInterval 5000 -NormalInterval 30000) -eq 5000)
+Assert-Phase3 "高頻度Ping終了時刻ちょうどで30秒間隔へ復帰" ((Get-PingInterval -Now $activeEnd -ActiveModeEnd $activeEnd -ActiveInterval 5000 -NormalInterval 30000) -eq 30000)
+Assert-Phase3 "高頻度Ping終了後は30秒間隔" ((Get-PingInterval -Now $activeEnd.AddTicks(1) -ActiveModeEnd $activeEnd -ActiveInterval 5000 -NormalInterval 30000) -eq 30000)
 
 Write-Output ""
 Write-Output "===== 座席レイアウト保存・再読込 ====="
