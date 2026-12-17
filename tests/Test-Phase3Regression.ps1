@@ -158,7 +158,7 @@ Write-Output "===== WOL / Shutdown / Restart / Message非破壊検証 ====="
 $otherActionChecks = @(
     @{ Name = "WOL送信前に既存Ping状態を取得"; Pattern = 'if \(\$Action -eq ''WOL''\).*?\$wolWasOnlineBeforeSend\s*=\s*Test-RemotePing' },
     @{ Name = "WOLのMAC区切り文字を正規化"; Pattern = ([regex]::Escape('$cleanMac') + '\s*=\s*' + [regex]::Escape('$pc.MAC') + '\s*-replace\s*' + [regex]::Escape("'[-:]', ''")) },
-    @{ Name = "WOLのMAC形式を12桁16進数で検証"; Pattern = ([regex]::Escape('$cleanMac.Length') + '\s*-ne\s*12.*?' + [regex]::Escape('$cleanMac') + '\s*-notmatch\s*' + [regex]::Escape("'^[0-9A-Fa-f]{12}
+    @{ Name = "WOLのMAC形式を12桁16進数で検証"; Pattern = ([regex]::Escape('$cleanMac.Length') + '\s*-ne\s*12.*?' + [regex]::Escape('$cleanMac') + '\s*-notmatch\s*' + [regex]::Escape("'^[0-9A-Fa-f]{12}$'")) },
     @{ Name = "WOLマジックパケット先頭にFFを6バイト設定"; Pattern = '\[byte\[\]\]\$packet\s*=\s*\(1\.\.6\s*\|\s*ForEach-Object\s*\{\s*0xFF\s*\}\)' },
     @{ Name = "WOLマジックパケットにMACを16回追加"; Pattern = 'for \(\$i\s*=\s*0;\s*\$i\s*-lt\s*16;\s*\$i\+\+\)' },
     @{ Name = "WOLはUDPブロードキャストのポート9を使用"; Pattern = '\$udp\.Connect\(\[System\.Net\.IPAddress\]::Broadcast,\s*9\)' },
