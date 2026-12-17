@@ -230,6 +230,7 @@ Assert-Phase3 "遅延完了時に対象コンテキストの古い記録だけ�
 Assert-Phase3 "遅延完了後も結果不明の対象PCを正確に保持" ($contextARecord[0].Name -eq "PC-01" -and $contextARecord[0].Reason -eq "PC-01 : delayed result unavailable")
 
 # Start-AsyncWorkをテストダブルに置き換え、実Runspace・Timer・ネットワークは起動しない。
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='実Runspaceを起動しないテスト用スタブです。')]
 function Start-AsyncWork {
     param(
         [string]$TagName,
@@ -238,10 +239,15 @@ function Start-AsyncWork {
         [scriptblock]$OnComplete,
         [scriptblock]$OnError
     )
+    # 呼び出し側との引数互換性を維持するテスト用スタブのため、未使用引数を明示的に受け取る。
+    $null = $TagName
+    $null = $WorkScript
+    $null = $WorkArgs
     $script:CapturedAsyncComplete = $OnComplete
     $script:CapturedAsyncError = $OnError
 }
 function Enter-ActivePingMode {}
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='実Runspaceを起動しないテスト用スタブです。')]
 function Set-ConnectionStatus {}
 $script:pingTimer = $null
 $script:ActionRunning = $true
