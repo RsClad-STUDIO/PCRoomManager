@@ -1230,6 +1230,9 @@ function Start-AsyncAction {
     $capturedCallback = $OnComplete
     $capturedPingTmr = $pingTimer
     $capturedContext = $Context
+    # GetNewClosure() は Script: 変数をクロージャ側のスクリプトスコープへ複製するため、
+    # 元のスクリプトスコープにある変数自体への参照を保持して更新する。
+    $activeActionContextVariable = Get-Variable -Name ActiveActionContext -Scope Script
     $onCompleteHandler = {
         param($Result)
         try {
@@ -1240,8 +1243,9 @@ function Start-AsyncAction {
             }
             & $capturedCallback $Result @()
         } finally {
-            if ($Script:ActiveActionContext -and $Script:ActiveActionContext.Id -eq $capturedContext.Id) {
-                $Script:ActiveActionContext = $null
+            $currentActionContext = $activeActionContextVariable.Value
+            if ($currentActionContext -and $currentActionContext.Id -eq $capturedContext.Id) {
+                $activeActionContextVariable.Value = $null
                 Reset-ActionState
                 Enter-ActivePingMode
                 if ($capturedPingTmr -and -not $capturedPingTmr.IsDisposed) { $capturedPingTmr.Start() }
