@@ -66,10 +66,15 @@ function Stop-TestedApp {
 }
 
 function Get-DummyAppScriptText {
-    param([string]$MarkerPath,[bool]$StayAlive)
+    param([string]$MarkerPath,[bool]$StayAlive,[string]$CompletionMarkerPath)
     $quotedMarker = "'" + $MarkerPath.Replace("'","''") + "'"
-    $scriptText = '$markerPath = ' + $quotedMarker + [Environment]::NewLine +
+    $scriptText = 'param([string]$UpdateCompletedVersion)' + [Environment]::NewLine +
+        '$markerPath = ' + $quotedMarker + [Environment]::NewLine +
         '[IO.File]::WriteAllText($markerPath,[string]$PID)' + [Environment]::NewLine
+    if (-not [string]::IsNullOrWhiteSpace($CompletionMarkerPath)) {
+        $quotedCompletionMarker = "'" + $CompletionMarkerPath.Replace("'","''") + "'"
+        $scriptText += 'if (-not [string]::IsNullOrWhiteSpace($UpdateCompletedVersion)) { [IO.File]::WriteAllText(' + $quotedCompletionMarker + ',($UpdateCompletedVersion + "|" + [Threading.Thread]::CurrentThread.ApartmentState.ToString())) }' + [Environment]::NewLine
+    }
     if ($StayAlive) { $scriptText += 'Start-Sleep -Seconds 90' + [Environment]::NewLine }
     return $scriptText
 }
@@ -83,7 +88,8 @@ function Invoke-UpdaterScenario {
         [ValidateSet("None","App","Updater")][string]$TamperFile = "None",
         [Parameter(Mandatory=$true)][bool]$ExpectNewApp,
         [bool]$ExpectRollback = $false,
-        [Parameter(Mandatory=$true)][string]$NewMarkerPath
+        [Parameter(Mandatory=$true)][string]$NewMarkerPath,
+        [string]$CompletionMarkerPath
     )
 
     $scenarioRoot = Join-Path $testRoot $Name
@@ -182,8 +188,13 @@ function Invoke-UpdaterScenario {
         $expectedHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
         $successLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update completed successfully.")
         $successNotificationVerified = $updaterStdout.Contains("UPDATER_SUCCESS: 9.9.9")
-        $success = ($newHashOnDisk -eq $expectedHash) -and $newStarted -and $successLogVerified -and $successNotificationVerified
-        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); NewStarted=$newStarted; TargetHashMatch=$($newHashOnDisk -eq $expectedHash); PersistentLog=$successLogVerified; SuccessNotification=$successNotificationVerified"
+        $completionVersionVerified = $false
+        if (-not [string]::IsNullOrWhiteSpace($CompletionMarkerPath)) {
+            $completionVersionVerified = (Wait-ForFile -Path $CompletionMarkerPath -TimeoutSeconds 8) -and
+                ([IO.File]::ReadAllText($CompletionMarkerPath) -ceq "9.9.9|STA")
+        }
+        $success = ($newHashOnDisk -eq $expectedHash) -and $newStarted -and $successLogVerified -and $successNotificationVerified -and $completionVersionVerified
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); NewStarted=$newStarted; TargetHashMatch=$($newHashOnDisk -eq $expectedHash); PersistentLog=$successLogVerified; SuccessNotification=$successNotificationVerified; CompletionVersionAndSta=$completionVersionVerified"
         if (-not $success) {
             if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
             if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
@@ -228,9 +239,10 @@ function Invoke-UpdaterScenario {
 try {
     [void](New-Item -ItemType Directory -Path $testRoot -Force)
     $successMarker = Join-Path $testRoot "success-new.pid"
+    $successCompletionMarker = Join-Path $testRoot "success-completion.txt"
     $rollbackMarker = Join-Path $testRoot "rollback-new.pid"
 
-    Invoke-UpdaterScenario -Name "success" -NewAppText (Get-DummyAppScriptText -MarkerPath $successMarker -StayAlive $true) -ManifestValid $true -ExpectNewApp $true -NewMarkerPath $successMarker
+    Invoke-UpdaterScenario -Name "success" -NewAppText (Get-DummyAppScriptText -MarkerPath $successMarker -StayAlive $true -CompletionMarkerPath $successCompletionMarker) -ManifestValid $true -ExpectNewApp $true -NewMarkerPath $successMarker -CompletionMarkerPath $successCompletionMarker
     Invoke-UpdaterScenario -Name "rollback" -NewAppText (Get-DummyAppScriptText -MarkerPath $rollbackMarker -StayAlive $false) -ManifestValid $true -ExpectNewApp $false -ExpectRollback $true -NewMarkerPath $rollbackMarker
     Invoke-UpdaterScenario -Name "manifest-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "should-not-run.pid") -StayAlive $true) -ManifestValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "should-not-run.pid")
     Invoke-UpdaterScenario -Name "signature-invalid" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid") -StayAlive $true) -ManifestValid $true -SignatureValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid")

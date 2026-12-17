@@ -170,6 +170,7 @@ try {
     $parameters = Get-HandoffParameterSet -Fixture $fixture -State $state
     $result = Invoke-UpdateHandoff @parameters
     $expectedArgs = @(
+        '-STA',
         ('-File "{0}"' -f $fixture.UpdaterPath),
         ('-TargetScriptPath "{0}"' -f $fixture.TargetScriptPath),
         ('-ArchivePath "{0}"' -f $fixture.ArchivePath),

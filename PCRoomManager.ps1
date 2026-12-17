@@ -13,6 +13,12 @@
     - classroom.png が存在する場合フォーム背景に使用する
 #>
 
+param(
+    [string]$UpdateCompletedVersion
+)
+
+$Script:UpdateCompletedVersion = $UpdateCompletedVersion
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -191,6 +197,30 @@ function Write-Log {
     finally {
         if ($locked -and $mutex) { try { $mutex.ReleaseMutex() } catch { $null = $_ } }
         if ($mutex) { $mutex.Dispose() }
+    }
+}
+
+function Show-UpdateCompletionNotification {
+    param([AllowNull()][string]$Version)
+
+    if ([string]::IsNullOrWhiteSpace($Version)) { return }
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+        Write-Log ("更新完了通知をスキップ: バージョン形式が不正です: {0}" -f $Version) -Level ERROR
+        return
+    }
+
+    $message = "更新が正常に完了しました。" + [Environment]::NewLine + [Environment]::NewLine +
+        ("バージョン: {0}" -f $Version)
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show(
+            $message,
+            "PCRoomManager 更新完了",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        Write-Log ("更新完了ダイアログを表示しました: {0}" -f $Version)
+    } catch {
+        Write-Log ("更新完了ダイアログ表示に失敗: {0}" -f $_.Exception.ToString()) -Level ERROR
     }
 }
 
@@ -2968,7 +2998,7 @@ function Invoke-UpdateHandoff {
             }
         }
 
-        $argumentLine = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f $UpdaterPath,$TargetScriptPath,$ArchivePath,$ExpectedVersion,$ParentProcessId)
+        $argumentLine = ('-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f $UpdaterPath,$TargetScriptPath,$ArchivePath,$ExpectedVersion,$ParentProcessId)
         $updaterProcess = & $StartProcess $PowerShellPath $argumentLine
         if (-not $updaterProcess) { throw "Updaterプロセスを開始できませんでした。" }
 
@@ -3447,6 +3477,7 @@ $form.Add_Resize({
 
 $form.Add_Shown({
     Update-RightButtonLayout
+    Show-UpdateCompletionNotification -Version $Script:UpdateCompletedVersion
     if ($Script:SeatButtons.Count -eq 0) {
         $Script:PingHasCompleted = $true
         Set-ConnectionStatus

@@ -85,19 +85,8 @@ function Show-UpdateSuccess {
         return
     }
 
-    $message = "更新が正常に完了しました。" + [Environment]::NewLine + [Environment]::NewLine +
-        ("バージョン: {0}" -f $Version)
-    try {
-        Add-Type -AssemblyName System.Windows.Forms
-        [System.Windows.Forms.MessageBox]::Show(
-            $message,
-            "PCRoomManager 更新完了",
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-    } catch {
-        # 通知表示の失敗で更新成功をロールバック扱いにしない。
-        Write-Warning ("更新完了ダイアログを表示できませんでした: " + $_.Exception.Message)
-    }
+    # GUI通知は、表示状態が確立した更新後アプリ自身のUIスレッドへ引き継ぐ。
+    Write-UpdaterLog -Message ("Completion notification delegated to application UI. Version={0}" -f $Version)
 }
 
 try {
@@ -240,7 +229,7 @@ try {
     Write-UpdaterLog -Message "Application script replacement completed."
 
     $powerShellExe = Join-Path $PSHOME "powershell.exe"
-    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $TargetScriptPath
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -UpdateCompletedVersion "{1}"' -f $TargetScriptPath,$ExpectedVersion
     $newProcess = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -PassThru -ErrorAction Stop
     Start-Sleep -Seconds 3
     $newProcess.Refresh()
@@ -258,7 +247,7 @@ try {
         try {
             [IO.File]::Copy($backupPath, $TargetScriptPath, $true)
             $powerShellExe = Join-Path $PSHOME "powershell.exe"
-            $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $TargetScriptPath
+            $arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}"' -f $TargetScriptPath
             Start-Process -FilePath $powerShellExe -ArgumentList $arguments -ErrorAction Stop
             $failure += [Environment]::NewLine + "旧バージョンを復元して起動しました。"
             Write-UpdaterLog -Level WARN -Message "Previous version restored and restart requested."
