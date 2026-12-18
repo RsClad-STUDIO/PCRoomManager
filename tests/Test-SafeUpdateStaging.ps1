@@ -68,8 +68,7 @@ function Invoke-ExpectedStagingFailure {
     }
 }
 
-try {
-    [void](New-Item -ItemType Directory -Path $localRoot -Force)
+[void](New-Item -ItemType Directory -Path $localRoot -Force)
 
     # 正常なユーザー専用領域では一意なトランザクションディレクトリを作成できる。
     $createdStage = New-SafeUpdateStagingDirectory -LocalAppDataPath $localRoot
@@ -129,14 +128,8 @@ try {
     $null = Invoke-ExpectedStagingFailure -Name "Insufficient free space rejected" -Root $localRoot -MinimumFreeBytes 16MB -AvailableFreeBytes 0
     $afterCount = @(Get-ChildItem -LiteralPath $stagingRoot -Directory -ErrorAction SilentlyContinue).Count
     Write-TestResult -Name "No transaction directory on insufficient space" -Success ($beforeCount -eq $afterCount) -Detail ("Before={0}; After={1}" -f $beforeCount,$afterCount)
-}
-catch {
-    Write-TestResult -Name "Harness" -Success $false -Detail $_.Exception.Message
-}
-finally {
-    if (Test-Path -LiteralPath $testRoot -PathType Container) {
-        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
-    }
+if (Test-Path -LiteralPath $testRoot -PathType Container) {
+    Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host ""
