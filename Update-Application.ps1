@@ -90,76 +90,166 @@ function Show-UpdateSuccess {
 }
 
 
+function Assert-NoReparsePointInPath {
+    param([Parameter(Mandatory=$true)][string]$Path)
+
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    $root = [IO.Path]::GetPathRoot($fullPath)
+    if ([string]::IsNullOrWhiteSpace($root)) {
+        throw ("パスのルートを特定できません: " + $Path)
+    }
+
+    $current = $root
+    $rootItem = Get-Item -LiteralPath $current -Force -ErrorAction Stop
+    if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw ("パスのルートが再解析ポイントです: " + $current)
+    }
+
+    $relative = $fullPath.Substring($root.Length)
+    foreach ($segment in ($relative -split '[\\/]' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
+        $current = Join-Path $current $segment
+        if (Test-Path -LiteralPath $current) {
+            $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw ("ステージング経路に再解析ポイントがあります: " + $current)
+            }
+        }
+    }
+}
+
+function Assert-SafeStagingDirectoryAcl {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)][string]$ExpectedOwnerSid
+    )
+
+    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    $ownerSid = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if (-not [string]::Equals($ownerSid,$ExpectedOwnerSid,[StringComparison]::OrdinalIgnoreCase)) {
+        throw ("ステージングディレクトリの所有者が現在のユーザーではありません: " + $Path)
+    }
+
+    $broadSids = @("S-1-1-0","S-1-5-11","S-1-5-32-545")
+    $writeMask = [Security.AccessControl.FileSystemRights]::Write -bor
+        [Security.AccessControl.FileSystemRights]::Modify -bor
+        [Security.AccessControl.FileSystemRights]::FullControl -bor
+        [Security.AccessControl.FileSystemRights]::CreateFiles -bor
+        [Security.AccessControl.FileSystemRights]::CreateDirectories -bor
+        [Security.AccessControl.FileSystemRights]::Delete -bor
+        [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+        [Security.AccessControl.FileSystemRights]::TakeOwnership
+
+    $rules = $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+    foreach ($rule in $rules) {
+        if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
+        if ($rule.IdentityReference.Value -notin $broadSids) { continue }
+        if (($rule.FileSystemRights -band $writeMask) -ne 0) {
+            throw ("不特定ユーザーに書込権限を与えるACLが存在します: " + $Path)
+        }
+    }
+}
+
+function Assert-SufficientStagingSpace {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [long]$MinimumFreeBytes = 16MB,
+        [long]$AvailableFreeBytes = -1
+    )
+
+    if ($AvailableFreeBytes -lt 0) {
+        $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Path))
+        $AvailableFreeBytes = $drive.AvailableFreeSpace
+    }
+    if ($AvailableFreeBytes -lt $MinimumFreeBytes) {
+        throw ("ステージング領域の空き容量が不足しています。必要={0} bytes / 空き={1} bytes" -f $MinimumFreeBytes,$AvailableFreeBytes)
+    }
+}
+
 function New-SafeUpdateStagingDirectory {
-    # 展開先は現在のユーザーのLocalAppData配下に限定する。拒否時の別パス・昇格フォールバックは禁止。
-    $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
-    $environmentPath = [Environment]::GetEnvironmentVariable("LOCALAPPDATA")
-    if ([string]::IsNullOrWhiteSpace($localAppData) -or [string]::IsNullOrWhiteSpace($environmentPath)) {
-        throw "ユーザー専用のLocalAppDataを特定できないため、安全なステージング領域を作成できません。"
+    param(
+        [string]$LocalAppDataPath,
+        [long]$MinimumFreeBytes = 16MB,
+        [long]$AvailableFreeBytes = -1
+    )
+
+    # LocalAppDataPathは隔離テストでのみ指定する。通常のUpdater実行ではWindows APIと環境変数の一致を必須とする。
+    if ([string]::IsNullOrWhiteSpace($LocalAppDataPath)) {
+        $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+        $environmentPath = [Environment]::GetEnvironmentVariable("LOCALAPPDATA")
+        if ([string]::IsNullOrWhiteSpace($localAppData) -or [string]::IsNullOrWhiteSpace($environmentPath)) {
+            throw "ユーザー専用のLocalAppDataを特定できないため、安全なステージング領域を作成できません。"
+        }
+
+        $localRoot = [IO.Path]::GetFullPath($localAppData).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+        $environmentRoot = [IO.Path]::GetFullPath($environmentPath).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+        if (-not [string]::Equals($localRoot,$environmentRoot,[StringComparison]::OrdinalIgnoreCase)) {
+            throw "LOCALAPPDATAとWindowsが返すユーザー専用領域が一致しません。更新を中止しました。"
+        }
+    } else {
+        $localRoot = [IO.Path]::GetFullPath($LocalAppDataPath).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     }
 
-    $localRoot = [IO.Path]::GetFullPath($localAppData).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-    $environmentRoot = [IO.Path]::GetFullPath($environmentPath).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-    if (-not [string]::Equals($localRoot,$environmentRoot,[StringComparison]::OrdinalIgnoreCase) -or
-        -not (Test-Path -LiteralPath $localRoot -PathType Container)) {
-        throw "LOCALAPPDATAとWindowsが返すユーザー専用領域が一致しません。更新を中止しました。"
+    if (-not (Test-Path -LiteralPath $localRoot -PathType Container)) {
+        throw "ユーザー専用のステージング基点が存在しません。"
     }
 
-    $localInfo = New-Object IO.DirectoryInfo($localRoot)
-    if (($localInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "LocalAppData自体が再解析ポイントのため、ステージング領域として使用できません。"
+    $driveRoot = [IO.Path]::GetPathRoot($localRoot)
+    $drive = [IO.DriveInfo]::new($driveRoot)
+    if ($drive.DriveType -ne [IO.DriveType]::Fixed) {
+        throw "ステージング先はローカル固定ディスク上である必要があります。"
     }
 
+    # LocalAppDataに至る全祖先を検査し、junction / symlink経由の脱出を拒否する。
+    Assert-NoReparsePointInPath -Path $localRoot
+
+    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $managerRoot = Join-Path $localRoot "PCRoomManager"
     $stagingRoot = Join-Path $managerRoot "UpdateStaging"
     foreach ($directory in @($managerRoot,$stagingRoot)) {
         if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
             [void](New-Item -ItemType Directory -Path $directory -ErrorAction Stop)
         }
-        $info = New-Object IO.DirectoryInfo($directory)
-        if (($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw ("ステージング経路に再解析ポイントがあります: " + $directory)
-        }
-        $fullDirectory = [IO.Path]::GetFullPath($directory)
-        if (-not $fullDirectory.StartsWith(($localRoot + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) {
-            throw "ステージング経路がLocalAppDataの外側を指しています。"
-        }
+        Assert-NoReparsePointInPath -Path $directory
+        Assert-SafeStagingDirectoryAcl -Path $directory -ExpectedOwnerSid $currentSid
     }
 
-    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($localRoot))
-    if ($drive.AvailableFreeSpace -lt 16MB) {
-        throw "ステージング領域の空き容量が16 MiB未満です。更新を中止しました。"
-    }
+    Assert-SufficientStagingSpace -Path $localRoot -MinimumFreeBytes $MinimumFreeBytes -AvailableFreeBytes $AvailableFreeBytes
 
     $transactionPath = Join-Path $stagingRoot ([guid]::NewGuid().ToString("N"))
     [void](New-Item -ItemType Directory -Path $transactionPath -ErrorAction Stop)
-    $transactionInfo = New-Object IO.DirectoryInfo($transactionPath)
-    if (($transactionInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "作成したステージング領域が再解析ポイントになっています。"
-    }
-
-    $probePath = Join-Path $transactionPath (".write-test-" + [guid]::NewGuid().ToString("N"))
     try {
-        [byte[]]$probeBytes = New-Object byte[] 4096
-        for ($index=0; $index -lt $probeBytes.Length; $index++) { $probeBytes[$index] = [byte](($index * 31) % 256) }
-        $stream = [IO.File]::Open($probePath,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        Assert-NoReparsePointInPath -Path $transactionPath
+        Assert-SafeStagingDirectoryAcl -Path $transactionPath -ExpectedOwnerSid $currentSid
+
+        # 作成後にも親階層を再確認し、検査前後の差し替えリスクを小さくする。
+        Assert-NoReparsePointInPath -Path $localRoot
+        Assert-SafeStagingDirectoryAcl -Path $managerRoot -ExpectedOwnerSid $currentSid
+        Assert-SafeStagingDirectoryAcl -Path $stagingRoot -ExpectedOwnerSid $currentSid
+
+        $probePath = Join-Path $transactionPath (".write-test-" + [guid]::NewGuid().ToString("N"))
         try {
-            $stream.Write($probeBytes,0,$probeBytes.Length)
-            $stream.Flush($true)
-            $stream.Position = 0
-            [byte[]]$readBack = New-Object byte[] $probeBytes.Length
-            $readCount = $stream.Read($readBack,0,$readBack.Length)
-            if ($readCount -ne $probeBytes.Length) { throw "ステージング領域の読み戻しサイズが一致しません。" }
-            for ($index=0; $index -lt $probeBytes.Length; $index++) {
-                if ($readBack[$index] -ne $probeBytes[$index]) { throw "ステージング領域の読み戻し内容が一致しません。" }
-            }
-        } finally { $stream.Dispose() }
-        [IO.File]::Delete($probePath)
-        if (Test-Path -LiteralPath $probePath) { throw "ステージング事前検査ファイルを削除できませんでした。" }
+            [byte[]]$probeBytes = New-Object byte[] 4096
+            for ($index=0; $index -lt $probeBytes.Length; $index++) { $probeBytes[$index] = [byte](($index * 31) % 256) }
+            $stream = [IO.File]::Open($probePath,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+            try {
+                $stream.Write($probeBytes,0,$probeBytes.Length)
+                $stream.Flush($true)
+                $stream.Position = 0
+                [byte[]]$readBack = New-Object byte[] $probeBytes.Length
+                $readCount = $stream.Read($readBack,0,$readBack.Length)
+                if ($readCount -ne $probeBytes.Length) { throw "ステージング領域の読み戻しサイズが一致しません。" }
+                for ($index=0; $index -lt $probeBytes.Length; $index++) {
+                    if ($readBack[$index] -ne $probeBytes[$index]) { throw "ステージング領域の読み戻し内容が一致しません。" }
+                }
+            } finally { $stream.Dispose() }
+            [IO.File]::Delete($probePath)
+            if (Test-Path -LiteralPath $probePath) { throw "ステージング事前検査ファイルを削除できませんでした。" }
+        } finally {
+            if (Test-Path -LiteralPath $probePath) { [IO.File]::Delete($probePath) }
+        }
     } catch {
-        try { if (Test-Path -LiteralPath $probePath) { [IO.File]::Delete($probePath) } } catch { $null = $_ }
-        try { if (Test-Path -LiteralPath $transactionPath -PathType Container) { [IO.Directory]::Delete($transactionPath,$false) } } catch { $null = $_ }
-        throw ("ステージング領域の書き込み・読み戻し・削除検査に失敗しました: " + $_.Exception.Message)
+        try { [IO.Directory]::Delete($transactionPath,$false) } catch { $null = $_ }
+        throw ("ステージング領域の安全性・書込検査に失敗しました: " + $_.Exception.Message)
     }
 
     return $transactionPath
