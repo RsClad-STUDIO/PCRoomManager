@@ -166,6 +166,7 @@ function Assert-SufficientStagingSpace {
 }
 
 function New-SafeUpdateStagingDirectory {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Updater内部の隔離ステージング領域を作成する関数です。')]
     param(
         [string]$LocalAppDataPath,
         [long]$MinimumFreeBytes = 16MB,
