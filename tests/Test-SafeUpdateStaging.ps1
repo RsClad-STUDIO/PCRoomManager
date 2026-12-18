@@ -79,7 +79,7 @@ try {
     # Everyoneへの書込許可がある場合は、事前検査で拒否する。
     [void](New-Item -ItemType Directory -Path $stagingRoot -Force)
     $acl = Get-Acl -LiteralPath $stagingRoot
-    $originalAcl = $acl.GetAccessControl()
+    $originalAcl = Get-Acl -LiteralPath $stagingRoot
     try {
         $everyone = New-Object Security.Principal.SecurityIdentifier("S-1-1-0")
         $rule = New-Object Security.AccessControl.FileSystemAccessRule(
@@ -98,7 +98,7 @@ try {
 
     # 現在のユーザーへの明示的な書込拒否は、実際のCreateNew書込検査で検出する。
     $acl = Get-Acl -LiteralPath $stagingRoot
-    $originalAcl = $acl.GetAccessControl()
+    $originalAcl = Get-Acl -LiteralPath $stagingRoot
     try {
         $userSid = New-Object Security.Principal.SecurityIdentifier($currentSid)
         $denyRule = New-Object Security.AccessControl.FileSystemAccessRule(
