@@ -385,6 +385,24 @@ try {
 
     Write-UpdaterLog -Message "Manifest signature and application/Updater SHA-256 validation passed."
 
+    # 展開後・置換直前にステージング経路とACLを再検査する。
+    $stagingOwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $normalizedStagePath = [IO.Path]::GetFullPath($stagePath).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $normalizedLocalRoot = [IO.Path]::GetFullPath([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    if (-not $normalizedStagePath.StartsWith(($normalizedLocalRoot + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) {
+        throw "検証済みステージング領域がLocalAppDataの外側へ移動しています。"
+    }
+    Assert-NoReparsePointInPath -Path $stagePath
+    Assert-SafeStagingDirectoryAcl -Path (Split-Path -Parent (Split-Path -Parent $stagePath)) -ExpectedOwnerSid $stagingOwnerSid
+    Assert-SafeStagingDirectoryAcl -Path (Split-Path -Parent $stagePath) -ExpectedOwnerSid $stagingOwnerSid
+    Assert-SafeStagingDirectoryAcl -Path $stagePath -ExpectedOwnerSid $stagingOwnerSid
+    foreach ($stagedFile in @($manifestPath,$signaturePath,$newScriptPath,$newUpdaterPath)) {
+        $stagedItem = Get-Item -LiteralPath $stagedFile -Force -ErrorAction Stop
+        if (($stagedItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw ("ステージング内のファイルが再解析ポイントに置き換わっています: " + $stagedFile)
+        }
+    }
+
     # 旧版を保持してから、同じフォルダー内の一時ファイルで置き換える。
     Write-UpdaterLog -Message "Replacing the application script; previous-version backup will be retained."
     if (Test-Path -LiteralPath $backupPath) {
