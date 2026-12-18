@@ -225,6 +225,14 @@ function Invoke-UpdaterScenario {
         }
         Write-TestResult -Name $Name -Success $rollbackSuccess -Detail $diagnostic
     } else {
+        # 事前検証失敗時もUpdaterが旧アプリを再起動する場合がある。
+        # 旧アプリはUpdaterの標準出力ハンドルを継承するため、ログ読取前に停止する。
+        if (Wait-ForFile -Path $oldMarker -TimeoutSeconds 8) {
+            $rawPid = [IO.File]::ReadAllText($oldMarker).Trim()
+            $oldPid = 0
+            if ([int]::TryParse($rawPid,[ref]$oldPid)) { [void]$script:StartedAppIds.Add($oldPid) }
+            Stop-TestedApp -MarkerPath $oldMarker
+        }
         $updaterStdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
         $successNotificationAbsent = -not $updaterStdout.Contains("UPDATER_SUCCESS:")
         $oldUnchanged = ($actualText -ceq $oldAppText)
