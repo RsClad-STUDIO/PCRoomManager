@@ -32,7 +32,7 @@ foreach ($functionName in $requiredFunctions) {
             $candidate.Name -eq $functionName
     }, $true)
     if (-not $node) { throw "Updater内に必要な関数がありません: $functionName" }
-    Invoke-Expression $node.Extent.Text
+    Set-Item -Path ("Function:\{0}" -f $functionName) -Value $node.Body.GetScriptBlock()
 }
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Staging-Test-" + [guid]::NewGuid().ToString("N"))
@@ -55,7 +55,9 @@ function Write-TestResult {
 }
 
 function Invoke-ExpectedStagingFailure {
+    [CmdletBinding(SupportsShouldProcess=$true)]
     param([string]$Name,[string]$Root,[long]$MinimumFreeBytes = 16MB,[long]$AvailableFreeBytes = -1)
+    if (-not $PSCmdlet.ShouldProcess($Root,"Create staging area for rejection test")) { return $false }
     try {
         $null = New-SafeUpdateStagingDirectory -LocalAppDataPath $Root -MinimumFreeBytes $MinimumFreeBytes -AvailableFreeBytes $AvailableFreeBytes
         Write-TestResult -Name $Name -Success $false -Detail "拒否されるべき条件でステージング領域が作成されました。"
