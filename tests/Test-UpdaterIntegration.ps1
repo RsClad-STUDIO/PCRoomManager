@@ -187,6 +187,97 @@ function Invoke-UpdaterScenario {
         $newHashOnDisk = (Get-FileHash -LiteralPath $targetScript -Algorithm SHA256).Hash
         $expectedHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
         $successLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update completed successfully.")
+        $expectedStageRoot = [IO.Path]::GetFullPath((Join-Path (Join-Path $env:LOCALAPPDATA "PCRoomManager") "UpdateStaging")).TrimEnd([IO.Path]::DirectorySeparatorChar)
+        $stageLogMatch = [regex]::Match($updaterLogText,'(?m)Secure staging directory selected: (?<Path>.+)
+        $successNotificationVerified = $updaterStdout.Contains("UPDATER_SUCCESS: 9.9.9")
+        $completionVersionVerified = $false
+        if (-not [string]::IsNullOrWhiteSpace($CompletionMarkerPath)) {
+            $completionVersionVerified = (Wait-ForFile -Path $CompletionMarkerPath -TimeoutSeconds 8) -and
+                ([IO.File]::ReadAllText($CompletionMarkerPath) -ceq "9.9.9|STA")
+        }
+        $success = ($newHashOnDisk -eq $expectedHash) -and $newStarted -and $successLogVerified -and $successNotificationVerified -and $completionVersionVerified -and $stagePathVerified
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); NewStarted=$newStarted; TargetHashMatch=$($newHashOnDisk -eq $expectedHash); PersistentLog=$successLogVerified; SuccessNotification=$successNotificationVerified; CompletionVersionAndSta=$completionVersionVerified; LocalAppDataStaging=$stagePathVerified"
+        if (-not $success) {
+            if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
+            if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
+        }
+        Write-TestResult -Name $Name -Success $success -Detail $diagnostic
+    } elseif ($ExpectRollback) {
+        $oldRestored = ($actualText -ceq $oldAppText)
+        $oldStarted = Wait-ForFile -Path $oldMarker -TimeoutSeconds 8
+        if ($oldStarted) {
+            $rawPid = [IO.File]::ReadAllText($oldMarker).Trim()
+            $oldPid = 0
+            if ([int]::TryParse($rawPid,[ref]$oldPid)) { [void]$script:StartedAppIds.Add($oldPid) }
+        }
+        $rollbackLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update failed:") -and $updaterLogText.Contains("Previous version restored and restart requested.")
+        $rollbackSuccess = ($oldRestored -and $oldStarted -and $rollbackLogVerified -and $successNotificationAbsent)
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldRestored=$oldRestored; OldStarted=$oldStarted; PersistentLog=$rollbackLogVerified; SuccessNotificationAbsent=$successNotificationAbsent"
+        if (-not $rollbackSuccess) {
+            if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
+            if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
+        }
+        Write-TestResult -Name $Name -Success $rollbackSuccess -Detail $diagnostic
+    } else {
+        $oldUnchanged = ($actualText -ceq $oldAppText)
+        $backupAbsent = -not (Test-Path -LiteralPath "$targetScript.previous")
+        $prevalidationLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update failed:") -and $updaterLogText.Contains("Update stopped before application replacement")
+        $prevalidationSuccess = ($oldUnchanged -and $backupAbsent -and $prevalidationLogVerified -and $successNotificationAbsent)
+        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldUnchanged=$oldUnchanged; BackupAbsent=$backupAbsent; PersistentLog=$prevalidationLogVerified; SuccessNotificationAbsent=$successNotificationAbsent"
+        if (-not $prevalidationSuccess) {
+            if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
+            if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
+        }
+        Write-TestResult -Name $Name -Success $prevalidationSuccess -Detail $diagnostic
+    }
+
+    Stop-TestedApp -MarkerPath $oldMarker
+    Stop-TestedApp -MarkerPath $NewMarkerPath
+    if (Test-Path -LiteralPath $archiveRoot) {
+        Remove-Item -LiteralPath $archiveRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+try {
+    [void](New-Item -ItemType Directory -Path $testRoot -Force)
+    $successMarker = Join-Path $testRoot "success-new.pid"
+    $successCompletionMarker = Join-Path $testRoot "success-completion.txt"
+    $rollbackMarker = Join-Path $testRoot "rollback-new.pid"
+
+    Invoke-UpdaterScenario -Name "success" -NewAppText (Get-DummyAppScriptText -MarkerPath $successMarker -StayAlive $true -CompletionMarkerPath $successCompletionMarker) -ManifestValid $true -ExpectNewApp $true -NewMarkerPath $successMarker -CompletionMarkerPath $successCompletionMarker
+    Invoke-UpdaterScenario -Name "rollback" -NewAppText (Get-DummyAppScriptText -MarkerPath $rollbackMarker -StayAlive $false) -ManifestValid $true -ExpectNewApp $false -ExpectRollback $true -NewMarkerPath $rollbackMarker
+    Invoke-UpdaterScenario -Name "manifest-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "should-not-run.pid") -StayAlive $true) -ManifestValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "should-not-run.pid")
+    Invoke-UpdaterScenario -Name "signature-invalid" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid") -StayAlive $true) -ManifestValid $true -SignatureValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid")
+    Invoke-UpdaterScenario -Name "app-hash-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "app-hash-should-not-run.pid") -StayAlive $true) -ManifestValid $true -TamperFile App -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "app-hash-should-not-run.pid")
+    Invoke-UpdaterScenario -Name "updater-hash-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "updater-hash-should-not-run.pid") -StayAlive $true) -ManifestValid $true -TamperFile Updater -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "updater-hash-should-not-run.pid")
+}
+catch {
+    Write-TestResult -Name "harness" -Success $false -Detail $_.Exception.Message
+}
+finally {
+    foreach ($processId in (@($script:StartedAppIds.ToArray()) + @($script:ParentIds.ToArray()) + @($script:UpdaterIds.ToArray()))) {
+        try {
+            Stop-Process -Id ([int]$processId) -Force -ErrorAction SilentlyContinue
+        } catch {
+            Write-Debug ("テストプロセスの後始末に失敗しました (PID=$processId): " + $_.Exception.Message)
+        }
+    }
+    foreach ($archiveRoot in $script:ArchiveRoots) {
+        if (Test-Path -LiteralPath $archiveRoot -PathType Container) { Remove-Item -LiteralPath $archiveRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if ($TestRsa) { $TestRsa.Dispose() }
+    if (Test-Path -LiteralPath $testRoot -PathType Container) {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Information -MessageData ""
+Write-Information -MessageData ("===== Updater隔離テスト結果: {0} PASS / {1} FAIL =====" -f $passed,$failed)
+if ($failed -gt 0 -or $passed -ne 6) { exit 1 }
+exit 0
+)
+        $stagePathVerified = $stageLogMatch.Success -and
+            [IO.Path]::GetFullPath($stageLogMatch.Groups["Path"].Value).StartsWith(($expectedStageRoot + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)
         $successNotificationVerified = $updaterStdout.Contains("UPDATER_SUCCESS: 9.9.9")
         $completionVersionVerified = $false
         if (-not [string]::IsNullOrWhiteSpace($CompletionMarkerPath)) {
