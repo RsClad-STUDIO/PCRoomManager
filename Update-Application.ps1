@@ -326,7 +326,7 @@ try {
         if ($appHash -ine [string]$manifestCheck.appSha256 -or $updaterHash -ine [string]$manifestCheck.updaterSha256) { throw "アプリケーションまたはUpdaterのSHA-256検証に失敗しました。" }
         $runningUpdaterHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
         if ($runningUpdaterHash -ine [string]$manifestCheck.updaterSha256) { throw "実行中UpdaterのSHA-256検証に失敗しました。" }
-        [void](New-Item -ItemType Directory -Path $stagePath -ErrorAction Stop)
+        if (-not (Test-Path -LiteralPath $stagePath -PathType Container)) { throw "ステージング領域が存在しません。" }
         [IO.File]::WriteAllBytes((Join-Path $stagePath "PCRoomManager.ps1"),$appBytes)
         [IO.File]::WriteAllBytes((Join-Path $stagePath "Update-Application.ps1"),$updaterBytes)
         [IO.File]::WriteAllBytes((Join-Path $stagePath "release-manifest.json"),$manifestBytes)
