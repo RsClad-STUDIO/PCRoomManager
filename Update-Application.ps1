@@ -89,6 +89,82 @@ function Show-UpdateSuccess {
     Write-UpdaterLog -Message ("Completion notification delegated to application UI. Version={0}" -f $Version)
 }
 
+
+function New-SafeUpdateStagingDirectory {
+    # 展開先は現在のユーザーのLocalAppData配下に限定する。拒否時の別パス・昇格フォールバックは禁止。
+    $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+    $environmentPath = [Environment]::GetEnvironmentVariable("LOCALAPPDATA")
+    if ([string]::IsNullOrWhiteSpace($localAppData) -or [string]::IsNullOrWhiteSpace($environmentPath)) {
+        throw "ユーザー専用のLocalAppDataを特定できないため、安全なステージング領域を作成できません。"
+    }
+
+    $localRoot = [IO.Path]::GetFullPath($localAppData).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $environmentRoot = [IO.Path]::GetFullPath($environmentPath).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    if (-not [string]::Equals($localRoot,$environmentRoot,[StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-Path -LiteralPath $localRoot -PathType Container)) {
+        throw "LOCALAPPDATAとWindowsが返すユーザー専用領域が一致しません。更新を中止しました。"
+    }
+
+    $localInfo = New-Object IO.DirectoryInfo($localRoot)
+    if (($localInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "LocalAppData自体が再解析ポイントのため、ステージング領域として使用できません。"
+    }
+
+    $managerRoot = Join-Path $localRoot "PCRoomManager"
+    $stagingRoot = Join-Path $managerRoot "UpdateStaging"
+    foreach ($directory in @($managerRoot,$stagingRoot)) {
+        if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
+            [void](New-Item -ItemType Directory -Path $directory -ErrorAction Stop)
+        }
+        $info = New-Object IO.DirectoryInfo($directory)
+        if (($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw ("ステージング経路に再解析ポイントがあります: " + $directory)
+        }
+        $fullDirectory = [IO.Path]::GetFullPath($directory)
+        if (-not $fullDirectory.StartsWith(($localRoot + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) {
+            throw "ステージング経路がLocalAppDataの外側を指しています。"
+        }
+    }
+
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($localRoot))
+    if ($drive.AvailableFreeSpace -lt 16MB) {
+        throw "ステージング領域の空き容量が16 MiB未満です。更新を中止しました。"
+    }
+
+    $transactionPath = Join-Path $stagingRoot ([guid]::NewGuid().ToString("N"))
+    [void](New-Item -ItemType Directory -Path $transactionPath -ErrorAction Stop)
+    $transactionInfo = New-Object IO.DirectoryInfo($transactionPath)
+    if (($transactionInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "作成したステージング領域が再解析ポイントになっています。"
+    }
+
+    $probePath = Join-Path $transactionPath (".write-test-" + [guid]::NewGuid().ToString("N"))
+    try {
+        [byte[]]$probeBytes = New-Object byte[] 4096
+        for ($index=0; $index -lt $probeBytes.Length; $index++) { $probeBytes[$index] = [byte](($index * 31) % 256) }
+        $stream = [IO.File]::Open($probePath,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        try {
+            $stream.Write($probeBytes,0,$probeBytes.Length)
+            $stream.Flush($true)
+            $stream.Position = 0
+            [byte[]]$readBack = New-Object byte[] $probeBytes.Length
+            $readCount = $stream.Read($readBack,0,$readBack.Length)
+            if ($readCount -ne $probeBytes.Length) { throw "ステージング領域の読み戻しサイズが一致しません。" }
+            for ($index=0; $index -lt $probeBytes.Length; $index++) {
+                if ($readBack[$index] -ne $probeBytes[$index]) { throw "ステージング領域の読み戻し内容が一致しません。" }
+            }
+        } finally { $stream.Dispose() }
+        [IO.File]::Delete($probePath)
+        if (Test-Path -LiteralPath $probePath) { throw "ステージング事前検査ファイルを削除できませんでした。" }
+    } catch {
+        try { if (Test-Path -LiteralPath $probePath) { [IO.File]::Delete($probePath) } } catch { $null = $_ }
+        try { if (Test-Path -LiteralPath $transactionPath -PathType Container) { [IO.Directory]::Delete($transactionPath,$false) } } catch { $null = $_ }
+        throw ("ステージング領域の書き込み・読み戻し・削除検査に失敗しました: " + $_.Exception.Message)
+    }
+
+    return $transactionPath
+}
+
 try {
     # ArchivePathはアプリ側が作成した専用一時フォルダー内にある場合だけ後始末する。
     $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
@@ -120,7 +196,8 @@ try {
 
     Write-UpdaterLog -Message "Parent application exited; continuing update."
 
-    $stagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Stage-" + [guid]::NewGuid().ToString("N"))
+    $stagePath = New-SafeUpdateStagingDirectory
+    Write-UpdaterLog -Message ("Secure staging directory selected: {0}" -f $stagePath)
     Add-Type -AssemblyName System.IO.Compression
     $zipStream = $null
     $zipArchive = $null
