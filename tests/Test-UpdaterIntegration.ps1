@@ -175,15 +175,17 @@ function Invoke-UpdaterScenario {
     $updaterLogPath = Join-Path (Join-Path $scenarioRoot "Logs") "PCRoomManager.log"
     $updaterLogExists = Test-Path -LiteralPath $updaterLogPath -PathType Leaf
     $updaterLogText = if ($updaterLogExists) { [IO.File]::ReadAllText($updaterLogPath) } else { "" }
-    $updaterStdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
-    $successNotificationAbsent = -not $updaterStdout.Contains("UPDATER_SUCCESS:")
     if ($ExpectNewApp) {
         $newStarted = Wait-ForFile -Path $NewMarkerPath -TimeoutSeconds 8
         if ($newStarted) {
             $rawPid = [IO.File]::ReadAllText($NewMarkerPath).Trim()
             $newPid = 0
             if ([int]::TryParse($rawPid,[ref]$newPid)) { [void]$script:StartedAppIds.Add($newPid) }
+            # テスト用Updaterの標準出力を継承したダミーアプリを停止し、リダイレクト先のロックを解放する。
+            Stop-TestedApp -MarkerPath $NewMarkerPath
         }
+        $updaterStdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
+        $successNotificationAbsent = -not $updaterStdout.Contains("UPDATER_SUCCESS:")
         $newHashOnDisk = (Get-FileHash -LiteralPath $targetScript -Algorithm SHA256).Hash
         $expectedHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
         $successLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update completed successfully.")
@@ -209,7 +211,11 @@ function Invoke-UpdaterScenario {
             $rawPid = [IO.File]::ReadAllText($oldMarker).Trim()
             $oldPid = 0
             if ([int]::TryParse($rawPid,[ref]$oldPid)) { [void]$script:StartedAppIds.Add($oldPid) }
+            # ロールバック後に起動した旧版ダミーアプリも標準出力ファイルを継承するため先に停止する。
+            Stop-TestedApp -MarkerPath $oldMarker
         }
+        $updaterStdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
+        $successNotificationAbsent = -not $updaterStdout.Contains("UPDATER_SUCCESS:")
         $rollbackLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update failed:") -and $updaterLogText.Contains("Previous version restored and restart requested.")
         $rollbackSuccess = ($oldRestored -and $oldStarted -and $rollbackLogVerified -and $successNotificationAbsent)
         $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldRestored=$oldRestored; OldStarted=$oldStarted; PersistentLog=$rollbackLogVerified; SuccessNotificationAbsent=$successNotificationAbsent"
@@ -219,6 +225,8 @@ function Invoke-UpdaterScenario {
         }
         Write-TestResult -Name $Name -Success $rollbackSuccess -Detail $diagnostic
     } else {
+        $updaterStdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
+        $successNotificationAbsent = -not $updaterStdout.Contains("UPDATER_SUCCESS:")
         $oldUnchanged = ($actualText -ceq $oldAppText)
         $backupAbsent = -not (Test-Path -LiteralPath "$targetScript.previous")
         $prevalidationLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update failed:") -and $updaterLogText.Contains("Update stopped before application replacement")
