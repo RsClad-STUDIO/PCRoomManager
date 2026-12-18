@@ -82,44 +82,34 @@ try {
     [void](New-Item -ItemType Directory -Path $stagingRoot -Force)
     $acl = Get-Acl -LiteralPath $stagingRoot
     $originalAcl = Get-Acl -LiteralPath $stagingRoot
-    try {
-        $everyone = New-Object Security.Principal.SecurityIdentifier("S-1-1-0")
-        $rule = New-Object Security.AccessControl.FileSystemAccessRule(
-            $everyone,
-            [Security.AccessControl.FileSystemRights]::Modify,
-            ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit),
-            [Security.AccessControl.PropagationFlags]::None,
-            [Security.AccessControl.AccessControlType]::Allow
-        )
-        $acl.AddAccessRule($rule)
-        Set-Acl -LiteralPath $stagingRoot -AclObject $acl
-        $null = Invoke-ExpectedStagingFailure -Name "Broad write ACE rejected" -Root $localRoot
-    } catch {
-        throw
-    } finally {
-        Set-Acl -LiteralPath $stagingRoot -AclObject $originalAcl
-    }
+    $everyone = New-Object Security.Principal.SecurityIdentifier("S-1-1-0")
+    $rule = New-Object Security.AccessControl.FileSystemAccessRule(
+        $everyone,
+        [Security.AccessControl.FileSystemRights]::Modify,
+        ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit),
+        [Security.AccessControl.PropagationFlags]::None,
+        [Security.AccessControl.AccessControlType]::Allow
+    )
+    $acl.AddAccessRule($rule)
+    Set-Acl -LiteralPath $stagingRoot -AclObject $acl
+    $null = Invoke-ExpectedStagingFailure -Name "Broad write ACE rejected" -Root $localRoot
+    Set-Acl -LiteralPath $stagingRoot -AclObject $originalAcl
 
     # 現在のユーザーへの明示的な書込拒否は、実際のCreateNew書込検査で検出する。
     $acl = Get-Acl -LiteralPath $stagingRoot
     $originalAcl = Get-Acl -LiteralPath $stagingRoot
-    try {
-        $userSid = New-Object Security.Principal.SecurityIdentifier($currentSid)
-        $denyRule = New-Object Security.AccessControl.FileSystemAccessRule(
-            $userSid,
-            [Security.AccessControl.FileSystemRights]::Modify,
-            ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit),
-            [Security.AccessControl.PropagationFlags]::None,
-            [Security.AccessControl.AccessControlType]::Deny
-        )
-        $acl.AddAccessRule($denyRule)
-        Set-Acl -LiteralPath $stagingRoot -AclObject $acl
-        $null = Invoke-ExpectedStagingFailure -Name "Effective write denial rejected" -Root $localRoot
-    } catch {
-        throw
-    } finally {
-        Set-Acl -LiteralPath $stagingRoot -AclObject $originalAcl
-    }
+    $userSid = New-Object Security.Principal.SecurityIdentifier($currentSid)
+    $denyRule = New-Object Security.AccessControl.FileSystemAccessRule(
+        $userSid,
+        [Security.AccessControl.FileSystemRights]::Modify,
+        ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit),
+        [Security.AccessControl.PropagationFlags]::None,
+        [Security.AccessControl.AccessControlType]::Deny
+    )
+    $acl.AddAccessRule($denyRule)
+    Set-Acl -LiteralPath $stagingRoot -AclObject $acl
+    $null = Invoke-ExpectedStagingFailure -Name "Effective write denial rejected" -Root $localRoot
+    Set-Acl -LiteralPath $stagingRoot -AclObject $originalAcl
 
     # junction経由のステージング先は、パス全体の再解析ポイント検査で拒否する。
     $junctionRoot = Join-Path $testRoot "JunctionCase"
