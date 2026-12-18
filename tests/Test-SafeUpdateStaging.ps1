@@ -47,15 +47,16 @@ function Write-TestResult {
     param([string]$Name,[bool]$Success,[string]$Detail)
     if ($Success) {
         $script:passed++
-        Write-Host ("[PASS] {0}: {1}" -f $Name,$Detail)
+        Write-Output ("[PASS] {0}: {1}" -f $Name,$Detail)
     } else {
         $script:failed++
-        Write-Host ("[FAIL] {0}: {1}" -f $Name,$Detail)
+        Write-Output ("[FAIL] {0}: {1}" -f $Name,$Detail)
     }
 }
 
 function Invoke-ExpectedStagingFailure {
     [CmdletBinding(SupportsShouldProcess=$true)]
+    [OutputType([bool])]
     param([string]$Name,[string]$Root,[long]$MinimumFreeBytes = 16MB,[long]$AvailableFreeBytes = -1)
     if (-not $PSCmdlet.ShouldProcess($Root,"Create staging area for rejection test")) { return $false }
     try {
@@ -132,7 +133,7 @@ if (Test-Path -LiteralPath $testRoot -PathType Container) {
     Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-Write-Host ""
-Write-Host ("===== Staging security tests: {0} PASS / {1} FAIL =====" -f $passed,$failed)
+Write-Output ""
+Write-Output ("===== Staging security tests: {0} PASS / {1} FAIL =====" -f $passed,$failed)
 if ($failed -gt 0 -or $passed -ne 6) { exit 1 }
 exit 0
