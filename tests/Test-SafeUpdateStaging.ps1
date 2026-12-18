@@ -94,6 +94,8 @@ try {
         $acl.AddAccessRule($rule)
         Set-Acl -LiteralPath $stagingRoot -AclObject $acl
         $null = Invoke-ExpectedStagingFailure -Name "Broad write ACE rejected" -Root $localRoot
+    } catch {
+        throw
     } finally {
         Set-Acl -LiteralPath $stagingRoot -AclObject $originalAcl
     }
@@ -113,6 +115,8 @@ try {
         $acl.AddAccessRule($denyRule)
         Set-Acl -LiteralPath $stagingRoot -AclObject $acl
         $null = Invoke-ExpectedStagingFailure -Name "Effective write denial rejected" -Root $localRoot
+    } catch {
+        throw
     } finally {
         Set-Acl -LiteralPath $stagingRoot -AclObject $originalAcl
     }
