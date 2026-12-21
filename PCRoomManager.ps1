@@ -2886,7 +2886,7 @@ try {
     }
     $selection.HttpStatusCode=$httpStatus;return $selection
 } catch { return @{Available=$false;Error=$_.Exception.Message;Stage=$stage;HttpStatusCode=$httpStatus} }
-'@'@
+'@
 
     Write-Log "オンライン更新確認を開始: $($Script:CONST.RELEASE_API_URL)" -Level INFO
     $arguments = @{
