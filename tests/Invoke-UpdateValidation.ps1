@@ -42,6 +42,7 @@ $testPaths = @(
     (Join-Path $PSScriptRoot "Test-UpdateHandoff.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdaterIntegration.ps1"),
     (Join-Path $PSScriptRoot "Test-ReleasePackage.ps1"),
+    (Join-Path $PSScriptRoot "Test-ReleaseChannelSelection.ps1"),
     (Join-Path $PSScriptRoot "Test-Phase3Regression.ps1"),
     (Join-Path $PSScriptRoot "Test-SafeUpdateStaging.ps1")
 )
@@ -55,6 +56,7 @@ $scriptPaths = @(
     (Join-Path $PSScriptRoot "Test-ReleasePackage.ps1"),
     (Join-Path $PSScriptRoot "Test-Phase3Regression.ps1"),
     (Join-Path $PSScriptRoot "Test-SafeUpdateStaging.ps1"),
+    (Join-Path $PSScriptRoot "Test-ReleaseChannelSelection.ps1"),
     $PSCommandPath
 )
 

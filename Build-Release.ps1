@@ -4,7 +4,10 @@
     [string]$Version,
     [Parameter(Mandatory=$true)]
     [ValidateNotNullOrEmpty()]
-    [string]$SigningKeyPath
+    [string]$SigningKeyPath,
+    [Parameter(Mandatory=$true)]
+    [ValidateSet("Beta","Stable")]
+    [string]$Channel
 )
 
 $ErrorActionPreference = "Stop"
@@ -56,6 +59,10 @@ $versionPattern = '(?m)^(\s*APP_VERSION\s*=\s*)"0\.0\.0-dev"'
 $versionMatches = [regex]::Matches($appText, $versionPattern)
 if ($versionMatches.Count -ne 1) { throw "APP_VERSION の開発版定義が1か所見つかりません。ソースを確認してください。" }
 $appText = [regex]::Replace($appText, $versionPattern, ('$1"' + $Version + '"'))
+$channelPattern = '(?m)^(\s*UPDATE_CHANNEL\s*=\s*)"stable"'
+$channelMatches = [regex]::Matches($appText, $channelPattern)
+if ($channelMatches.Count -ne 1) { throw "UPDATE_CHANNEL の定義が1か所見つかりません。ソースを確認してください。" }
+$appText = [regex]::Replace($appText, $channelPattern, ('$1"' + $Channel.ToLowerInvariant() + '"'))
 
 try {
     [void](New-Item -ItemType Directory -Path $distPath -Force)
@@ -73,6 +80,7 @@ try {
     $updaterHash = (Get-FileHash -LiteralPath $releaseUpdaterPath -Algorithm SHA256).Hash
     $manifest = [ordered]@{
         version = $Version
+        channel = $Channel.ToLowerInvariant()
         appFile = "PCRoomManager.ps1"
         appSha256 = $appHash
         updaterFile = "Update-Application.ps1"

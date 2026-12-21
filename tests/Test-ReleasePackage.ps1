@@ -48,7 +48,7 @@ try {
     $powerShellExe = Join-Path $PSHOME "powershell.exe"
     $stdoutPath = Join-Path $testRoot "build.stdout.txt"
     $stderrPath = Join-Path $testRoot "build.stderr.txt"
-    $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -Version {1} -SigningKeyPath {2}' -f (ConvertTo-QuotedArgument $buildScript),$version,(ConvertTo-QuotedArgument $privateKeyPath)
+    $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -Version {1} -SigningKeyPath {2} -Channel Beta' -f (ConvertTo-QuotedArgument $buildScript),$version,(ConvertTo-QuotedArgument $privateKeyPath)
     $process = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -PassThru -WindowStyle Hidden -Wait -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
     if ($process.ExitCode -ne 0) {
         $details = if (Test-Path -LiteralPath $stderrPath) { [IO.File]::ReadAllText($stderrPath).Trim() } else { "ExitCode=$($process.ExitCode)" }
@@ -90,8 +90,8 @@ try {
     $appHash = (Get-FileHash -LiteralPath $releaseAppPath -Algorithm SHA256).Hash
     $updaterHash = (Get-FileHash -LiteralPath $releaseUpdaterPath -Algorithm SHA256).Hash
     $appText = [IO.File]::ReadAllText($releaseAppPath)
-    $versionMatch = ($manifest.version -eq $version) -and ($manifest.appFile -ceq "PCRoomManager.ps1") -and ($manifest.appSha256 -ceq $appHash) -and ($manifest.updaterFile -ceq "Update-Application.ps1") -and ($manifest.updaterSha256 -ceq $updaterHash) -and ($appText -match '(?m)^\s*APP_VERSION\s*=\s*"' + [regex]::Escape($version) + '"')
-    Write-TestResult -Name "manifest-version-hashes" -Success $versionMatch -Detail "Version・APP_VERSION・appSha256・updaterSha256を照合"
+    $versionMatch = ($manifest.version -eq $version) -and ($manifest.channel -ceq "beta") -and ($manifest.appFile -ceq "PCRoomManager.ps1") -and ($manifest.appSha256 -ceq $appHash) -and ($manifest.updaterFile -ceq "Update-Application.ps1") -and ($manifest.updaterSha256 -ceq $updaterHash) -and ($appText -match '(?m)^\s*APP_VERSION\s*=\s*"' + [regex]::Escape($version) + '"') -and ($appText -match '(?m)^\s*UPDATE_CHANNEL\s*=\s*"beta"')
+    Write-TestResult -Name "manifest-version-hashes" -Success $versionMatch -Detail "Version・Channel・APP_VERSION・UPDATE_CHANNEL・各SHA-256を照合"
     if (-not $versionMatch) { throw "manifestとアプリ/Updaterのバージョンまたはハッシュが一致しません。" }
 
     $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()

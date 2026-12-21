@@ -31,7 +31,8 @@ $Script:CONST = @{
     WINDOW_WIDTH          = 1100
     WINDOW_HEIGHT         = 780
     APP_VERSION           = "0.0.0-dev"
-    RELEASE_API_URL       = "https://api.github.com/repos/RsClad-STUDIO/PCRoomManager/releases/latest"
+    UPDATE_CHANNEL        = "stable" # Build-Release.ps1で固定
+    RELEASE_API_URL       = "https://api.github.com/repos/RsClad-STUDIO/PCRoomManager/releases?per_page=20"
 
     # 座席ボタン(グリッド自動配置用)
     GRID_COLS             = 7
@@ -2807,6 +2808,38 @@ function Invoke-ReleaseUpdateDownloadCompletion {
     }
 }
 
+function Select-UpdateRelease {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][AllowEmptyCollection()][object[]]$Releases,
+        [Parameter(Mandatory=$true)][ValidateSet("beta","stable")][string]$Channel,
+        [Parameter(Mandatory=$true)][string]$CurrentVersion
+    )
+    if ($CurrentVersion -notmatch '^(?<Version>\d+\.\d+\.\d+)$') { throw "Current application version is invalid." }
+    $current = [version]$Matches.Version
+    $candidates = New-Object System.Collections.Generic.List[object]
+    foreach ($release in $Releases) {
+        if ($null -eq $release -or $release.draft -eq $true) { continue }
+        if ($Channel -eq "stable" -and $release.prerelease -ne $false) { continue }
+        if ($Channel -eq "beta" -and $release.prerelease -notin @($true,$false)) { continue }
+        $tag = [string]$release.tag_name
+        if ($tag -notmatch '^v(?<Version>\d+\.\d+\.\d+)$') { continue }
+        $versionText = $Matches.Version
+        $version = [version]$versionText
+        if ($version -le $current) { continue }
+        $zipName = "PCRoomManager-$tag.zip"
+        $assets = @($release.assets)
+        $zipAssets = @($assets | Where-Object { $_.name -ceq $zipName })
+        $hashAssets = @($assets | Where-Object { $_.name -ceq "$zipName.sha256" })
+        if ($zipAssets.Count -ne 1 -or $hashAssets.Count -ne 1) { continue }
+        if ([string]::IsNullOrWhiteSpace([string]$zipAssets[0].browser_download_url) -or [string]::IsNullOrWhiteSpace([string]$hashAssets[0].browser_download_url)) { continue }
+        $null = $candidates.Add([pscustomobject]@{ Version=$version; VersionText=$versionText; Tag=$tag; Release=$release; ZipName=$zipName; ZipUrl=[string]$zipAssets[0].browser_download_url; HashUrl=[string]$hashAssets[0].browser_download_url })
+    }
+    $selected = @($candidates | Sort-Object -Property Version -Descending | Select-Object -First 1)
+    if ($selected.Count -eq 0) { return @{ Available=$false; Current=$CurrentVersion; Channel=$Channel } }
+    return @{ Available=$true; Current=$CurrentVersion; Version=$selected[0].VersionText; Tag=$selected[0].Tag; Body=[string]$selected[0].Release.body; ZipName=$selected[0].ZipName; ZipUrl=$selected[0].ZipUrl; HashUrl=$selected[0].HashUrl; Channel=$Channel; Prerelease=([bool]$selected[0].Release.prerelease) }
+}
+
 function Start-ReleaseUpdateCheck {
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部WinFormsヘルパーです。更新確認は起動後の専用Runspaceで行い、ユーザーへの更新確認はUIスレッドで行うため、ShouldProcessは適用しません。')]
     param()
@@ -2818,81 +2851,49 @@ $stage = "APIへの接続"
 $httpStatus = $null
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    . ([scriptblock]::Create([string]$inputData.SelectionFunctionText))
     $apiUri=$null
     if(-not [Uri]::TryCreate([string]$inputData.ReleaseApiUrl,[UriKind]::Absolute,[ref]$apiUri)){throw "Release API URL is invalid."}
-    $isLoopbackApi=($apiUri.Scheme -ceq "http" -and $apiUri.Host -in @("127.0.0.1","localhost") -and $apiUri.Port -eq 8080 -and $apiUri.AbsolutePath -ceq "/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest" -and -not $apiUri.Query -and -not $apiUri.UserInfo)
-    $isProductionApi=($apiUri.Scheme -ceq "https" -and $apiUri.Host -ceq "api.github.com" -and $apiUri.Port -eq 443 -and $apiUri.AbsolutePath -ceq "/repos/RsClad-STUDIO/PCRoomManager/releases/latest" -and -not $apiUri.Query -and -not $apiUri.UserInfo)
+    $expectedQuery = "?per_page=20"
+    $expectedPath = "/repos/RsClad-STUDIO/PCRoomManager/releases"
+    $expectedLocalPath = "/api/repos/RsClad-STUDIO/PCRoomManager/releases"
+    $isLoopbackApi=($apiUri.Scheme -ceq "http" -and $apiUri.Host -in @("127.0.0.1","localhost") -and $apiUri.Port -eq 8080 -and $apiUri.AbsolutePath -ceq $expectedLocalPath -and $apiUri.Query -ceq $expectedQuery -and -not $apiUri.UserInfo)
+    $isProductionApi=($apiUri.Scheme -ceq "https" -and $apiUri.Host -ceq "api.github.com" -and $apiUri.Port -eq 443 -and $apiUri.AbsolutePath -ceq $expectedPath -and $apiUri.Query -ceq $expectedQuery -and -not $apiUri.UserInfo)
     if(-not ($isLoopbackApi -or $isProductionApi)){throw "Release API URL is not allowlisted."}
-    $request=[Net.HttpWebRequest]::Create($apiUri);$request.AllowAutoRedirect=$false;$request.Method="GET"
-    $request.UserAgent = "PCRoomManager"
-    $request.Accept = "application/vnd.github+json"
-    $request.Timeout = 7000
-    $request.ReadWriteTimeout = 7000
-    $response = $null
-    $reader = $null
+    $request=[Net.HttpWebRequest]::Create($apiUri);$request.AllowAutoRedirect=$false;$request.Method="GET";$request.UserAgent="PCRoomManager";$request.Accept="application/vnd.github+json";$request.Timeout=7000;$request.ReadWriteTimeout=7000
+    $response=$null;$reader=$null
     try {
-        $response = $request.GetResponse()
-        $httpStatus = [int]$response.StatusCode
-        $stage = "API応答の読み取り"
+        $response=$request.GetResponse();$httpStatus=[int]$response.StatusCode;$stage="API応答の読み取り"
         if($httpStatus -ne 200){throw "Release API returned an unexpected HTTP status."}
         if($response.ContentLength -gt 1MB){throw "Release API response exceeds 1 MiB."}
-        $reader=New-Object System.IO.StreamReader($response.GetResponseStream(),[Text.Encoding]::UTF8);$builder=New-Object Text.StringBuilder;[char[]]$chars=New-Object char[] 8192
+        $reader=New-Object System.IO.StreamReader($response.GetResponseStream(),[Text.Encoding]::UTF8);$builder=New-Object System.Text.StringBuilder;[char[]]$chars=New-Object char[] 8192
         while(($n=$reader.Read($chars,0,$chars.Length)) -gt 0){if($builder.Length+$n -gt 1MB){throw "Release API response exceeds 1 MiB."};[void]$builder.Append($chars,0,$n)}
         $json=$builder.ToString()
-    } finally {
-        if ($reader) { $reader.Dispose() }
-        if ($response) { $response.Dispose() }
-    }
-    $stage = "JSON解析"
-    $release = ConvertFrom-Json -InputObject $json
-    $tag = [string]$release.tag_name
-    if ($tag -notmatch '^v(?<Version>\d+\.\d+\.\d+)$') {
-        return @{ Available=$false; Error="Release tag format is unsupported."; Stage=$stage; HttpStatusCode=$httpStatus }
-    }
-    $latestVersionText = $Matches.Version
-    $latestVersion = [version]$latestVersionText
-    $stage = "バージョン判定"
-    $currentText = [string]$inputData.CurrentVersion
-    if ($currentText -notmatch '^(?<Version>\d+\.\d+\.\d+)') {
-        return @{ Available=$false; Error="Current application version is invalid."; Stage=$stage; HttpStatusCode=$httpStatus }
-    }
-    if ($latestVersion -le [version]$Matches.Version) {
-        return @{ Available=$false; Current=$currentText; Version=$latestVersionText; HttpStatusCode=$httpStatus }
-    }
-    $stage = "更新アセット確認"
-    $zipName = "PCRoomManager-$tag.zip"
-    $zipAsset = @($release.assets | Where-Object { $_.name -eq $zipName } | Select-Object -First 1)
-    $hashAsset = @($release.assets | Where-Object { $_.name -eq "$zipName.sha256" } | Select-Object -First 1)
-    if ($zipAsset.Count -eq 0 -or $hashAsset.Count -eq 0) {
-        return @{ Available=$false; Error="Release package assets are missing."; Stage=$stage; HttpStatusCode=$httpStatus }
-    }
-    foreach($asset in @(@{Url=[string]$zipAsset[0].browser_download_url;Name=$zipName},@{Url=[string]$hashAsset[0].browser_download_url;Name=("$zipName.sha256")})){
+    } finally { if($reader){$reader.Dispose()};if($response){$response.Dispose()} }
+    $stage="JSON解析";$releaseData=ConvertFrom-Json -InputObject $json
+    if($releaseData -isnot [System.Array]){throw "Release API response must be a JSON array."}
+    if($releaseData.Count -gt 20){throw "Release API response exceeds the configured page limit."}
+    $stage="バージョン判定"
+    $selection=Select-UpdateRelease -Releases @($releaseData) -Channel ([string]$inputData.Channel) -CurrentVersion ([string]$inputData.CurrentVersion)
+    if(-not $selection.Available){return @{Available=$false;Current=$selection.Current;Channel=$selection.Channel;HttpStatusCode=$httpStatus}}
+    $stage="更新アセットURL確認"
+    foreach($asset in @(@{Url=$selection.ZipUrl;Name=$selection.ZipName},@{Url=$selection.HashUrl;Name=("$($selection.ZipName).sha256")})){
         $assetUri=$null
-        if(-not [Uri]::TryCreate($asset.Url,[UriKind]::Absolute,[ref]$assetUri) -or $assetUri.UserInfo -or $assetUri.Query -or $assetUri.Fragment){throw "Release asset URL is invalid."}
+        if(-not [Uri]::TryCreate([string]$asset.Url,[UriKind]::Absolute,[ref]$assetUri) -or $assetUri.UserInfo -or $assetUri.Query -or $assetUri.Fragment){throw "Release asset URL is invalid."}
         $local=($isLoopbackApi -and $assetUri.Scheme -ceq "http" -and $assetUri.Host -in @("127.0.0.1","localhost") -and $assetUri.Port -eq 8080 -and $assetUri.AbsolutePath -ceq ("/assets/"+$asset.Name))
-        $github=($isProductionApi -and $assetUri.Scheme -ceq "https" -and $assetUri.Host -ceq "github.com" -and $assetUri.Port -eq 443 -and $assetUri.AbsolutePath -ceq ("/RsClad-STUDIO/PCRoomManager/releases/download/$tag/"+$asset.Name))
+        $github=($isProductionApi -and $assetUri.Scheme -ceq "https" -and $assetUri.Host -ceq "github.com" -and $assetUri.Port -eq 443 -and $assetUri.AbsolutePath -ceq ("/RsClad-STUDIO/PCRoomManager/releases/download/$($selection.Tag)/"+$asset.Name))
         if(-not ($local -or $github)){throw "Release asset URL is outside the allowlist."}
     }
-    return @{
-        Available=$true
-        Current=$currentText
-        Version=$latestVersionText
-        Tag=$tag
-        Body=[string]$release.body
-        HttpStatusCode=$httpStatus
-        ZipName=$zipName
-        ZipUrl=[string]$zipAsset[0].browser_download_url
-        HashUrl=[string]$hashAsset[0].browser_download_url
-    }
-} catch {
-    return @{ Available=$false; Error=$_.Exception.Message; Stage=$stage; HttpStatusCode=$httpStatus }
-}
-'@
+    $selection.HttpStatusCode=$httpStatus;return $selection
+} catch { return @{Available=$false;Error=$_.Exception.Message;Stage=$stage;HttpStatusCode=$httpStatus} }
+'@'@
 
     Write-Log "オンライン更新確認を開始: $($Script:CONST.RELEASE_API_URL)" -Level INFO
     $arguments = @{
         ReleaseApiUrl = [string]$Script:CONST.RELEASE_API_URL
         CurrentVersion = [string]$Script:CONST.APP_VERSION
+        Channel = [string]$Script:CONST.UPDATE_CHANNEL
+        SelectionFunctionText = ("function Select-UpdateRelease {" + [Environment]::NewLine + (Get-Command Select-UpdateRelease).ScriptBlock.ToString() + [Environment]::NewLine + "}")
     }
     try {
         $Script:UpdateCheckWorker = Start-UpdateRunspaceTask -ScriptText $checkScript -Argument $arguments -TaskName "ReleaseUpdateCheck"
