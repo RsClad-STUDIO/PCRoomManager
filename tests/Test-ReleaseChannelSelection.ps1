@@ -16,6 +16,7 @@ $script:failed = 0
 function Write-TestResult { [CmdletBinding(PositionalBinding=$false)] param([Parameter(Mandatory=$true)][string]$Name,[Parameter(Mandatory=$true)][bool]$Success,[Parameter(Mandatory=$true)][string]$Detail); if($Success){$script:passed++;Write-Output ("[PASS] {0}: {1}" -f $Name,$Detail)}else{$script:failed++;Write-Output ("[FAIL] {0}: {1}" -f $Name,$Detail)} }
 function Get-ReleaseFixture {
     [CmdletBinding(PositionalBinding=$false)]
+    [OutputType([hashtable])]
     param([Parameter(Mandatory=$true)][string]$Version,[Parameter(Mandatory=$true)][bool]$Prerelease,[bool]$Draft=$false,[bool]$AssetsValid=$true)
     $tag="v$Version";$assets=@()
     if($AssetsValid){$assets=@(
