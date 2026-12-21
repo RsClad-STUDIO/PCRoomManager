@@ -2810,6 +2810,7 @@ function Invoke-ReleaseUpdateDownloadCompletion {
 
 function Select-UpdateRelease {
     [CmdletBinding()]
+    [OutputType([hashtable])]
     param(
         [Parameter(Mandatory=$true)][AllowEmptyCollection()][object[]]$Releases,
         [Parameter(Mandatory=$true)][ValidateSet("beta","stable")][string]$Channel,
