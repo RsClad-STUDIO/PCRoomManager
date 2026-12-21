@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,12 +19,97 @@ VERSION = os.environ.get("MOCK_VERSION") or "0.0.1"
 SCENARIO = (os.environ.get("MOCK_SCENARIO") or "normal").strip().lower()
 HOST = "0.0.0.0"
 PORT = int(os.environ.get("MOCK_PORT") or "8080")
-API_PATH = "/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest"
+API_PATH = "/api/repos/RsClad-STUDIO/PCRoomManager/releases"
+ZIP_PATTERN = re.compile(r"^PCRoomManager-v(?P<version>\d+\.\d+\.\d+)\.zip$")
 
 
-def release_paths():
-    zip_name = f"PCRoomManager-v{VERSION}.zip"
+def release_paths(version: str):
+    zip_name = f"PCRoomManager-v{version}.zip"
     return zip_name, DATA_DIR / zip_name, DATA_DIR / f"{zip_name}.sha256"
+
+
+def configured_versions():
+    configured = os.environ.get("MOCK_RELEASE_VERSIONS", "").strip()
+    if not configured:
+        return [VERSION]
+    versions = []
+    for item in configured.split(","):
+        version = item.strip()
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise ValueError(f"Invalid MOCK_RELEASE_VERSIONS entry: {version!r}")
+        if version not in versions:
+            versions.append(version)
+    return versions
+
+
+def release_metadata(version: str):
+    zip_name, zip_path, hash_path = release_paths(version)
+    if not zip_path.is_file() or not hash_path.is_file():
+        return None
+    try:
+        with zipfile.ZipFile(zip_path, "r") as archive:
+            manifest = json.loads(archive.read("release-manifest.json").decode("utf-8-sig"))
+    except (OSError, KeyError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid release package {zip_name}: {exc}") from exc
+
+    if manifest.get("version") != version:
+        raise ValueError(f"Release manifest version mismatch: {zip_name}")
+    channel = manifest.get("channel")
+    if channel not in ("beta", "stable"):
+        raise ValueError(f"Release channel is invalid: {zip_name}")
+
+    tag = f"v{version}"
+    assets = [
+        {
+            "name": zip_name,
+            "browser_download_url": f"http://127.0.0.1:{PORT}/assets/{zip_name}",
+        },
+        {
+            "name": f"{zip_name}.sha256",
+            "browser_download_url": f"http://127.0.0.1:{PORT}/assets/{zip_name}.sha256",
+        },
+    ]
+    if SCENARIO == "missing-assets":
+        assets = []
+    if SCENARIO == "invalid-tag":
+        tag = "latest"
+    return {
+        "url": f"http://127.0.0.1:{PORT}{API_PATH}?per_page=20",
+        "html_url": "https://github.com/RsClad-STUDIO/PCRoomManager/releases",
+        "tag_name": tag,
+        "name": f"PCRoomManager {tag}",
+        "body": "Local mock release. This is test data, not a published GitHub Release.",
+        "draft": False,
+        "prerelease": channel == "beta",
+        "assets": assets,
+    }
+
+
+def release_list():
+    if SCENARIO == "no-update":
+        return [{
+            "tag_name": "v0.0.0",
+            "name": "PCRoomManager v0.0.0",
+            "body": "No-update test fixture.",
+            "draft": False,
+            "prerelease": False,
+            "assets": [],
+        }]
+
+    releases = []
+    for version in configured_versions():
+        release = release_metadata(version)
+        if release is not None:
+            releases.append(release)
+
+    def version_key(release):
+        match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", release["tag_name"])
+        if not match:
+            return (0, 0, 0)
+        return tuple(int(part) for part in match.groups())
+
+    releases.sort(key=version_key, reverse=True)
+    return releases[:20]
 
 
 def rewrite_zip(source, mode):
@@ -32,28 +118,40 @@ def rewrite_zip(source, mode):
         output_stream, "w", compression=zipfile.ZIP_DEFLATED
     ) as changed:
         for name in original.namelist():
-            if mode == "missing-manifest" and name == "release-manifest.json": continue
-            if mode == "missing-app" and name == "PCRoomManager.ps1": continue
-            if mode == "duplicate-entry" and name == "Update-Application.ps1": continue
+            if mode == "missing-manifest" and name == "release-manifest.json":
+                continue
+            if mode == "missing-app" and name == "PCRoomManager.ps1":
+                continue
+            if mode == "duplicate-entry" and name == "Update-Application.ps1":
+                continue
             payload = original.read(name)
             target_name = "../PCRoomManager.ps1" if mode == "zip-traversal" and name == "PCRoomManager.ps1" else name
-            if mode == "oversized-app" and name == "PCRoomManager.ps1": payload = b"X" * (8 * 1024 * 1024 + 1)
-            if name == "release-manifest.sig" and mode == "signature-mismatch": payload = (b"A" if not payload.startswith(b"A") else b"B") + payload[1:]
+            if mode == "oversized-app" and name == "PCRoomManager.ps1":
+                payload = b"X" * (8 * 1024 * 1024 + 1)
+            if name == "release-manifest.sig" and mode == "signature-mismatch":
+                payload = (b"A" if not payload.startswith(b"A") else b"B") + payload[1:]
             if name == "release-manifest.json" and mode in ("manifest-version-mismatch", "manifest-hash-mismatch"):
                 manifest = json.loads(payload.decode("utf-8-sig"))
-                if mode == "manifest-version-mismatch": manifest["version"] = "9.9.9"
-                else: manifest["appSha256"] = "0" * 64
+                if mode == "manifest-version-mismatch":
+                    manifest["version"] = "9.9.9"
+                else:
+                    manifest["appSha256"] = "0" * 64
                 payload = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
             changed.writestr(target_name, payload)
-        if mode == "duplicate-entry": changed.writestr("PCRoomManager.ps1", original.read("PCRoomManager.ps1"))
-        elif mode == "extra-entry": changed.writestr("unexpected.txt", b"unexpected")
+        if mode == "duplicate-entry":
+            changed.writestr("PCRoomManager.ps1", original.read("PCRoomManager.ps1"))
+        elif mode == "extra-entry":
+            changed.writestr("unexpected.txt", b"unexpected")
     return output_stream.getvalue()
 
 
-def package_bytes():
-    zip_name, zip_path, hash_path = release_paths()
+def package_bytes(zip_name: str):
+    if not ZIP_PATTERN.fullmatch(zip_name):
+        raise ValueError("Invalid asset filename")
+    version = ZIP_PATTERN.fullmatch(zip_name).group("version")
+    _, zip_path, hash_path = release_paths(version)
     if not zip_path.is_file() or not hash_path.is_file():
-        raise FileNotFoundError(f"Release ZIP or checksum not found in {DATA_DIR}")
+        raise FileNotFoundError(f"Release ZIP or checksum not found in {DATA_DIR}: {zip_name}")
     zip_data = zip_path.read_bytes()
 
     mutations = (
@@ -73,7 +171,7 @@ def package_bytes():
         hash_data = f"{digest}  {zip_name}\n".encode("ascii")
     else:
         hash_data = hash_path.read_bytes()
-    return zip_name, zip_data, hash_data
+    return zip_data, hash_data
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -104,10 +202,16 @@ class Handler(BaseHTTPRequestHandler):
                         "application/vnd.github+json; charset=utf-8")
 
     def do_GET(self):
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/healthz":
-            self.send_json(200, {"status": "ok", "scenario": SCENARIO, "version": VERSION})
-        elif path == API_PATH:
+            self.send_json(200, {
+                "status": "ok",
+                "scenario": SCENARIO,
+                "version": VERSION,
+                "release_versions": configured_versions(),
+            })
+        elif path == API_PATH and parsed.query == "per_page=20":
             self.handle_release_api()
         elif path.startswith("/assets/"):
             self.handle_asset(unquote(path[len("/assets/"):]))
@@ -132,27 +236,10 @@ class Handler(BaseHTTPRequestHandler):
         if SCENARIO == "invalid-json":
             self.send_bytes(200, b'{"tag_name":', "application/json")
             return
-
-        tag = "v0.0.0" if SCENARIO == "no-update" else f"v{VERSION}"
-        if SCENARIO == "invalid-tag":
-            tag = "latest"
-        assets = []
-        if SCENARIO not in ("missing-assets", "no-update"):
-            zip_name, _, _ = release_paths()
-            assets = [
-                {"name": zip_name, "browser_download_url": f"http://127.0.0.1:{PORT}/assets/{zip_name}"},
-                {"name": f"{zip_name}.sha256", "browser_download_url": f"http://127.0.0.1:{PORT}/assets/{zip_name}.sha256"},
-            ]
-        self.send_json(200, {
-            "url": f"http://127.0.0.1:{PORT}{API_PATH}",
-            "html_url": "https://github.com/RsClad-STUDIO/PCRoomManager/releases",
-            "tag_name": tag,
-            "name": f"PCRoomManager {tag}",
-            "body": "Local mock release. This is test data, not a published GitHub Release.",
-            "draft": False,
-            "prerelease": False,
-            "assets": assets,
-        })
+        try:
+            self.send_json(200, release_list())
+        except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+            self.send_json(500, {"message": str(exc)})
 
     def handle_asset(self, filename):
         if not filename or Path(filename).name != filename:
@@ -179,15 +266,17 @@ class Handler(BaseHTTPRequestHandler):
         if SCENARIO == "asset-500":
             self.send_json(500, {"message": "Mock asset server error"})
             return
+        is_checksum = filename.endswith(".zip.sha256")
+        zip_name = filename[:-7] if is_checksum else filename
         try:
-            zip_name, zip_data, hash_data = package_bytes()
-        except (OSError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+            zip_data, hash_data = package_bytes(zip_name)
+        except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
             self.send_json(500, {"message": str(exc)})
             return
-        if filename == zip_name:
-            payload, content_type = zip_data, "application/zip"
-        elif filename == f"{zip_name}.sha256":
+        if is_checksum:
             payload, content_type = hash_data, "text/plain; charset=utf-8"
+        elif filename == zip_name:
+            payload, content_type = zip_data, "application/zip"
         else:
             self.send_json(404, {"message": "Unknown asset"})
             return
@@ -195,11 +284,14 @@ class Handler(BaseHTTPRequestHandler):
             200,
             payload,
             content_type,
-            truncate=(SCENARIO == "asset-truncate" or (SCENARIO == "zip-truncate" and filename == zip_name)),
+            truncate=(SCENARIO == "asset-truncate" or (SCENARIO == "zip-truncate" and not is_checksum)),
         )
 
 
 if __name__ == "__main__":
-    print(f"Mock release server on {HOST}:{PORT}; version={VERSION}; scenario={SCENARIO}; data={DATA_DIR}",
-          flush=True)
+    print(
+        f"Mock release server on {HOST}:{PORT}; version={VERSION}; "
+        f"scenario={SCENARIO}; releases={configured_versions()}; data={DATA_DIR}",
+        flush=True,
+    )
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
