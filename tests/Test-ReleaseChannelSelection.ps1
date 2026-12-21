@@ -25,14 +25,18 @@ function New-ReleaseFixture {
 }
 try {
     $releases=@((New-ReleaseFixture "1.2.0" $false),(New-ReleaseFixture "1.3.0" $true),(New-ReleaseFixture "1.1.0" $false),(New-ReleaseFixture "1.5.0" $true $true),(New-ReleaseFixture "1.6.0" $true $false $false),(New-ReleaseFixture "1.4.0" $false))
+    $betaPrerelease=Select-UpdateRelease -Releases @($releases[0],$releases[1]) -Channel beta -CurrentVersion "1.0.0"
+    Write-TestResult "beta-selects-prerelease" ($betaPrerelease.Available -and $betaPrerelease.Version -eq "1.3.0" -and $betaPrerelease.Prerelease) "Betaは公開Prereleaseを候補に含める"
     $beta=Select-UpdateRelease -Releases $releases -Channel beta -CurrentVersion "1.0.0"
-    Write-TestResult "beta-selects-prerelease" ($beta.Available -and $beta.Version -eq "1.3.0" -and $beta.Prerelease) "Betaは最新公開Prereleaseを含める"
+    Write-TestResult "beta-selects-newest-overall" ($beta.Available -and $beta.Version -eq "1.4.0" -and -not $beta.Prerelease) "BetaはPrereleaseとStableのうち最も新しい版を選択"
     $stable=Select-UpdateRelease -Releases $releases -Channel stable -CurrentVersion "1.0.0"
     Write-TestResult "stable-excludes-prerelease" ($stable.Available -and $stable.Version -eq "1.4.0" -and -not $stable.Prerelease) "StableはPrereleaseを除外"
     $betaStable=Select-UpdateRelease -Releases $releases -Channel beta -CurrentVersion "1.3.0"
     Write-TestResult "beta-to-newer-stable" ($betaStable.Available -and $betaStable.Version -eq "1.4.0" -and -not $betaStable.Prerelease) "Betaは新しいStableへ更新可能"
     $none=Select-UpdateRelease -Releases @((New-ReleaseFixture "1.0.0" $false),(New-ReleaseFixture "0.9.9" $true)) -Channel beta -CurrentVersion "1.0.0"
     Write-TestResult "same-and-older-ignored" (-not $none.Available) "同一・旧版を選択しない"
+    $empty=Select-UpdateRelease -Releases @() -Channel stable -CurrentVersion "1.0.0"
+    Write-TestResult "empty-release-list" (-not $empty.Available) "空のRelease一覧を更新なしとして扱う"
     $bad=New-ReleaseFixture "2.0.0" $false;$bad.tag_name="release-2.0.0"
     $fallback=Select-UpdateRelease -Releases @($bad,(New-ReleaseFixture "1.9.0" $false)) -Channel stable -CurrentVersion "1.0.0"
     Write-TestResult "invalid-tag-skipped" ($fallback.Available -and $fallback.Version -eq "1.9.0") "不正タグをスキップ"
