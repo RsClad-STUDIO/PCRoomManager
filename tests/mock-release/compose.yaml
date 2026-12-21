@@ -8,6 +8,7 @@ services:
       - "8080:8080"
     environment:
       - MOCK_VERSION
+      - MOCK_RELEASE_VERSIONS
       - MOCK_SCENARIO
       - MOCK_API_DELAY_SECONDS
       - MOCK_ASSET_DELAY_SECONDS
