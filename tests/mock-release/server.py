@@ -20,6 +20,7 @@ SCENARIO = (os.environ.get("MOCK_SCENARIO") or "normal").strip().lower()
 HOST = "0.0.0.0"
 PORT = int(os.environ.get("MOCK_PORT") or "8080")
 API_PATH = "/api/repos/RsClad-STUDIO/PCRoomManager/releases"
+LEGACY_API_PATH = API_PATH + "/latest"
 ZIP_PATTERN = re.compile(r"^PCRoomManager-v(?P<version>\d+\.\d+\.\d+)\.zip$")
 
 
@@ -213,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
             })
         elif path == API_PATH and parsed.query == "per_page=20":
             self.handle_release_api()
+        elif path == LEGACY_API_PATH:
+            self.handle_legacy_release_api()
         elif path.startswith("/assets/"):
             self.handle_asset(unquote(path[len("/assets/"):]))
         else:
@@ -238,6 +241,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             self.send_json(200, release_list())
+        except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+            self.send_json(500, {"message": str(exc)})
+
+    def handle_legacy_release_api(self):
+        if SCENARIO == "no-update":
+            self.send_json(200, release_list()[0])
+            return
+        if SCENARIO in ("api-delay", "api-redirect", "api-404", "api-500", "invalid-json"):
+            self.handle_release_api()
+            return
+        try:
+            releases = release_list()
+            if not releases:
+                self.send_json(200, {})
+                return
+            self.send_json(200, releases[0])
         except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
             self.send_json(500, {"message": str(exc)})
 
