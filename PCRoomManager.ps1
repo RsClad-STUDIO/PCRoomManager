@@ -2819,7 +2819,7 @@ function Select-UpdateRelease {
     $current = [version]$Matches.Version
     $candidates = New-Object System.Collections.Generic.List[object]
     foreach ($release in $Releases) {
-        if ($null -eq $release -or $release.draft -eq $true) { continue }
+        if ($null -eq $release -or $release.draft -ne $false) { continue }
         if ($Channel -eq "stable" -and $release.prerelease -ne $false) { continue }
         if ($Channel -eq "beta" -and $release.prerelease -notin @($true,$false)) { continue }
         $tag = [string]$release.tag_name
