@@ -32,7 +32,7 @@ $composePath = Join-Path $sourceRoot 'tests\mock-release\compose.yaml'
 $overridePath = Join-Path $WorkspacePath "compose.channel-test-$runId.override.yaml"
 $project = "pcrm-channel-test-$runId"
 $container = "pcrm-mock-release-$runId"
-$logPath = Join-Path $runtimeRoot 'Logs\PCRoomManager.log'
+$logPath = Join-Path (Split-Path -Parent $runtimeRoot) 'Logs\PCRoomManager.log'
 $ps51 = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $newApi = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases?per_page=20'
 $legacyApi = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest'
