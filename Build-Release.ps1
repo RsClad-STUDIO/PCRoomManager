@@ -105,7 +105,16 @@ try {
         (New-Object Text.UTF8Encoding($false))
     )
 
-    Compress-Archive -Path (Join-Path $packagePath "*") -DestinationPath $zipPath -CompressionLevel Optimal
+    # Use .NET ZipFile instead of Compress-Archive. The latter writes progress
+    # records through the host UI and can fail in nested/redirected PowerShell
+    # hosts even when the archive operation itself is otherwise valid.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $packagePath,
+        $zipPath,
+        [System.IO.Compression.CompressionLevel]::Optimal,
+        $false
+    )
 
     $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText(
