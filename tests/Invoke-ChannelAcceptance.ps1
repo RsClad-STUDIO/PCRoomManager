@@ -3,16 +3,17 @@
 .SYNOPSIS
     PCRoomManager の Beta / Stable 更新チャネルを隔離Runtimeで連続受け入れテストします。
 .DESCRIPTION
-    0.0.4 (legacy) -> 0.0.5 Beta -> 0.0.6 Beta -> 0.0.7 Stable。
+    Synthetic 0.0.4 Beta -> 0.0.5 Beta -> 0.0.6 Beta -> 0.0.7 Stable。
+    0.0.4 is built from the current source; it is not the historical 0.0.4 release.
     既存Runtime、既存dist、既存Dockerコンテナ／イメージは削除しません。
 .NOTES
     Windows PowerShell 5.1 / PowerShell 7で実行可能。パッケージビルドにはWindows PowerShell 5.1、Docker Desktopが必要です。
-    初期Workspaceは PCRoomManager-ChannelTest-20261222 を想定します。
+    初期Workspaceは Initialize-ChannelAcceptanceWorkspace.ps1 で新規生成します。
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactive acceptance-test console output intentionally uses host colors.')]
 [CmdletBinding()]
 param(
-    [string]$WorkspacePath = (Join-Path $env:LOCALAPPDATA 'PCRoomManager-ChannelTest-20261222'),
+    [string]$WorkspacePath = (Join-Path $env:LOCALAPPDATA 'PCRoomManager-ChannelTest-Synthetic-20261222'),
     [string]$SigningKeyPath = (Join-Path $HOME 'Documents\PCRoomManagerSigning\private-key.xml')
 )
 Set-StrictMode -Version Latest
@@ -25,6 +26,7 @@ $runtimeRoot = Join-Path $WorkspacePath 'runtime\PCRoomManager-0.0.4'
 $appPath = Join-Path $runtimeRoot 'PCRoomManager.ps1'
 $updaterPath = Join-Path $runtimeRoot 'Update-Application.ps1'
 $manifestPath = Join-Path $runtimeRoot 'release-manifest.json'
+$baselineRecordPath = Join-Path $WorkspacePath 'SyntheticBaseline.json'
 $initialBackup = Join-Path $WorkspacePath "PCRoomManager-0.0.4-original-$runId.ps1"
 $buildRoot = Join-Path $WorkspacePath "test-build-$runId"
 $distPath = Join-Path $buildRoot 'dist'
@@ -242,17 +244,24 @@ function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions,[ValidateSet
 try {
     Write-Phase 'Preflight'
     if (-not (Test-Path -LiteralPath $WorkspacePath -PathType Container)) { throw "workspace missing: $WorkspacePath" }
-    foreach ($p in @($appPath,$updaterPath,$manifestPath,$composePath)) {
+    foreach ($p in @($appPath,$updaterPath,$manifestPath,$baselineRecordPath,$composePath)) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "required file missing: $p" }
     }
     if ((Get-AppVersion) -cne '0.0.4' -or (Test-Path -LiteralPath "$appPath.previous") -or (Get-AppProcess).Count) {
         throw 'Runtime is not a clean 0.0.4 test instance, or it is currently running.'
     }
     $m = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$m.version -cne '0.0.4' -or
+    $baselineRecord = Get-Content -LiteralPath $baselineRecordPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([string]$baselineRecord.baselineType -cne 'synthetic-current-source' -or
+        [string]$baselineRecord.version -cne '0.0.4' -or
+        [string]$baselineRecord.channel -cne 'beta' -or
+        [string]$m.version -cne '0.0.4' -or
+        [string]$m.channel -cne 'beta' -or
         (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash -ine [string]$m.appSha256 -or
-        (Get-FileHash -LiteralPath $updaterPath -Algorithm SHA256).Hash -ine [string]$m.updaterSha256) {
-        throw 'Initial 0.0.4 files do not match their manifest hashes.'
+        (Get-FileHash -LiteralPath $updaterPath -Algorithm SHA256).Hash -ine [string]$m.updaterSha256 -or
+        [string]$baselineRecord.appSha256 -ine [string]$m.appSha256 -or
+        [string]$baselineRecord.updaterSha256 -ine [string]$m.updaterSha256) {
+        throw 'Initial synthetic 0.0.4 Beta files do not match their baseline record and manifest.'
     }
     if (Test-Path -LiteralPath $initialBackup) { throw "backup already exists: $initialBackup" }
     Copy-Item -LiteralPath $appPath -Destination $initialBackup
