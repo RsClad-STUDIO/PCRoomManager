@@ -112,12 +112,13 @@ function Assert-Package([string]$Version,[string]$Channel) {
     Write-Host "[PASS] $Version / $Channel / SHA-256"
 }
 function New-TestPackageSet {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     param([string]$SigningKeyPath)
     if (-not (Test-Path -LiteralPath $sourceRoot -PathType Container)) { throw "source folder missing: $sourceRoot" }
     if (-not (Test-Path -LiteralPath $SigningKeyPath -PathType Leaf)) { throw "signing key missing: $SigningKeyPath" }
     if (-not (Test-Path -LiteralPath $ps51 -PathType Leaf)) { throw 'Windows PowerShell 5.1がありません。' }
     if (Test-Path -LiteralPath $buildRoot) { throw "build folder already exists: $buildRoot" }
+    if (-not $PSCmdlet.ShouldProcess($buildRoot, 'Create test build packages')) { return }
     New-Item -ItemType Directory -Path $buildRoot | Out-Null
     foreach ($n in @('PCRoomManager.ps1','Update-Application.ps1','Build-Release.ps1')) {
         $src = Join-Path $sourceRoot $n
