@@ -11,7 +11,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $sourceRoot = $null
 $buildRoot = $null
 $runtimeRoot = $null
-$legacyApi = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases?per_page=20'
+$newApi = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases?per_page=20'
 $ps51 = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
 if ([string]::IsNullOrWhiteSpace($WorkspacePath)) {
@@ -93,7 +93,7 @@ $apiPattern = '(?m)^(\s*RELEASE_API_URL\s*=\s*)"[^"]+"'
 if ([regex]::Matches($appText,$apiPattern).Count -ne 1) {
     throw 'RELEASE_API_URL definition is not unique in the isolated build copy.'
 }
-$appText = [regex]::Replace($appText,$apiPattern,('$1"' + $legacyApi + '"'))
+$appText = [regex]::Replace($appText,$apiPattern,('$1"' + $newApi + '"'))
 [IO.File]::WriteAllText($appPath,$appText,[Text.UTF8Encoding]::new($true))
 
 $builder = Join-Path $buildRoot 'Build-Release.ps1'
@@ -144,7 +144,7 @@ if ($appHash -ine [string]$manifest.appSha256 -or
 $runtimeAppText = [IO.File]::ReadAllText($runtimeApp,[Text.Encoding]::UTF8)
 if ($runtimeAppText -notmatch '(?m)^\s*APP_VERSION\s*=\s*"0\.0\.4"' -or
     $runtimeAppText -notmatch '(?m)^\s*UPDATE_CHANNEL\s*=\s*"beta"' -or
-    $runtimeAppText -notmatch [regex]::Escape($legacyApi)) {
+    $runtimeAppText -notmatch [regex]::Escape($newApi)) {
     throw 'Synthetic baseline app version, channel, or legacy API URL is incorrect.'
 }
 
@@ -176,7 +176,7 @@ $baselineRecord = [ordered]@{
     appSha256 = $appHash
     updaterSha256 = $updaterHash
     packageSha256 = $actualZipHash
-    releaseApiUrl = $legacyApi
+    releaseApiUrl = $newApi
     historicalCompatibilityClaim = $false
 }
 $baselineRecordPath = Join-Path $WorkspacePath 'SyntheticBaseline.json'
