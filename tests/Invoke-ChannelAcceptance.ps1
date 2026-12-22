@@ -37,7 +37,6 @@ $container = "pcrm-mock-release-$runId"
 $logPath = Join-Path (Split-Path -Parent $runtimeRoot) 'Logs\PCRoomManager.log'
 $ps51 = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $newApi = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases?per_page=20'
-$legacyApi = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest'
 $composeArgs = @()
 $serverStarted = $false
 $oldEnv = @{}
@@ -201,22 +200,15 @@ function Assert-BetaSelection([object[]]$Releases,[string]$Current,[string]$Expe
     if (-not $sel.Available -or $sel.Version -cne $Expected) { throw "Beta selection mismatch: expected $Expected, actual $($sel.Version)" }
     Write-Host "[PASS] Beta selection $Current -> $Expected"
 }
-function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions,[ValidateSet('legacy','multi')][string]$Mode) {
+function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions,[ValidateSet('multi')][string]$Mode) {
     Write-Phase "$From -> $To"
     Start-MockServer -Versions $Versions -Fallback $To
-    if ($Mode -eq 'legacy') {
-        $release = Invoke-RestMethod -Uri $legacyApi -TimeoutSec 10
-        if ($release.tag_name -cne "v$To" -or $release.prerelease -ne $true) { throw 'legacy endpoint did not return the expected Beta release.' }
-        Get-ReleaseAsset -Release $release -Version $To
-        Set-AppApiUrl -Url $legacyApi
-    } else {
-        $list = @(Invoke-RestMethod -Uri $newApi -TimeoutSec 10)
-        $target = @($list | Where-Object { $_.tag_name -ceq "v$To" })
-        if ($target.Count -ne 1) { throw "release missing from list: v$To" }
-        Get-ReleaseAsset -Release $target[0] -Version $To
-        Assert-BetaSelection -Releases $list -Current $From -Expected $To
-        Set-AppApiUrl -Url $newApi
-    }
+    $list = @(Invoke-RestMethod -Uri $newApi -TimeoutSec 10)
+    $target = @($list | Where-Object { $_.tag_name -ceq "v$To" })
+    if ($target.Count -ne 1) { throw "release missing from list: v$To" }
+    Get-ReleaseAsset -Release $target[0] -Version $To
+    Assert-BetaSelection -Releases $list -Current $From -Expected $To
+    Set-AppApiUrl -Url $newApi
     if ((Get-AppVersion) -cne $From) { throw "runtime version mismatch before update: expected $From" }
     $baseline = if (Test-Path -LiteralPath $logPath) { [IO.File]::ReadAllText($logPath,[Text.Encoding]::UTF8).Length } else { 0 }
     $launchArgs = @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-STA','-File',('"' + $appPath + '"'))
@@ -255,6 +247,7 @@ try {
     if ([string]$baselineRecord.baselineType -cne 'synthetic-current-source' -or
         [string]$baselineRecord.version -cne '0.0.4' -or
         [string]$baselineRecord.channel -cne 'beta' -or
+        [string]$baselineRecord.releaseApiUrl -cne $newApi -or
         [string]$m.version -cne '0.0.4' -or
         [string]$m.channel -cne 'beta' -or
         (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash -ine [string]$m.appSha256 -or
@@ -293,7 +286,7 @@ services:
     [IO.File]::WriteAllText($overridePath,$override,[Text.UTF8Encoding]::new($false))
     $composeArgs = @('compose','--project-name',$project,'--file',$composePath,'--file',$overridePath)
 
-    Invoke-Phase -From '0.0.4' -To '0.0.5' -Versions @('0.0.5') -Mode 'legacy'
+    Invoke-Phase -From '0.0.4' -To '0.0.5' -Versions @('0.0.5') -Mode 'multi'
     Invoke-Phase -From '0.0.5' -To '0.0.6' -Versions @('0.0.6') -Mode 'multi'
     Invoke-Phase -From '0.0.6' -To '0.0.7' -Versions @('0.0.6','0.0.7') -Mode 'multi'
     $results.Add('[INFO] Final 0.0.7 runtime retains its test-only loopback API URL so its signed app hash remains intact.')
