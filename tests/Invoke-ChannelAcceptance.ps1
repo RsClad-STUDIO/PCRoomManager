@@ -224,7 +224,7 @@ function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions) {
     }
     Write-Host '[PASS] replacement + signature/hash + staging + updater completion log'
     [void](Read-Host '完了通知を確認し、更新後アプリを終了してからEnter')
-    while ((Get-AppProcess).Count -gt 0) { [void](Read-Host 'アプリを終了してからEnter') }
+    while (@(Get-AppProcess).Count -gt 0) { [void](Read-Host 'アプリを終了してからEnter') }
     $prev = "$appPath.previous"
     if (-not (Test-Path -LiteralPath $prev -PathType Leaf)) { throw 'previous-version backup missing.' }
     $saved = "$prev.$From"
@@ -239,7 +239,7 @@ try {
     foreach ($p in @($appPath,$updaterPath,$manifestPath,$baselineRecordPath,$composePath)) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "required file missing: $p" }
     }
-    if ((Get-AppVersion) -cne '0.0.4' -or (Test-Path -LiteralPath "$appPath.previous") -or (Get-AppProcess).Count) {
+    if ((Get-AppVersion) -cne '0.0.4' -or (Test-Path -LiteralPath "$appPath.previous") -or @(Get-AppProcess).Count) {
         throw 'Runtime is not a clean 0.0.4 test instance, or it is currently running.'
     }
     $m = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
