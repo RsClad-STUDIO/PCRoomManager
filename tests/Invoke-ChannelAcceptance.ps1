@@ -208,7 +208,8 @@ function Assert-BetaSelection([object[]]$Releases,[string]$Current,[string]$Expe
             ('tag={0}; draft={1}; prerelease={2}; assets=[{3}]' -f $_.tag_name,$_.draft,$_.prerelease,$assetNames)
         }) -join ' | '
         $resultKeys = if ($sel -is [System.Collections.IDictionary]) { @($sel.Keys) -join ',' } else { '<null-or-non-dictionary>' }
-        throw "Beta selection mismatch: expected $Expected, actual $actualVersion, available=$($sel.Available), resultKeys=[$resultKeys], releases=[$releaseSummary]"
+        $availableText = if ($null -ne $sel -and $sel -is [System.Collections.IDictionary] -and $sel.Contains('Available')) { [string]$sel['Available'] } else { '<unknown>' }
+        throw "Beta selection mismatch: expected $Expected, actual $actualVersion, available=$availableText, resultKeys=[$resultKeys], releases=[$releaseSummary]"
     }
     Write-Host "[PASS] Beta selection $Current -> $Expected"
 }
