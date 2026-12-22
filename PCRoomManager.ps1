@@ -2875,7 +2875,7 @@ try {
     if($releaseData -isnot [System.Array]){throw "Release API response must be a JSON array."}
     if($releaseData.Count -gt 20){throw "Release API response exceeds the configured page limit."}
     $stage="バージョン判定"
-    $selection=Select-UpdateRelease -Releases @($releaseData) -Channel ([string]$inputData.Channel) -CurrentVersion ([string]$inputData.CurrentVersion)
+    $selection=Select-UpdateRelease -Releases $releaseData -Channel ([string]$inputData.Channel) -CurrentVersion ([string]$inputData.CurrentVersion)
     if(-not $selection.Available){return @{Available=$false;Current=$selection.Current;Channel=$selection.Channel;HttpStatusCode=$httpStatus}}
     $stage="更新アセットURL確認"
     foreach($asset in @(@{Url=$selection.ZipUrl;Name=$selection.ZipName},@{Url=$selection.HashUrl;Name=("$($selection.ZipName).sha256")})){
