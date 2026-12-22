@@ -153,8 +153,8 @@ $keyMatch = [regex]::Match($updaterText,'(?m)^\$publicKeyXml\s*=\s*"(?<Key><RSAK
 if (-not $keyMatch.Success) {
     throw 'Embedded updater public key was not found.'
 }
-$rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
-$sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+$rsa = [System.Security.Cryptography.RSACryptoServiceProvider]::new()
+$sha256 = [System.Security.Cryptography.SHA256CryptoServiceProvider]::new()
 try {
     $rsa.FromXmlString($keyMatch.Groups['Key'].Value)
     $signatureText = [IO.File]::ReadAllText($signaturePath,[Text.Encoding]::UTF8).Trim()
@@ -183,7 +183,7 @@ $baselineRecordPath = Join-Path $WorkspacePath 'SyntheticBaseline.json'
 [IO.File]::WriteAllText(
     $baselineRecordPath,
     (ConvertTo-Json -InputObject $baselineRecord -Depth 4),
-    (New-Object Text.UTF8Encoding($false))
+    ([Text.UTF8Encoding]::new($false))
 )
 
 Write-Output '[PASS] Synthetic 0.0.4 Beta baseline created.'
