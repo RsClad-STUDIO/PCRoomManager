@@ -98,6 +98,59 @@ function Read-ZipManifest([string]$Zip) {
         try { ConvertFrom-Json -InputObject $r.ReadToEnd() } finally { $r.Dispose() }
     } finally { $z.Dispose() }
 }
+function Get-ZipEntryHash([string]$Zip,[string]$EntryName) {
+    $z = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try {
+        $e = $z.GetEntry($EntryName)
+        if (-not $e) { throw "ZIP entry missing: $EntryName ($Zip)" }
+        $stream = $e.Open()
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','')
+        } finally {
+            $sha.Dispose()
+            $stream.Dispose()
+        }
+    } finally {
+        $z.Dispose()
+    }
+}
+function Assert-RuntimeMatchesPackage([string]$Version) {
+    $runtimeAppHash = (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash
+    $runtimeUpdaterHash = (Get-FileHash -LiteralPath $updaterPath -Algorithm SHA256).Hash
+    $matchingPackages = New-Object 'System.Collections.Generic.List[string]'
+    $buildDirectories = @(Get-ChildItem -LiteralPath $WorkspacePath -Directory -Filter 'test-build-*' -ErrorAction Stop)
+
+    foreach ($directory in $buildDirectories) {
+        $zip = Join-Path $directory.FullName ("dist\PCRoomManager-v{0}.zip" -f $Version)
+        $checksum = "$zip.sha256"
+        if (-not (Test-Path -LiteralPath $zip -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $checksum -PathType Leaf)) { continue }
+
+        $expectedZipHash = [regex]::Match([IO.File]::ReadAllText($checksum).Trim(),'^[A-Fa-f0-9]{64}').Value
+        if (-not $expectedZipHash) { continue }
+        $actualZipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+        if ($actualZipHash -ine $expectedZipHash) { continue }
+
+        $packageManifest = Read-ZipManifest -Zip $zip
+        if ([string]$packageManifest.version -cne $Version) { continue }
+
+        $packageAppHash = Get-ZipEntryHash -Zip $zip -EntryName 'PCRoomManager.ps1'
+        $packageUpdaterHash = Get-ZipEntryHash -Zip $zip -EntryName 'Update-Application.ps1'
+        if ($packageAppHash -ine [string]$packageManifest.appSha256 -or
+            $packageUpdaterHash -ine [string]$packageManifest.updaterSha256) { continue }
+
+        if ($runtimeAppHash -ieq $packageAppHash -and
+            $runtimeUpdaterHash -ieq $packageUpdaterHash) {
+            $matchingPackages.Add($zip)
+        }
+    }
+
+    if ($matchingPackages.Count -eq 0) {
+        throw "Runtime $Version does not match any checksum-valid package and its embedded manifest."
+    }
+    Write-Host ("[PASS] Runtime {0} matches package manifest and payload: {1}" -f $Version,($matchingPackages -join '; '))
+}
 function Assert-Package([string]$Version,[string]$Channel) {
     $zip = Join-Path $distPath "PCRoomManager-v$Version.zip"
     $sum = "$zip.sha256"
@@ -256,12 +309,12 @@ try {
         throw "Runtime is not a clean $ResumeFrom test instance, or it is currently running."
     }
     $m = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$m.version -cne $ResumeFrom -or
-        (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash -ine [string]$m.appSha256 -or
-        (Get-FileHash -LiteralPath $updaterPath -Algorithm SHA256).Hash -ine [string]$m.updaterSha256) {
-        throw "Runtime $ResumeFrom files do not match the installed manifest."
-    }
     if ($ResumeFrom -eq '0.0.4') {
+        if ([string]$m.version -cne $ResumeFrom -or
+            (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash -ine [string]$m.appSha256 -or
+            (Get-FileHash -LiteralPath $updaterPath -Algorithm SHA256).Hash -ine [string]$m.updaterSha256) {
+            throw "Initial Runtime $ResumeFrom files do not match the installed baseline manifest."
+        }
         $baselineRecord = Get-Content -LiteralPath $baselineRecordPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ([string]$baselineRecord.baselineType -cne 'synthetic-current-source' -or
             [string]$baselineRecord.version -cne '0.0.4' -or
@@ -276,6 +329,10 @@ try {
         Copy-Item -LiteralPath $appPath -Destination $initialBackup
         if ((Get-FileHash -LiteralPath $initialBackup -Algorithm SHA256).Hash -ine [string]$m.appSha256) { throw 'initial app backup hash mismatch.' }
     } else {
+        # The updater replaces only PCRoomManager.ps1. The installation manifest
+        # intentionally remains the original 0.0.4 baseline; validate resumed
+        # runtimes against their checksum-valid build package instead.
+        Assert-RuntimeMatchesPackage -Version $ResumeFrom
         foreach ($priorVersion in @('0.0.4','0.0.5')) {
             if (-not (Test-Path -LiteralPath "$appPath.previous.$priorVersion" -PathType Leaf)) {
                 throw "Required preserved backup is missing: $appPath.previous.$priorVersion"
