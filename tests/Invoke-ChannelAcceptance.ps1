@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     PCRoomManager の Beta / Stable 更新チャネルを隔離Runtimeで連続受け入れテストします。
