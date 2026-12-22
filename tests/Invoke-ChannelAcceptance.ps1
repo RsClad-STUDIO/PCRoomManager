@@ -269,7 +269,7 @@ function Assert-BetaSelection([object[]]$Releases,[string]$Current,[string]$Expe
 function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions) {
     Write-Phase "$From -> $To"
     Start-MockServer -Versions $Versions -Fallback $To
-    $list = @(Invoke-RestMethod -Uri $newApi -TimeoutSec 10)
+    $list = Invoke-RestMethod -Uri $newApi -TimeoutSec 10
     $target = @($list | Where-Object { $_.tag_name -ceq "v$To" })
     if ($target.Count -ne 1) { throw "release missing from list: v$To" }
     Get-ReleaseAsset -Release $target[0] -Version $To
