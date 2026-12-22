@@ -200,7 +200,7 @@ function Assert-BetaSelection([object[]]$Releases,[string]$Current,[string]$Expe
     if (-not $sel.Available -or $sel.Version -cne $Expected) { throw "Beta selection mismatch: expected $Expected, actual $($sel.Version)" }
     Write-Host "[PASS] Beta selection $Current -> $Expected"
 }
-function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions,[ValidateSet('multi')][string]$Mode) {
+function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions) {
     Write-Phase "$From -> $To"
     Start-MockServer -Versions $Versions -Fallback $To
     $list = @(Invoke-RestMethod -Uri $newApi -TimeoutSec 10)
@@ -230,7 +230,7 @@ function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions,[ValidateSet
     $saved = "$prev.$From"
     if (Test-Path -LiteralPath $saved) { throw "backup destination exists: $saved" }
     Move-Item -LiteralPath $prev -Destination $saved
-    $results.Add("[PASS] $From -> $To ($Mode API)")
+    $results.Add("[PASS] $From -> $To (multi-release API)")
 }
 
 try {
@@ -286,7 +286,7 @@ services:
     [IO.File]::WriteAllText($overridePath,$override,[Text.UTF8Encoding]::new($false))
     $composeArgs = @('compose','--project-name',$project,'--file',$composePath,'--file',$overridePath)
 
-    Invoke-Phase -From '0.0.4' -To '0.0.5' -Versions @('0.0.5') -Mode 'multi'
+    Invoke-Phase -From '0.0.4' -To '0.0.5' -Versions @('0.0.5')
     Invoke-Phase -From '0.0.5' -To '0.0.6' -Versions @('0.0.6') -Mode 'multi'
     Invoke-Phase -From '0.0.6' -To '0.0.7' -Versions @('0.0.6','0.0.7') -Mode 'multi'
     $results.Add('[INFO] Final 0.0.7 runtime retains its test-only loopback API URL so its signed app hash remains intact.')
