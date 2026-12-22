@@ -250,7 +250,7 @@ function Assert-BetaSelection([object[]]$Releases,[string]$Current,[string]$Expe
     $nodes = @($ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Select-UpdateRelease'},$true))
     if ($nodes.Count -ne 1) { throw 'Select-UpdateRelease function not found uniquely.' }
     . ([scriptblock]::Create($nodes[0].Extent.Text))
-    $sel = Select-UpdateRelease -Releases @($Releases) -Channel beta -CurrentVersion $Current
+    $sel = Select-UpdateRelease -Releases $Releases -Channel beta -CurrentVersion $Current
     $actualVersion = '<not available>'
     if ($null -ne $sel -and $sel -is [System.Collections.IDictionary] -and $sel.Contains('Version')) {
         $actualVersion = [string]$sel['Version']
