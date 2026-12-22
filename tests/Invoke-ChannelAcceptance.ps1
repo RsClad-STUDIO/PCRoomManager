@@ -281,7 +281,7 @@ services:
   mock-release:
     container_name: $container
     volumes:
-      - ${relativeDist}:/data:ro
+      - "${relativeDist}:/data:ro"
 "@
     [IO.File]::WriteAllText($overridePath,$override,[Text.UTF8Encoding]::new($false))
     $composeArgs = @('compose','--project-name',$project,'--file',$composePath,'--file',$overridePath)
