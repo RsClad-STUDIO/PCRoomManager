@@ -11,7 +11,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $sourceRoot = $null
 $buildRoot = $null
 $runtimeRoot = $null
-$legacyApi = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases/latest'
+$legacyApi = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases?per_page=20'
 $ps51 = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
 if ([string]::IsNullOrWhiteSpace($WorkspacePath)) {
