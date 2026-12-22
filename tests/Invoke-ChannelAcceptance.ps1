@@ -14,7 +14,8 @@
 [CmdletBinding()]
 param(
     [string]$WorkspacePath = (Join-Path $env:LOCALAPPDATA 'PCRoomManager-ChannelTest-Synthetic-20261222'),
-    [string]$SigningKeyPath = (Join-Path $HOME 'Documents\PCRoomManagerSigning\private-key.xml')
+    [string]$SigningKeyPath = (Join-Path $HOME 'Documents\PCRoomManagerSigning\private-key.xml'),
+    [ValidateSet('0.0.4','0.0.6')][string]$ResumeFrom = '0.0.4'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -196,8 +197,19 @@ function Assert-BetaSelection([object[]]$Releases,[string]$Current,[string]$Expe
     $nodes = @($ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Select-UpdateRelease'},$true))
     if ($nodes.Count -ne 1) { throw 'Select-UpdateRelease function not found uniquely.' }
     . ([scriptblock]::Create($nodes[0].Extent.Text))
-    $sel = Select-UpdateRelease -Releases $Releases -Channel beta -CurrentVersion $Current
-    if (-not $sel.Available -or $sel.Version -cne $Expected) { throw "Beta selection mismatch: expected $Expected, actual $($sel.Version)" }
+    $sel = Select-UpdateRelease -Releases @($Releases) -Channel beta -CurrentVersion $Current
+    $actualVersion = '<not available>'
+    if ($null -ne $sel -and $sel -is [System.Collections.IDictionary] -and $sel.Contains('Version')) {
+        $actualVersion = [string]$sel['Version']
+    }
+    if ($null -eq $sel -or -not $sel.Available -or $actualVersion -cne $Expected) {
+        $releaseSummary = @($Releases | ForEach-Object {
+            $assetNames = @($_.assets | ForEach-Object { [string]$_.name }) -join ','
+            ('tag={0}; draft={1}; prerelease={2}; assets=[{3}]' -f $_.tag_name,$_.draft,$_.prerelease,$assetNames)
+        }) -join ' | '
+        $resultKeys = if ($sel -is [System.Collections.IDictionary]) { @($sel.Keys) -join ',' } else { '<null-or-non-dictionary>' }
+        throw "Beta selection mismatch: expected $Expected, actual $actualVersion, available=$($sel.Available), resultKeys=[$resultKeys], releases=[$releaseSummary]"
+    }
     Write-Host "[PASS] Beta selection $Current -> $Expected"
 }
 function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions) {
@@ -239,26 +251,37 @@ try {
     foreach ($p in @($appPath,$updaterPath,$manifestPath,$baselineRecordPath,$composePath)) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "required file missing: $p" }
     }
-    if ((Get-AppVersion) -cne '0.0.4' -or (Test-Path -LiteralPath "$appPath.previous") -or @(Get-AppProcess).Count) {
-        throw 'Runtime is not a clean 0.0.4 test instance, or it is currently running.'
+    if ((Get-AppVersion) -cne $ResumeFrom -or (Test-Path -LiteralPath "$appPath.previous") -or @(Get-AppProcess).Count) {
+        throw "Runtime is not a clean $ResumeFrom test instance, or it is currently running."
     }
     $m = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $baselineRecord = Get-Content -LiteralPath $baselineRecordPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ([string]$baselineRecord.baselineType -cne 'synthetic-current-source' -or
-        [string]$baselineRecord.version -cne '0.0.4' -or
-        [string]$baselineRecord.channel -cne 'beta' -or
-        [string]$baselineRecord.releaseApiUrl -cne $newApi -or
-        [string]$m.version -cne '0.0.4' -or
-        [string]$m.channel -cne 'beta' -or
+    if ([string]$m.version -cne $ResumeFrom -or
         (Get-FileHash -LiteralPath $appPath -Algorithm SHA256).Hash -ine [string]$m.appSha256 -or
-        (Get-FileHash -LiteralPath $updaterPath -Algorithm SHA256).Hash -ine [string]$m.updaterSha256 -or
-        [string]$baselineRecord.appSha256 -ine [string]$m.appSha256 -or
-        [string]$baselineRecord.updaterSha256 -ine [string]$m.updaterSha256) {
-        throw 'Initial synthetic 0.0.4 Beta files do not match their baseline record and manifest.'
+        (Get-FileHash -LiteralPath $updaterPath -Algorithm SHA256).Hash -ine [string]$m.updaterSha256) {
+        throw "Runtime $ResumeFrom files do not match the installed manifest."
     }
-    if (Test-Path -LiteralPath $initialBackup) { throw "backup already exists: $initialBackup" }
-    Copy-Item -LiteralPath $appPath -Destination $initialBackup
-    if ((Get-FileHash -LiteralPath $initialBackup -Algorithm SHA256).Hash -ine [string]$m.appSha256) { throw 'initial app backup hash mismatch.' }
+    if ($ResumeFrom -eq '0.0.4') {
+        $baselineRecord = Get-Content -LiteralPath $baselineRecordPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ([string]$baselineRecord.baselineType -cne 'synthetic-current-source' -or
+            [string]$baselineRecord.version -cne '0.0.4' -or
+            [string]$baselineRecord.channel -cne 'beta' -or
+            [string]$baselineRecord.releaseApiUrl -cne $newApi -or
+            [string]$m.channel -cne 'beta' -or
+            [string]$baselineRecord.appSha256 -ine [string]$m.appSha256 -or
+            [string]$baselineRecord.updaterSha256 -ine [string]$m.updaterSha256) {
+            throw 'Initial synthetic 0.0.4 Beta files do not match their baseline record and manifest.'
+        }
+        if (Test-Path -LiteralPath $initialBackup) { throw "backup already exists: $initialBackup" }
+        Copy-Item -LiteralPath $appPath -Destination $initialBackup
+        if ((Get-FileHash -LiteralPath $initialBackup -Algorithm SHA256).Hash -ine [string]$m.appSha256) { throw 'initial app backup hash mismatch.' }
+    } else {
+        foreach ($priorVersion in @('0.0.4','0.0.5')) {
+            if (-not (Test-Path -LiteralPath "$appPath.previous.$priorVersion" -PathType Leaf)) {
+                throw "Required preserved backup is missing: $appPath.previous.$priorVersion"
+            }
+        }
+        Write-Host "[INFO] Resuming from existing runtime $ResumeFrom; prior runtime and backups are preserved."
+    }
 
     $pc = Join-Path $runtimeRoot 'pc_list.json'
     if (Test-Path -LiteralPath $pc) {
@@ -286,9 +309,11 @@ services:
     [IO.File]::WriteAllText($overridePath,$override,[Text.UTF8Encoding]::new($false))
     $composeArgs = @('compose','--project-name',$project,'--file',$composePath,'--file',$overridePath)
 
-    Invoke-Phase -From '0.0.4' -To '0.0.5' -Versions @('0.0.5')
-    Invoke-Phase -From '0.0.5' -To '0.0.6' -Versions @('0.0.6') -Mode 'multi'
-    Invoke-Phase -From '0.0.6' -To '0.0.7' -Versions @('0.0.6','0.0.7') -Mode 'multi'
+    if ($ResumeFrom -eq '0.0.4') {
+        Invoke-Phase -From '0.0.4' -To '0.0.5' -Versions @('0.0.5')
+        Invoke-Phase -From '0.0.5' -To '0.0.6' -Versions @('0.0.6')
+    }
+    Invoke-Phase -From '0.0.6' -To '0.0.7' -Versions @('0.0.6','0.0.7')
     $results.Add('[INFO] Final 0.0.7 runtime retains its test-only loopback API URL so its signed app hash remains intact.')
     $report = @("PCRoomManager channel acceptance",$runId,$WorkspacePath,$buildRoot,'') + $results.ToArray()
     $reportPath = Join-Path $WorkspacePath "ChannelAcceptance-$runId.txt"
