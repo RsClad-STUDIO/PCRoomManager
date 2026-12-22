@@ -10,6 +10,8 @@
     [string]$Channel
 )
 
+Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
+
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
