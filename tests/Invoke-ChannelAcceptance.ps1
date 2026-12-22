@@ -343,7 +343,63 @@ try {
 
     $pc = Join-Path $runtimeRoot 'pc_list.json'
     if (Test-Path -LiteralPath $pc) {
-        if (@(Get-Content -LiteralPath $pc -Raw -Encoding UTF8 | ConvertFrom-Json).Count) { throw 'pc_list.json has registered PCs; aborting.' }
+        $pcJson = Get-Content -LiteralPath $pc -Raw -Encoding UTF8
+        if ($pcJson -notmatch '^\s*\[') {
+            throw 'pc_list.json must contain a JSON array; aborting.'
+        }
+        # Windows PowerShell 5.1 unwraps an empty JSON array to $null through
+        # ConvertFrom-Json. Recognize [] explicitly before counting entries.
+        if ($pcJson -notmatch '^\s*\[\s*\]\s*
+    $cfg = Join-Path $runtimeRoot 'config.json'
+    if (Test-Path -LiteralPath $cfg) {
+        $c = Get-Content -LiteralPath $cfg -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -ne $c.TeacherPCs -and @($c.TeacherPCs).Count) { throw 'config.json has TeacherPCs; aborting.' }
+    } else {
+        [IO.File]::WriteAllText($cfg,(ConvertTo-Json ([ordered]@{ProtectEnabled=$true;TeacherPCs=@();WindowWidth=1100;WindowHeight=780}) -Depth 3),[Text.UTF8Encoding]::new($true))
+    }
+    foreach ($n in $envNames) { $oldEnv[$n] = [Environment]::GetEnvironmentVariable($n,'Process') }
+    if (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue) { throw 'TCP 8080 is already in use; existing service will not be stopped.' }
+
+    New-TestPackageSet -SigningKeyPath $SigningKeyPath
+    $relativeDist = (Get-RelativePath -BasePath (Split-Path -Parent $composePath) -TargetPath $distPath).Replace('\','/')
+    $override = @"
+services:
+  mock-release:
+    container_name: $container
+    volumes:
+      - "${relativeDist}:/data:ro"
+"@
+    [IO.File]::WriteAllText($overridePath,$override,[Text.UTF8Encoding]::new($false))
+    $composeArgs = @('compose','--project-name',$project,'--file',$composePath,'--file',$overridePath)
+
+    if ($ResumeFrom -eq '0.0.4') {
+        Invoke-Phase -From '0.0.4' -To '0.0.5' -Versions @('0.0.5')
+        Invoke-Phase -From '0.0.5' -To '0.0.6' -Versions @('0.0.6')
+    }
+    Invoke-Phase -From '0.0.6' -To '0.0.7' -Versions @('0.0.6','0.0.7')
+    $results.Add('[INFO] Final 0.0.7 runtime retains its test-only loopback API URL so its signed app hash remains intact.')
+    $report = @("PCRoomManager channel acceptance",$runId,$WorkspacePath,$buildRoot,'') + $results.ToArray()
+    $reportPath = Join-Path $WorkspacePath "ChannelAcceptance-$runId.txt"
+    [IO.File]::WriteAllText($reportPath,($report -join [Environment]::NewLine),[Text.UTF8Encoding]::new($true))
+    Write-Phase 'All phases completed'
+    Get-Content -LiteralPath $reportPath
+    Write-Host "Report: $reportPath" -ForegroundColor Green
+} catch {
+    Write-Host "[FAIL] $($_.Exception.Message)" -ForegroundColor Red
+    throw
+} finally {
+    if ($serverStarted -and $composeArgs.Count) {
+        try { Invoke-Docker ($composeArgs + @('stop')); Write-Host '[INFO] Dedicated mock container stopped; container/image preserved.' }
+        catch { Write-Warning "Mock server stop failed: $($_.Exception.Message)" }
+    }
+    foreach ($n in $envNames) {
+        if ($oldEnv.ContainsKey($n)) { [Environment]::SetEnvironmentVariable($n,$oldEnv[$n],'Process') }
+    }
+}
+) {
+            $pcEntries = @(ConvertFrom-Json -InputObject $pcJson)
+            if ($pcEntries.Count -gt 0) { throw 'pc_list.json has registered PCs; aborting.' }
+        }
     } else { [IO.File]::WriteAllText($pc,'[]',[Text.UTF8Encoding]::new($true)) }
     $cfg = Join-Path $runtimeRoot 'config.json'
     if (Test-Path -LiteralPath $cfg) {
