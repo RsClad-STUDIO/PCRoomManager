@@ -57,6 +57,7 @@ $scriptPaths = @(
     (Join-Path $PSScriptRoot "Test-Phase3Regression.ps1"),
     (Join-Path $PSScriptRoot "Test-SafeUpdateStaging.ps1"),
     (Join-Path $PSScriptRoot "Test-ReleaseChannelSelection.ps1"),
+    (Join-Path $PSScriptRoot "Invoke-ChannelAcceptance.ps1"),
     $PSCommandPath
 )
 
