@@ -9,6 +9,7 @@
     Windows PowerShell 5.1 / PowerShell 7で実行可能。パッケージビルドにはWindows PowerShell 5.1、Docker Desktopが必要です。
     初期Workspaceは PCRoomManager-ChannelTest-20261222 を想定します。
 #>
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactive acceptance-test console output intentionally uses host colors.')]
 [CmdletBinding()]
 param(
     [string]$WorkspacePath = (Join-Path $env:LOCALAPPDATA 'PCRoomManager-ChannelTest-20261222'),
@@ -70,14 +71,18 @@ function Get-AppVersion {
     if (-not $m.Success) { throw 'APP_VERSIONを取得できません。' }
     $m.Groups[1].Value
 }
-function Set-AppApiUrl([string]$Url) {
+function Set-AppApiUrl {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param([string]$Url)
     $s = [IO.File]::ReadAllText($appPath,[Text.Encoding]::UTF8)
     $p = '(?m)^(\s*RELEASE_API_URL\s*=\s*)"[^"]+"'
     if ([regex]::Matches($s,$p).Count -ne 1) { throw 'RELEASE_API_URL定義が一意ではありません。' }
     $s = [regex]::Replace($s,$p,('$1"' + $Url + '"'))
-    [IO.File]::WriteAllText($appPath,$s,[Text.UTF8Encoding]::new($true))
+    if ($PSCmdlet.ShouldProcess($appPath, 'Update RELEASE_API_URL')) {
+        [IO.File]::WriteAllText($appPath,$s,[Text.UTF8Encoding]::new($true))
+    }
 }
-function Get-AppProcesses {
+function Get-AppProcess {
     $escaped = [regex]::Escape($appPath)
     @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
         Where-Object { $_.CommandLine -and $_.CommandLine -match $escaped })
@@ -106,7 +111,9 @@ function Assert-Package([string]$Version,[string]$Channel) {
     }
     Write-Host "[PASS] $Version / $Channel / SHA-256"
 }
-function Build-TestPackages {
+function New-TestPackageSet {
+    [CmdletBinding()]
+    param([string]$SigningKeyPath)
     if (-not (Test-Path -LiteralPath $sourceRoot -PathType Container)) { throw "source folder missing: $sourceRoot" }
     if (-not (Test-Path -LiteralPath $SigningKeyPath -PathType Leaf)) { throw "signing key missing: $SigningKeyPath" }
     if (-not (Test-Path -LiteralPath $ps51 -PathType Leaf)) { throw 'Windows PowerShell 5.1がありません。' }
@@ -134,11 +141,14 @@ function Build-TestPackages {
         $proc = Start-Process -FilePath $ps51 -ArgumentList $argumentLine -Wait -PassThru -NoNewWindow
         if ($proc.ExitCode -ne 0) { throw "Build-Release failed: $($r.Version), exit=$($proc.ExitCode)" }
     }
-    Assert-Package '0.0.5' 'Beta'
-    Assert-Package '0.0.6' 'Beta'
-    Assert-Package '0.0.7' 'Stable'
+    Assert-Package -Version '0.0.5' -Channel 'Beta'
+    Assert-Package -Version '0.0.6' -Channel 'Beta'
+    Assert-Package -Version '0.0.7' -Channel 'Stable'
 }
-function Start-MockServer([string[]]$Versions,[string]$Fallback) {
+function Start-MockServer {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param([string[]]$Versions,[string]$Fallback)
+    if (-not $PSCmdlet.ShouldProcess('Dedicated mock-release container', 'Start Docker Compose mock server')) { return }
     $env:MOCK_VERSION = $Fallback
     $env:MOCK_RELEASE_VERSIONS = $Versions -join ','
     $env:MOCK_SCENARIO = 'normal'
@@ -156,7 +166,7 @@ function Start-MockServer([string[]]$Versions,[string]$Fallback) {
     }
     throw 'mock server health check timed out.'
 }
-function Get-ReleaseAssets($Release,[string]$Version) {
+function Get-ReleaseAsset($Release,[string]$Version) {
     $name = "PCRoomManager-v$Version.zip"
     $z = @($Release.assets | Where-Object { $_.name -ceq $name })
     $h = @($Release.assets | Where-Object { $_.name -ceq "$name.sha256" })
@@ -190,19 +200,19 @@ function Assert-BetaSelection([object[]]$Releases,[string]$Current,[string]$Expe
 }
 function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions,[ValidateSet('legacy','multi')][string]$Mode) {
     Write-Phase "$From -> $To"
-    Start-MockServer $Versions $To
+    Start-MockServer -Versions $Versions -Fallback $To
     if ($Mode -eq 'legacy') {
         $release = Invoke-RestMethod -Uri $legacyApi -TimeoutSec 10
         if ($release.tag_name -cne "v$To" -or $release.prerelease -ne $true) { throw 'legacy endpoint did not return the expected Beta release.' }
-        Get-ReleaseAssets $release $To
-        Set-AppApiUrl $legacyApi
+        Get-ReleaseAsset -Release $release -Version $To
+        Set-AppApiUrl -Url $legacyApi
     } else {
         $list = @(Invoke-RestMethod -Uri $newApi -TimeoutSec 10)
         $target = @($list | Where-Object { $_.tag_name -ceq "v$To" })
         if ($target.Count -ne 1) { throw "release missing from list: v$To" }
-        Get-ReleaseAssets $target[0] $To
-        Assert-BetaSelection $list $From $To
-        Set-AppApiUrl $newApi
+        Get-ReleaseAsset -Release $target[0] -Version $To
+        Assert-BetaSelection -Releases $list -Current $From -Expected $To
+        Set-AppApiUrl -Url $newApi
     }
     if ((Get-AppVersion) -cne $From) { throw "runtime version mismatch before update: expected $From" }
     $baseline = if (Test-Path -LiteralPath $logPath) { [IO.File]::ReadAllText($logPath,[Text.Encoding]::UTF8).Length } else { 0 }
@@ -219,7 +229,7 @@ function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions,[ValidateSet
     }
     Write-Host '[PASS] replacement + signature/hash + staging + updater completion log'
     [void](Read-Host '完了通知を確認し、更新後アプリを終了してからEnter')
-    while ((Get-AppProcesses).Count -gt 0) { [void](Read-Host 'アプリを終了してからEnter') }
+    while ((Get-AppProcess).Count -gt 0) { [void](Read-Host 'アプリを終了してからEnter') }
     $prev = "$appPath.previous"
     if (-not (Test-Path -LiteralPath $prev -PathType Leaf)) { throw 'previous-version backup missing.' }
     $saved = "$prev.$From"
@@ -234,7 +244,7 @@ try {
     foreach ($p in @($appPath,$updaterPath,$manifestPath,$composePath)) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "required file missing: $p" }
     }
-    if ((Get-AppVersion) -cne '0.0.4' -or (Test-Path -LiteralPath "$appPath.previous") -or (Get-AppProcesses).Count) {
+    if ((Get-AppVersion) -cne '0.0.4' -or (Test-Path -LiteralPath "$appPath.previous") -or (Get-AppProcess).Count) {
         throw 'Runtime is not a clean 0.0.4 test instance, or it is currently running.'
     }
     $m = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -261,7 +271,7 @@ try {
     foreach ($n in $envNames) { $oldEnv[$n] = [Environment]::GetEnvironmentVariable($n,'Process') }
     if (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue) { throw 'TCP 8080 is already in use; existing service will not be stopped.' }
 
-    Build-TestPackages
+    New-TestPackageSet -SigningKeyPath $SigningKeyPath
     $relativeDist = (Get-RelativePath -BasePath (Split-Path -Parent $composePath) -TargetPath $distPath).Replace('\','/')
     $override = @"
 services:
@@ -273,9 +283,9 @@ services:
     [IO.File]::WriteAllText($overridePath,$override,[Text.UTF8Encoding]::new($false))
     $composeArgs = @('compose','--project-name',$project,'--file',$composePath,'--file',$overridePath)
 
-    Invoke-Phase '0.0.4' '0.0.5' @('0.0.5') 'legacy'
-    Invoke-Phase '0.0.5' '0.0.6' @('0.0.6') 'multi'
-    Invoke-Phase '0.0.6' '0.0.7' @('0.0.6','0.0.7') 'multi'
+    Invoke-Phase -From '0.0.4' -To '0.0.5' -Versions @('0.0.5') -Mode 'legacy'
+    Invoke-Phase -From '0.0.5' -To '0.0.6' -Versions @('0.0.6') -Mode 'multi'
+    Invoke-Phase -From '0.0.6' -To '0.0.7' -Versions @('0.0.6','0.0.7') -Mode 'multi'
     $results.Add('[INFO] Final 0.0.7 runtime retains its test-only loopback API URL so its signed app hash remains intact.')
     $report = @("PCRoomManager channel acceptance",$runId,$WorkspacePath,$buildRoot,'') + $results.ToArray()
     $reportPath = Join-Path $WorkspacePath "ChannelAcceptance-$runId.txt"
