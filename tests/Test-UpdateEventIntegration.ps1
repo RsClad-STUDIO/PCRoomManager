@@ -198,7 +198,7 @@ try {
         $state = Get-CallbackState
         $callbacks = Get-CheckCallback -State $state
         $result = if ($mode -eq "no-update") {
-            @{ Available=$false; Version="1.0.0"; HttpStatusCode=200 }
+            @{ Available=$false; Current="1.0.0"; Channel="stable"; HttpStatusCode=200 }
         } else {
             @{ Available=$false; Error="simulated API failure"; Stage="APIへの接続"; HttpStatusCode=500 }
         }
