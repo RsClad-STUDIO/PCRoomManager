@@ -52,6 +52,26 @@ foreach ($relativePath in $requiredFiles) {
     }
 }
 
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    throw 'Git is required to verify the source revision.'
+}
+$branchName = (& git -C $repoRoot branch --show-current)
+if ($LASTEXITCODE -ne 0 -or ([string]$branchName).Trim() -cne 'fix/initial-issue-remediation') {
+    throw 'Run this initializer from the existing fix/initial-issue-remediation branch.'
+}
+$trackedStatus = @(& git -C $repoRoot status --porcelain --untracked-files=no)
+if ($LASTEXITCODE -ne 0) {
+    throw 'Unable to verify the tracked working-tree state.'
+}
+if ($trackedStatus.Count -gt 0) {
+    throw 'Tracked local changes exist. Preserve them and synchronize only after reviewing the working tree.'
+}
+$sourceRevision = (& git -C $repoRoot rev-parse HEAD)
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$sourceRevision)) {
+    throw 'Unable to determine the source commit.'
+}
+$sourceRevision = ([string]$sourceRevision).Trim()
+
 [void](New-Item -ItemType Directory -Path $WorkspacePath)
 [void](New-Item -ItemType Directory -Path $sourceRoot)
 [void](New-Item -ItemType Directory -Path (Join-Path $sourceRoot 'tests\mock-release'))
@@ -147,15 +167,6 @@ try {
     $rsa.Dispose()
 }
 
-$sourceRevision = 'unknown'
-if (Get-Command git -ErrorAction SilentlyContinue) {
-    try {
-        $revision = & git -C $repoRoot rev-parse HEAD 2>$null
-        if ($LASTEXITCODE -eq 0 -and $revision) {
-            $sourceRevision = ([string]$revision).Trim()
-        }
-    } catch { $sourceRevision = 'unknown' }
-}
 $baselineRecord = [ordered]@{
     baselineType = 'synthetic-current-source'
     version = '0.0.4'
