@@ -52,7 +52,7 @@ function Get-AppVersion {
     $s = [IO.File]::ReadAllText($appPath,[Text.Encoding]::UTF8)
     $m = [regex]::Match($s,'(?m)^\s*APP_VERSION\s*=\s*"(?<v>\d+\.\d+\.\d+)"')
     if (-not $m.Success) { throw 'APP_VERSIONを取得できません。' }
-    $m.Groups['v'].Value
+    $m.Groups[1].Value
 }
 function Set-AppApiUrl([string]$Url) {
     $s = [IO.File]::ReadAllText($appPath,[Text.Encoding]::UTF8)
@@ -252,7 +252,7 @@ services:
   mock-release:
     container_name: $container
     volumes:
-      - $relativeDist:/data:ro
+      - ${relativeDist}:/data:ro
 "@
     [IO.File]::WriteAllText($overridePath,$override,[Text.UTF8Encoding]::new($false))
     $composeArgs = @('compose','--project-name',$project,'--file',$composePath,'--file',$overridePath)
