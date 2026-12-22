@@ -2732,7 +2732,7 @@ function Invoke-ReleaseUpdateCheckCompletion {
         return "CheckFailed"
     }
     if (-not $Result.Available) {
-        & $WriteLog ("オンライン更新確認完了: 更新なし (最新: {0}, HTTP: {1})" -f $Result.Version,$Result.HttpStatusCode) "INFO"
+        & $WriteLog ("オンライン更新確認完了: 更新なし (現在: {0}, HTTP: {1})" -f $Result.Current,$Result.HttpStatusCode) "INFO"
         return "NoUpdate"
     }
 
