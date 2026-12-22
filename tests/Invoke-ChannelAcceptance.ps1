@@ -1,4 +1,4 @@
-#requires -Version 7.0
+#requires -Version 5.1
 <#
 .SYNOPSIS
     PCRoomManager の Beta / Stable 更新チャネルを隔離Runtimeで連続受け入れテストします。
@@ -6,7 +6,7 @@
     0.0.4 (legacy) -> 0.0.5 Beta -> 0.0.6 Beta -> 0.0.7 Stable。
     既存Runtime、既存dist、既存Dockerコンテナ／イメージは削除しません。
 .NOTES
-    PowerShell 7で実行。パッケージビルドにはWindows PowerShell 5.1、Docker Desktopが必要です。
+    Windows PowerShell 5.1 / PowerShell 7で実行可能。パッケージビルドにはWindows PowerShell 5.1、Docker Desktopが必要です。
     初期Workspaceは PCRoomManager-ChannelTest-20261222 を想定します。
 #>
 [CmdletBinding()]
@@ -41,6 +41,22 @@ $oldEnv = @{}
 $envNames = @('MOCK_VERSION','MOCK_RELEASE_VERSIONS','MOCK_SCENARIO','MOCK_API_DELAY_SECONDS','MOCK_ASSET_DELAY_SECONDS')
 $results = [Collections.Generic.List[string]]::new()
 
+function Get-RelativePath([string]$BasePath,[string]$TargetPath) {
+    $separator = [IO.Path]::DirectorySeparatorChar
+    $baseFull = [IO.Path]::GetFullPath($BasePath)
+    if (-not $baseFull.EndsWith([string]$separator)) {
+        $baseFull += $separator
+    }
+
+    $baseUri = New-Object -TypeName System.Uri -ArgumentList $baseFull
+    $targetUri = New-Object -TypeName System.Uri -ArgumentList ([IO.Path]::GetFullPath($TargetPath))
+    $relativeUri = $baseUri.MakeRelativeUri($targetUri)
+    if ($relativeUri.IsAbsoluteUri) {
+        throw "相対パスを計算できません: $TargetPath"
+    }
+
+    [Uri]::UnescapeDataString($relativeUri.ToString()).Replace('/',[string]$separator)
+}
 function Write-Phase([string]$Name) {
     Write-Host ([Environment]::NewLine + "===== $Name =====") -ForegroundColor Cyan
 }
@@ -246,7 +262,7 @@ try {
     if (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue) { throw 'TCP 8080 is already in use; existing service will not be stopped.' }
 
     Build-TestPackages
-    $relativeDist = [IO.Path]::GetRelativePath((Split-Path -Parent $composePath),$distPath).Replace('\','/')
+    $relativeDist = (Get-RelativePath -BasePath (Split-Path -Parent $composePath) -TargetPath $distPath).Replace('\','/')
     $override = @"
 services:
   mock-release:
