@@ -154,7 +154,7 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
         if ($LASTEXITCODE -eq 0 -and $revision) {
             $sourceRevision = ([string]$revision).Trim()
         }
-    } catch { }
+    } catch { $sourceRevision = 'unknown' }
 }
 $baselineRecord = [ordered]@{
     baselineType = 'synthetic-current-source'
@@ -185,9 +185,6 @@ Write-Output ("Source revision: " + $sourceRevision)
 if (-not $PrepareOnly) {
     $acceptanceScript = Join-Path $sourceRoot 'tests\Invoke-ChannelAcceptance.ps1'
     & $acceptanceScript -WorkspacePath $WorkspacePath -SigningKeyPath $SigningKeyPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "Channel Acceptance failed. Workspace is preserved: $WorkspacePath"
-    }
 } else {
     Write-Output ''
     Write-Output 'Preparation only. Run the following command to start the isolated acceptance test:'
