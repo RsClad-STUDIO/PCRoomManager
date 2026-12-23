@@ -252,3 +252,7 @@ GitHubで同じ番号のタグ `v1.0.0` を付けたReleaseを作成し、ZIPと
 - 設定：`config.json`
 - ログ：アプリケーションフォルダーの1階層上の `Logs/PCRoomManager.log`
 - 実機環境ごとの通信・権限設定：別途確認が必要
+
+## ライセンス
+
+このプロジェクトは [MIT License](LICENSE) の下で公開されています。詳細はリポジトリ内の `LICENSE` を参照してください。
