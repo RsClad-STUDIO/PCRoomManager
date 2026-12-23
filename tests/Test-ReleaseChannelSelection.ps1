@@ -8,9 +8,11 @@ $tokens = $null
 $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($appPath,[ref]$tokens,[ref]$parseErrors)
 if ($parseErrors.Count -gt 0) { throw "PCRoomManager.ps1 のParserエラー: $($parseErrors[0].Message)" }
-$nodes = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Select-UpdateRelease" },$true))
-if ($nodes.Count -ne 1) { throw "Select-UpdateRelease を一意に取得できません: $($nodes.Count) 件" }
-. ([scriptblock]::Create($nodes[0].Extent.Text))
+foreach ($functionName in @("Select-UpdateRelease","Format-UpdateVersionLabel")) {
+    $nodes = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName },$true))
+    if ($nodes.Count -ne 1) { throw "$functionName を一意に取得できません: $($nodes.Count) 件" }
+    . ([scriptblock]::Create($nodes[0].Extent.Text))
+}
 $script:passed = 0
 $script:failed = 0
 function Write-TestResult { [CmdletBinding(PositionalBinding=$false)] param([Parameter(Mandatory=$true)][string]$Name,[Parameter(Mandatory=$true)][bool]$Success,[Parameter(Mandatory=$true)][string]$Detail); if($Success){$script:passed++;Write-Output ("[PASS] {0}: {1}" -f $Name,$Detail)}else{$script:failed++;Write-Output ("[FAIL] {0}: {1}" -f $Name,$Detail)} }
@@ -26,6 +28,10 @@ function Get-ReleaseFixture {
     return @{tag_name=$tag;prerelease=$Prerelease;draft=$Draft;assets=$assets;body="test"}
 }
 try {
+    $betaLabel=Format-UpdateVersionLabel -Version "0.0.9" -IsBeta $true
+    Write-TestResult -Name "beta-version-label" -Success ($betaLabel -ceq "0.0.9 Beta") -Detail "BetaはバージョンにBetaを付ける"
+    $stableLabel=Format-UpdateVersionLabel -Version "0.0.9" -IsBeta $false
+    Write-TestResult -Name "stable-version-label" -Success ($stableLabel -ceq "0.0.9") -Detail "Stableは数字のみ表示"
     $releases=@((Get-ReleaseFixture -Version "1.2.0" -Prerelease $false),(Get-ReleaseFixture -Version "1.3.0" -Prerelease $true),(Get-ReleaseFixture -Version "1.1.0" -Prerelease $false),(Get-ReleaseFixture -Version "1.5.0" -Prerelease $true -Draft $true),(Get-ReleaseFixture -Version "1.6.0" -Prerelease $true -Draft $false -AssetsValid $false),(Get-ReleaseFixture -Version "1.4.0" -Prerelease $false))
     $betaPrerelease=Select-UpdateRelease -Releases @($releases[0],$releases[1]) -Channel beta -CurrentVersion "1.0.0"
     Write-TestResult -Name "beta-selects-prerelease" -Success ($betaPrerelease.Available -and $betaPrerelease.Version -eq "1.3.0" -and $betaPrerelease.Prerelease) -Detail "Betaは公開Prereleaseを候補に含める"
