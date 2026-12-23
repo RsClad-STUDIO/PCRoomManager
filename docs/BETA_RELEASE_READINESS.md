@@ -142,3 +142,38 @@ Public化の前に、全ブランチ・タグ・コミット履歴・Issue/PR・
 - 公開前に全参照・タグ・履歴を整理し、旧実データを含むblobが公開履歴から到達できない状態にする必要がある。これは履歴書き換えとForce Pushを伴う可能性があるため、実行前にユーザーの別途明示承認を得る。現時点で履歴書き換え・Force Pushは未実施。
 - GitHub上のActions ArtifactsはAPI確認で0件。Actions workflows一覧・タグ一覧のAPI取得はコネクタの許可範囲外で未確認。
 - 追加調査でGitコミットメタデータにコミッターのメールアドレスが含まれることを確認。公開前に公開してよいアドレスか確認し、必要なら履歴書き換え対象に含める。
+
+
+## 2026-12-23 追補：最新履歴・識別子監査結果（旧記述を上書き）
+
+この節は本書の前半および「次の実行単位」に残る過去時点の監査結果を更新する。過去の作業履歴としては保持するが、現在の判定には以下を適用する。
+
+### Git履歴・識別子監査
+
+- GitHub上の現在のブランチは `main` と `fix/initial-issue-remediation` の2本。現在確認済みのHEAD：
+  - `main`: `7b5a5facba881bed657c5a2d8ad6146a559259e8`
+  - `fix/initial-issue-remediation`: `c7648352f875e4ca7a4e1d900dba15d2d66539e0`
+- 最新の開発ブランチHEADは `c7648352f875e4ca7a4e1d900dba15d2d66539e0`。本追補時点でGitHub Releases 0件、PR 0件。RepositoryはPrivate、default branchはmain。
+- 2026-12-23にユーザーが提示したbare mirrorの4 refs（local headsとorigin remote-tracking refs）を監査。refごとの到達可能コミット数はmain 13、開発ブランチ377。4 refsを含む `git rev-list --all` は756件（重複する履歴を含むため、一意なコミット数とは扱わない）。
+- 既知の旧実環境識別子を含むと特定されていた2つのコミットSHAは、今回のmirror内に存在せず、現在の4 refsからも到達不可。
+- 旧実環境PC名・IP・MACを対象にした全履歴変更検索は一致ファイルパス0件。
+- Gitleaks all refs：10,829,513 bytes（約10.83 MB）走査、Finding 0、終了コード0。
+- READMEにある2件のMAC例はユーザー確認済みの架空サンプル値であり、実環境情報として扱わない。変更不要。
+- 以上は今回取得した4 refsとmirrorに対する監査結果である。GitHub上の全dangling object、サーバー内部の保持データ、過去に取得されたcloneまで消去されたことを保証しない。
+- 旧記述にある「mainの現行ファイルに旧IPが残る」「旧コミットが現在の履歴に到達可能」「履歴監査が未完了」という判定は、今回のmirror監査結果をもって更新する。ただしPublic化の可否を自動的に承認するものではない。
+
+### 現在のローカル作業ツリーとの不整合
+
+- ユーザーPCのローカル作業ツリーは `fix/initial-issue-remediation`、HEAD `dbb6ccdbfc3e739880072daa86489b19323bd1a2`、working tree clean。
+- ローカル表示は `origin/fix/initial-issue-remediation` より6コミットbehind。ただしGitHub最新HEADとのcompare APIは「No common ancestor」を返した。前回の履歴書き換え後、ローカルブランチは旧履歴を参照している可能性が高い。
+- この状態で通常pull/mergeを行わない。force checkout/resetも行わない。ローカル履歴を保持したまま、バックアップと最新リモート履歴の取得・比較方法を別工程で決める。
+- 今回はGitHub上の本書のみを更新する。ローカルファイルの同期・上書きは実施していない。
+
+### 次の実行単位（更新）
+
+1. ローカルの旧履歴を保全したうえで、GitHub最新HEADを別ディレクトリへ安全に取得し、差分・必要なローカル専用ファイル（`.vscode/`、`backend/pyproject.toml` の開発依存関係等）の有無を確認する。既存作業ツリーへの強制同期はしない。
+2. 最新リモートソースでBetaビルド前提（バージョン、署名鍵の所在と公開鍵一致、Release API URL、Updater allowlist、Acceptance専用Loopback URL不在）を確認する。
+3. 正規Betaパッケージを新規生成し、ZIP・SHA-256・署名済みManifest・内包ファイル・Loopback URL不在を監査する。Acceptance用ZIPは流用しない。
+4. RepositoryはPrivate維持。Public化、default branch変更、ブランチ統合・rename、タグ作成、Release公開は個別の明示承認後のみ。GitHub Actionsは使用しない。
+
+**現在の判定：公開保留。** 履歴監査の既知識別子チェックは今回のmirror上で合格したが、配布先の公開方針、最新ソースとローカル作業環境の安全な整合、正規Betaパッケージの生成・検証が未完了。
