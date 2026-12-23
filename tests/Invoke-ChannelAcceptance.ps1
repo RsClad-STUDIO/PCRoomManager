@@ -15,7 +15,7 @@
 param(
     [string]$WorkspacePath = (Join-Path $env:LOCALAPPDATA 'PCRoomManager-ChannelTest-Synthetic-20261222'),
     [string]$SigningKeyPath = (Join-Path $HOME 'Documents\PCRoomManagerSigning\private-key.xml'),
-    [ValidateSet('0.0.4','0.0.6')][string]$ResumeFrom = '0.0.4'
+    [ValidateSet('0.0.4','0.0.5','0.0.6')][string]$ResumeFrom = '0.0.4'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -23,7 +23,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $runId = Get-Date -Format 'yyyyMMdd-HHmmss'
 $sourceRoot = Join-Path $WorkspacePath 'source'
-$runtimeRoot = Join-Path $WorkspacePath 'runtime\PCRoomManager-0.0.4'
+$runtimeRoot = Join-Path $WorkspacePath ("runtime\PCRoomManager-" + $ResumeFrom)
 $appPath = Join-Path $runtimeRoot 'PCRoomManager.ps1'
 $updaterPath = Join-Path $runtimeRoot 'Update-Application.ps1'
 $manifestPath = Join-Path $runtimeRoot 'release-manifest.json'
@@ -302,7 +302,9 @@ function Invoke-Phase([string]$From,[string]$To,[string[]]$Versions) {
 try {
     Write-Phase 'Preflight'
     if (-not (Test-Path -LiteralPath $WorkspacePath -PathType Container)) { throw "workspace missing: $WorkspacePath" }
-    foreach ($p in @($appPath,$updaterPath,$manifestPath,$baselineRecordPath,$composePath)) {
+    $requiredFiles = @($appPath,$updaterPath,$manifestPath,$composePath)
+    if ($ResumeFrom -eq '0.0.4') { $requiredFiles += $baselineRecordPath }
+    foreach ($p in $requiredFiles) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "required file missing: $p" }
     }
     if ((Get-AppVersion) -cne $ResumeFrom -or (Test-Path -LiteralPath "$appPath.previous") -or @(Get-AppProcess).Count) {
@@ -330,15 +332,17 @@ try {
         if ((Get-FileHash -LiteralPath $initialBackup -Algorithm SHA256).Hash -ine [string]$m.appSha256) { throw 'initial app backup hash mismatch.' }
     } else {
         # The updater replaces only PCRoomManager.ps1. The installation manifest
-        # intentionally remains the original 0.0.4 baseline; validate resumed
-        # runtimes against their checksum-valid build package instead.
+        # intentionally remains the original baseline; validate resumed runtimes
+        # against their checksum-valid build package instead.
         Assert-RuntimeMatchesPackage -Version $ResumeFrom
-        foreach ($priorVersion in @('0.0.4','0.0.5')) {
-            if (-not (Test-Path -LiteralPath "$appPath.previous.$priorVersion" -PathType Leaf)) {
-                throw "Required preserved backup is missing: $appPath.previous.$priorVersion"
+        if ($ResumeFrom -eq '0.0.6') {
+            foreach ($priorVersion in @('0.0.4','0.0.5')) {
+                if (-not (Test-Path -LiteralPath "$appPath.previous.$priorVersion" -PathType Leaf)) {
+                    throw "Required preserved backup is missing: $appPath.previous.$priorVersion"
+                }
             }
         }
-        Write-Host "[INFO] Resuming from existing runtime $ResumeFrom; prior runtime and backups are preserved."
+        Write-Host "[INFO] Runtime $ResumeFrom validated against a checksum-valid package."
     }
 
     $pc = Join-Path $runtimeRoot 'pc_list.json'
@@ -379,6 +383,8 @@ services:
 
     if ($ResumeFrom -eq '0.0.4') {
         Invoke-Phase -From '0.0.4' -To '0.0.5' -Versions @('0.0.5')
+        Invoke-Phase -From '0.0.5' -To '0.0.6' -Versions @('0.0.6')
+    } elseif ($ResumeFrom -eq '0.0.5') {
         Invoke-Phase -From '0.0.5' -To '0.0.6' -Versions @('0.0.6')
     }
     Invoke-Phase -From '0.0.6' -To '0.0.7' -Versions @('0.0.6','0.0.7')
