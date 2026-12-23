@@ -2808,6 +2808,17 @@ function Invoke-ReleaseUpdateDownloadCompletion {
     }
 }
 
+function Format-UpdateVersionLabel {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+        [Parameter(Mandatory=$true)][bool]$IsBeta
+    )
+    if ($IsBeta) { return "$Version Beta" }
+    return $Version
+}
+
 function Select-UpdateRelease {
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -2924,9 +2935,11 @@ try {
             if ($Script:AppClosing) { return }
             $confirmUpdate = {
                 param($release)
+                $currentLabel = Format-UpdateVersionLabel -Version ([string]$release.Current) -IsBeta ($Script:CONST.UPDATE_CHANNEL -eq "beta")
+                $latestLabel = Format-UpdateVersionLabel -Version ([string]$release.Version) -IsBeta ([bool]$release.Prerelease)
                 $message = "新しいバージョンが公開されています。" + [Environment]::NewLine +
-                    [Environment]::NewLine + "現在: $($release.Current)" +
-                    [Environment]::NewLine + "最新版: $($release.Version)" +
+                    [Environment]::NewLine + "現在: $currentLabel" +
+                    [Environment]::NewLine + "最新版: $latestLabel" +
                     [Environment]::NewLine + [Environment]::NewLine + "今すぐ更新しますか?"
                 if ($release.Body) {
                     $notes = ([string]$release.Body).Trim()
