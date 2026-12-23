@@ -306,8 +306,8 @@ function Import-PcList {
     #>
     if (-not (Test-Path $Script:PcListPath)) {
         $sample = @(
-            @{ Name="[REDACTED-PC]"; IP="[REDACTED-IP]"; MAC="[REDACTED-MAC]"; X=20;  Y=110 },
-            @{ Name="[REDACTED-PC]"; IP="[REDACTED-IP]"; MAC="[REDACTED-MAC]"; X=138; Y=110 }
+            @{ Name="SAMPLE-PC-01"; IP="192.0.2.10"; MAC="02-00-00-00-00-10"; X=20;  Y=110 },
+            @{ Name="SAMPLE-PC-02"; IP="192.0.2.11"; MAC="02-00-00-00-00-11"; X=138; Y=110 }
         ) | ConvertTo-Json -Depth 3
         $sample | Out-File -FilePath $Script:PcListPath -Encoding UTF8
         Write-Log "pc_list.json が存在しないためサンプルを生成: $Script:PcListPath" -Level WARN
