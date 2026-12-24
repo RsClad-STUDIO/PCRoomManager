@@ -271,7 +271,7 @@ function New-SafeUpdateStagingDirectory {
 }
 
 
-function Get-UpdateZipEntryBytes {
+function Get-UpdateZipEntryByte {
     param([Parameter(Mandatory=$true)][object]$Entry,[Parameter(Mandatory=$true)][long]$MaximumBytes)
     if ($Entry.Length -lt 0 -or $Entry.Length -gt $MaximumBytes) {
         throw ("ZIP内ファイルのサイズ上限を超えています: {0}" -f $Entry.FullName)
@@ -376,8 +376,8 @@ function Test-ExtractPortableReleaseArchive {
             }
         }
 
-        $manifestBytes = Get-UpdateZipEntryBytes $entries["release-manifest.json"] 64KB
-        $signatureText = [Text.Encoding]::UTF8.GetString((Get-UpdateZipEntryBytes $entries["release-manifest.sig"] 4KB)).Trim()
+        $manifestBytes = Get-UpdateZipEntryByte $entries["release-manifest.json"] 64KB
+        $signatureText = [Text.Encoding]::UTF8.GetString((Get-UpdateZipEntryByte $entries["release-manifest.sig"] 4KB)).Trim()
         try { $signatureBytes = [Convert]::FromBase64String($signatureText) }
         catch { throw "リリース署名ファイルのBase64形式が不正です。" }
 
@@ -419,7 +419,7 @@ function Test-ExtractPortableReleaseArchive {
             if ([long]$entry.Length -ne [long]$manifestFiles[$path].size) {
                 throw ("ZIPとマニフェストのファイルサイズが一致しません: {0}" -f $path)
             }
-            $bytes = Get-UpdateZipEntryBytes $entry $limits[$path]
+            $bytes = Get-UpdateZipEntryByte $entry $limits[$path]
             $hasher = [Security.Cryptography.SHA256]::Create()
             try { $hash = [BitConverter]::ToString($hasher.ComputeHash($bytes)).Replace("-","") }
             finally { $hasher.Dispose() }
@@ -439,7 +439,7 @@ function Test-ExtractPortableReleaseArchive {
         }
         [void](New-Item -ItemType Directory -Path $DestinationPath -ErrorAction Stop)
         foreach ($path in $expectedPaths) {
-            $bytes = Get-UpdateZipEntryBytes $entries[$path] $limits[$path]
+            $bytes = Get-UpdateZipEntryByte $entries[$path] $limits[$path]
             $destinationFile = Join-Path $DestinationPath ($path.Replace("/",[IO.Path]::DirectorySeparatorChar))
             $destinationDirectory = Split-Path -Parent $destinationFile
             if (-not (Test-Path -LiteralPath $destinationDirectory -PathType Container)) {
