@@ -274,6 +274,7 @@ function Invoke-PCRoomManagerLegacyMigration {
         $conflicts = New-Object 'System.Collections.Generic.List[object]'
         foreach ($file in $legacyFiles) {
             $destination = Join-Path $appRootFull $file.DestinationRelativePath
+            Assert-PCRoomManagerNoReparsePoint -Path $destination
             if (Test-Path -LiteralPath $destination -PathType Leaf) {
                 $sourceHash = (Get-FileHash -LiteralPath $file.SourcePath -Algorithm SHA256).Hash
                 $destinationHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
