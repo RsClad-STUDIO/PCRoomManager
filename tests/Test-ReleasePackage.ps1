@@ -33,6 +33,9 @@ try {
     foreach ($name in @("Build-Release.ps1","PCRoomManager.ps1","Update-Application.ps1")) {
         Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination (Join-Path $testRoot $name)
     }
+    $testModuleDirectory = Join-Path $testRoot "プログラム\モジュール"
+    [void](New-Item -ItemType Directory -Path $testModuleDirectory -Force)
+    Copy-Item -LiteralPath (Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1") -Destination (Join-Path $testModuleDirectory "PortableLayout.psm1")
     foreach ($name in @("PCRoomManager.ps1","Update-Application.ps1")) {
         $keyFile = Join-Path $testRoot $name
         $keyText = [IO.File]::ReadAllText($keyFile,[Text.Encoding]::UTF8)
@@ -62,10 +65,10 @@ try {
         throw "ZIPまたはSHA-256ファイルが生成されていません。"
     }
 
-    $expectedEntries = @("PCRoomManager.ps1","Update-Application.ps1","release-manifest.json","release-manifest.sig")
+    $expectedEntries = @("PCRoomManager.vbs","release-manifest.json","release-manifest.sig","プログラム/PCRoomManager.ps1","プログラム/Update-Application.ps1","プログラム/モジュール/PortableLayout.psm1")
     $expandedPath = Join-Path $testRoot "expanded"
     Expand-Archive -LiteralPath $zipPath -DestinationPath $expandedPath -Force
-    $actualEntries = @(Get-ChildItem -LiteralPath $expandedPath -File | ForEach-Object { $_.Name } | Sort-Object)
+    $actualEntries = @(Get-ChildItem -LiteralPath $expandedPath -File -Recurse | ForEach-Object { $_.FullName.Substring($expandedPath.Length + 1).Replace('\','/') } | Sort-Object)
     $entryMatch = (@($actualEntries) -join "|") -ceq (@($expectedEntries | Sort-Object) -join "|")
     Write-TestResult -Name "package-content" -Success $entryMatch -Detail ("Entries=" + ($actualEntries -join ","))
     if (-not $entryMatch) { throw "配布ZIPのファイル構成が一致しません。" }
@@ -85,13 +88,35 @@ try {
     if (-not $tamperedSignatureRejected) { throw "改変された署名を拒否できませんでした。" }
 
     $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
-    $releaseAppPath = Join-Path $expandedPath "PCRoomManager.ps1"
-    $releaseUpdaterPath = Join-Path $expandedPath "Update-Application.ps1"
-    $appHash = (Get-FileHash -LiteralPath $releaseAppPath -Algorithm SHA256).Hash
-    $updaterHash = (Get-FileHash -LiteralPath $releaseUpdaterPath -Algorithm SHA256).Hash
+    $appPathInPackage = "プログラム/PCRoomManager.ps1"
+    $updaterPathInPackage = "プログラム/Update-Application.ps1"
+    $modulePathInPackage = "プログラム/モジュール/PortableLayout.psm1"
+    $releaseAppPath = Join-Path $expandedPath ($appPathInPackage.Replace("/",[IO.Path]::DirectorySeparatorChar))
+    $releaseUpdaterPath = Join-Path $expandedPath ($updaterPathInPackage.Replace("/",[IO.Path]::DirectorySeparatorChar))
+    $releaseModulePath = Join-Path $expandedPath ($modulePathInPackage.Replace("/",[IO.Path]::DirectorySeparatorChar))
+    $releaseLauncherPath = Join-Path $expandedPath "PCRoomManager.vbs"
     $appText = [IO.File]::ReadAllText($releaseAppPath)
-    $versionMatch = ($manifest.version -eq $version) -and ($manifest.channel -ceq "beta") -and ($manifest.appFile -ceq "PCRoomManager.ps1") -and ($manifest.appSha256 -ceq $appHash) -and ($manifest.updaterFile -ceq "Update-Application.ps1") -and ($manifest.updaterSha256 -ceq $updaterHash) -and ($appText -match '(?m)^\s*APP_VERSION\s*=\s*"' + [regex]::Escape($version) + '"') -and ($appText -match '(?m)^\s*UPDATE_CHANNEL\s*=\s*"beta"')
-    Write-TestResult -Name "manifest-version-hashes" -Success $versionMatch -Detail "Version・Channel・APP_VERSION・UPDATE_CHANNEL・各SHA-256を照合"
+    $manifestFiles = @{}
+    foreach ($file in @($manifest.files)) { $manifestFiles[[string]$file.path] = $file }
+    $fileHashesValid = $true
+    foreach ($path in @("PCRoomManager.vbs",$appPathInPackage,$updaterPathInPackage,$modulePathInPackage)) {
+        $fullPath = Join-Path $expandedPath ($path.Replace("/",[IO.Path]::DirectorySeparatorChar))
+        $hash = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash
+        if (-not $manifestFiles.ContainsKey($path) -or
+            $manifestFiles[$path].sha256 -ine $hash -or
+            [long]$manifestFiles[$path].size -ne (Get-Item -LiteralPath $fullPath).Length) {
+            $fileHashesValid = $false
+        }
+    }
+    $launcherText = [IO.File]::ReadAllText($releaseLauncherPath)
+    $versionMatch = ($manifest.schemaVersion -eq 2) -and ($manifest.version -eq $version) -and
+        ($manifest.channel -ceq "beta") -and (@($manifest.files).Count -eq 4) -and $fileHashesValid -and
+        ($appText -match '(?m)^\s*APP_VERSION\s*=\s*"' + [regex]::Escape($version) + '"') -and
+        ($appText -match '(?m)^\s*UPDATE_CHANNEL\s*=\s*"beta"') -and
+        ($launcherText.Contains('プログラム\PCRoomManager.ps1')) -and
+        (Test-Path -LiteralPath $releaseUpdaterPath -PathType Leaf) -and
+        (Test-Path -LiteralPath $releaseModulePath -PathType Leaf)
+    Write-TestResult -Name "manifest-version-hashes" -Success $versionMatch -Detail "Manifest v2・4ファイルのサイズ/SHA-256・APP_VERSION・UPDATE_CHANNEL・VBS起動先を照合"
     if (-not $versionMatch) { throw "manifestとアプリ/Updaterのバージョンまたはハッシュが一致しません。" }
 
     $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
