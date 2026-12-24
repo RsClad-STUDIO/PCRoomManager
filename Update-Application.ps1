@@ -531,6 +531,12 @@ function Restore-UpdateSnapshot {
                 if (-not (Test-Path -LiteralPath $record.BackupPath -PathType Leaf)) {
                     throw ("復元用バックアップがありません: {0}" -f $record.BackupPath)
                 }
+                if (Test-Path -LiteralPath $target -PathType Leaf) {
+                    $currentHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+                    if ($currentHash -ine [string]$record.NewSha256) {
+                        throw ("更新後ファイルが想定外の内容に変更されているため上書きしません: {0}" -f $target)
+                    }
+                }
                 $temp = $target + ".rollback-" + [guid]::NewGuid().ToString("N")
                 [IO.File]::Copy([string]$record.BackupPath,$temp,$false)
                 $expected = [string]$record.Sha256
@@ -568,6 +574,10 @@ function Restore-UpdateSnapshot {
                 }
             } else {
                 if (Test-Path -LiteralPath $target -PathType Leaf) {
+                    $currentHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+                    if ($currentHash -ine [string]$record.NewSha256) {
+                        throw ("更新で追加したファイルが想定外の内容に変更されているため削除しません: {0}" -f $target)
+                    }
                     [IO.File]::Delete($target)
                 }
             }
@@ -672,6 +682,7 @@ try {
             Existed = [bool]$existed
             BackupPath = $backupFile
             Sha256 = $hash
+            NewSha256 = [string]$file.sha256
         })
     }
 
