@@ -27,6 +27,7 @@ $stagePath = $null
 $archiveTempRoot = $null
 $appliedRecords = New-Object 'System.Collections.Generic.List[object]'
 $backupRecords = New-Object 'System.Collections.Generic.List[object]'
+$newProcess = $null
 $transactionStatePath = Join-Path (Join-Path $appRoot '状態') '更新状態.json'
 
 function Write-UpdaterLog {
@@ -794,6 +795,13 @@ try {
     Write-UpdaterLog -Level ERROR -Message ("Update failed: {0}" -f $failure)
     if ($appliedRecords.Count -gt 0) {
         try {
+            if ($newProcess) {
+                $newProcess.Refresh()
+                if (-not $newProcess.HasExited) {
+                    Stop-Process -Id $newProcess.Id -Force -ErrorAction Stop
+                    try { Wait-Process -Id $newProcess.Id -Timeout 5 -ErrorAction SilentlyContinue } catch { $null = $_ }
+                }
+            }
             Restore-UpdateSnapshot -Records @($appliedRecords.ToArray())
             Write-UpdateTransactionState -Status "RolledBack" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $failure
             Write-UpdaterLog -Level WARN -Message "Update snapshot restored."
