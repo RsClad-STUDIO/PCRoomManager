@@ -23,7 +23,7 @@ function Get-PCRoomManagerPortablePaths {
     $userDataDirectory = Join-Path $appRoot '利用者データ'
     $logDirectory = Join-Path $appRoot 'ログ'
     $backupDirectory = Join-Path $appRoot 'バックアップ'
-    $migrationBackupDirectory = Join-Path (Join-Path $backupDirectory '移行前') ''
+    $migrationBackupDirectory = Join-Path $backupDirectory '移行前'
     $stateDirectory = Join-Path $appRoot '状態'
 
     return [PSCustomObject]@{
@@ -150,14 +150,21 @@ function Copy-PCRoomManagerVerifiedFile {
         throw ("既存ファイルを上書きしないためコピーを中止しました: {0}" -f $DestinationPath)
     }
 
-    [IO.File]::Copy($SourcePath, $DestinationPath, $false)
-    $sourceHash = (Get-FileHash -LiteralPath $SourcePath -Algorithm SHA256).Hash
-    $destinationHash = (Get-FileHash -LiteralPath $DestinationPath -Algorithm SHA256).Hash
-    if ($sourceHash -cne $destinationHash) {
-        throw ("コピー後のSHA-256が一致しません: {0}" -f $DestinationPath)
+    try {
+        [IO.File]::Copy($SourcePath, $DestinationPath, $false)
+        $sourceHash = (Get-FileHash -LiteralPath $SourcePath -Algorithm SHA256).Hash
+        $destinationHash = (Get-FileHash -LiteralPath $DestinationPath -Algorithm SHA256).Hash
+        if ($sourceHash -cne $destinationHash) {
+            throw ("コピー後のSHA-256が一致しません: {0}" -f $DestinationPath)
+        }
+        [IO.File]::SetLastWriteTimeUtc($DestinationPath, [IO.File]::GetLastWriteTimeUtc($SourcePath))
+        return $destinationHash
+    } catch {
+        if (Test-Path -LiteralPath $DestinationPath -PathType Leaf) {
+            try { [IO.File]::Delete($DestinationPath) } catch { $null = $_ }
+        }
+        throw
     }
-    [IO.File]::SetLastWriteTimeUtc($DestinationPath, [IO.File]::GetLastWriteTimeUtc($SourcePath))
-    return $destinationHash
 }
 
 function Invoke-PCRoomManagerLegacyMigration {
@@ -275,13 +282,17 @@ function Invoke-PCRoomManagerLegacyMigration {
     }
     $stateJson = ConvertTo-Json -InputObject $state -Depth 8
     $temporaryStatePath = $paths.MigrationStatePath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-    [IO.File]::WriteAllText($temporaryStatePath, $stateJson, (New-Object Text.UTF8Encoding($false)))
-    if (Test-Path -LiteralPath $paths.MigrationStatePath -PathType Leaf) {
-        $replacementBackup = $paths.MigrationStatePath + '.previous'
-        if (Test-Path -LiteralPath $replacementBackup) { throw ("移行状態の前回退避ファイルが既に存在します: {0}" -f $replacementBackup) }
-        [IO.File]::Replace($temporaryStatePath, $paths.MigrationStatePath, $replacementBackup, $true)
-    } else {
-        [IO.File]::Move($temporaryStatePath, $paths.MigrationStatePath)
+    try {
+        [IO.File]::WriteAllText($temporaryStatePath, $stateJson, (New-Object Text.UTF8Encoding($false)))
+        if (Test-Path -LiteralPath $paths.MigrationStatePath -PathType Leaf) {
+            [IO.File]::Replace($temporaryStatePath, $paths.MigrationStatePath, $null, $true)
+        } else {
+            [IO.File]::Move($temporaryStatePath, $paths.MigrationStatePath)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temporaryStatePath -PathType Leaf) {
+            Remove-Item -LiteralPath $temporaryStatePath -Force -ErrorAction SilentlyContinue
+        }
     }
 
     return $result
