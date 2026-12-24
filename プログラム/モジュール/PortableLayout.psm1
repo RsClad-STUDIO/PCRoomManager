@@ -320,7 +320,21 @@ function Invoke-PCRoomManagerLegacyMigration {
     try {
         [IO.File]::WriteAllText($temporaryStatePath, $stateJson, (New-Object Text.UTF8Encoding($false)))
         if (Test-Path -LiteralPath $paths.MigrationStatePath -PathType Leaf) {
-            [IO.File]::Replace($temporaryStatePath, $paths.MigrationStatePath, $null, $true)
+            try {
+                [IO.File]::Replace($temporaryStatePath, $paths.MigrationStatePath, $null, $true)
+            } catch {
+                $stateSwap = $paths.MigrationStatePath + '.replace-' + [guid]::NewGuid().ToString('N')
+                [IO.File]::Move($paths.MigrationStatePath, $stateSwap)
+                try {
+                    [IO.File]::Move($temporaryStatePath, $paths.MigrationStatePath)
+                    try { [IO.File]::Delete($stateSwap) } catch { $null = $_ }
+                } catch {
+                    if ((Test-Path -LiteralPath $stateSwap -PathType Leaf) -and -not (Test-Path -LiteralPath $paths.MigrationStatePath -PathType Leaf)) {
+                        [IO.File]::Move($stateSwap, $paths.MigrationStatePath)
+                    }
+                    throw
+                }
+            }
         } else {
             [IO.File]::Move($temporaryStatePath, $paths.MigrationStatePath)
         }
