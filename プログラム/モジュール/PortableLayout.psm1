@@ -196,6 +196,7 @@ function Invoke-PCRoomManagerLegacyMigration {
         $LegacyLogDirectory = Join-Path (Split-Path -Parent $appRootFull) 'Logs'
     }
 
+    Assert-PCRoomManagerNoReparsePoint -Path $appRootFull
     $paths = Get-PCRoomManagerPortablePaths -AppScriptPath (Join-Path (Join-Path $appRootFull 'プログラム') 'PCRoomManager.ps1')
     foreach ($directory in @(
         $paths.ProgramDirectory,
