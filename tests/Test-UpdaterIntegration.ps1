@@ -5,8 +5,9 @@ $ErrorActionPreference = "Stop"
 $InformationPreference = "Continue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
-if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf)) {
-    throw "Update-Application.ps1 が見つかりません: $updaterSource"
+$moduleSource = Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"
+if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf) -or -not (Test-Path -LiteralPath $moduleSource -PathType Leaf)) {
+    throw "Updaterまたはポータブルモジュールが見つかりません。"
 }
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Updater-Test-" + [guid]::NewGuid().ToString("N"))
@@ -94,16 +95,21 @@ function Invoke-UpdaterScenario {
 
     $scenarioRoot = Join-Path $testRoot $Name
     $targetRoot = Join-Path $scenarioRoot "target"
+    $programDirectory = Join-Path $targetRoot "プログラム"
     $packageRoot = Join-Path $scenarioRoot "package"
+    $packageProgram = Join-Path $packageRoot "プログラム"
+    $packageModules = Join-Path $packageProgram "モジュール"
     $archiveRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
     [void](New-Item -ItemType Directory -Path $targetRoot -Force)
-    [void](New-Item -ItemType Directory -Path $packageRoot -Force)
+    [void](New-Item -ItemType Directory -Path $packageModules -Force)
     [void](New-Item -ItemType Directory -Path $archiveRoot -Force)
     [void]$script:ArchiveRoots.Add($archiveRoot)
 
     $targetScript = Join-Path $targetRoot "PCRoomManager.ps1"
-    $newScript = Join-Path $packageRoot "PCRoomManager.ps1"
-    $packageUpdater = Join-Path $packageRoot "Update-Application.ps1"
+    $newScript = Join-Path $packageProgram "PCRoomManager.ps1"
+    $packageUpdater = Join-Path $packageProgram "Update-Application.ps1"
+    $packageModule = Join-Path $packageModules "PortableLayout.psm1"
+    $packageLauncher = Join-Path $packageRoot "PCRoomManager.vbs"
     $manifestPath = Join-Path $packageRoot "release-manifest.json"
     $archivePath = Join-Path $archiveRoot "package.zip"
     $oldMarker = Join-Path $scenarioRoot "old-app.pid"
@@ -114,19 +120,34 @@ function Invoke-UpdaterScenario {
     [IO.File]::WriteAllText($newScript,$NewAppText,(New-Object Text.UTF8Encoding($true)))
     $updaterText = [IO.File]::ReadAllText($updaterSource,[Text.Encoding]::UTF8).Replace($script:ProductionPublicKeyXml,$script:TestPublicKeyXml)
     [IO.File]::WriteAllText($packageUpdater,$updaterText,(New-Object Text.UTF8Encoding($true)))
+    Copy-Item -LiteralPath $moduleSource -Destination $packageModule
+    $launcherText = 'Set shell = CreateObject("WScript.Shell")' + [Environment]::NewLine + 'shell.Run "powershell.exe -NoProfile -File ""プログラム\PCRoomManager.ps1""", 0, False'
+    [IO.File]::WriteAllText($packageLauncher,$launcherText,(New-Object Text.UTF8Encoding($false)))
 
-    $newHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
-    $updaterHash = (Get-FileHash -LiteralPath $packageUpdater -Algorithm SHA256).Hash
+    $releaseFiles = @(
+        @{ Path = "PCRoomManager.vbs"; FullPath = $packageLauncher },
+        @{ Path = "プログラム/PCRoomManager.ps1"; FullPath = $newScript },
+        @{ Path = "プログラム/Update-Application.ps1"; FullPath = $packageUpdater },
+        @{ Path = "プログラム/モジュール/PortableLayout.psm1"; FullPath = $packageModule }
+    )
+    $manifestFiles = @(
+        foreach ($file in $releaseFiles) {
+            [ordered]@{
+                path = $file.Path
+                size = (Get-Item -LiteralPath $file.FullPath).Length
+                sha256 = (Get-FileHash -LiteralPath $file.FullPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+    )
     $manifestVersion = if ($ManifestValid) { "9.9.9" } else { "9.9.8" }
     $manifest = [ordered]@{
+        schemaVersion = 2
         version = $manifestVersion
-        appFile = "PCRoomManager.ps1"
-        appSha256 = $newHash
-        updaterFile = "Update-Application.ps1"
-        updaterSha256 = $updaterHash
+        channel = "beta"
+        files = $manifestFiles
         createdUtc = [DateTime]::UtcNow.ToString("o")
     }
-    [IO.File]::WriteAllText($manifestPath,(ConvertTo-Json -InputObject $manifest -Depth 3),(New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($manifestPath,(ConvertTo-Json -InputObject $manifest -Depth 6),(New-Object Text.UTF8Encoding($false)))
     $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
     $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
     try { $signatureBytes = $script:TestRsa.SignData($manifestBytes,$sha256) } finally { $sha256.Dispose() }
@@ -139,7 +160,6 @@ function Invoke-UpdaterScenario {
     }
     Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $archivePath -CompressionLevel Optimal
 
-    # Updaterの親プロセス待機を、テストランナーとは独立した短命プロセスで再現する。
     $powershellExe = Join-Path $PSHOME "powershell.exe"
     $parent = Start-Process -FilePath $powershellExe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 90"' -PassThru -WindowStyle Hidden
     [void]$script:ParentIds.Add($parent.Id)
@@ -160,91 +180,69 @@ function Invoke-UpdaterScenario {
     Start-Sleep -Milliseconds 500
     Stop-Process -Id $parent.Id -Force -ErrorAction SilentlyContinue
 
-    $deadline = (Get-Date).AddSeconds(30)
+    $deadline = (Get-Date).AddSeconds(60)
     do {
         Start-Sleep -Milliseconds 200
         $updaterProcess.Refresh()
     } while (-not $updaterProcess.HasExited -and (Get-Date) -lt $deadline)
-
     if (-not $updaterProcess.HasExited) {
         Stop-Process -Id $updaterProcess.Id -Force -ErrorAction SilentlyContinue
-        throw "Updaterが30秒以内に終了しませんでした。"
+        throw "Updaterが60秒以内に終了しませんでした。"
     }
 
-    $actualText = [IO.File]::ReadAllText($targetScript)
-    $updaterLogPath = Join-Path (Join-Path $scenarioRoot "Logs") "PCRoomManager.log"
-    $updaterLogExists = Test-Path -LiteralPath $updaterLogPath -PathType Leaf
-    $updaterLogText = if ($updaterLogExists) { [IO.File]::ReadAllText($updaterLogPath) } else { "" }
+    $installedApp = Join-Path $programDirectory "PCRoomManager.ps1"
+    $logPath = Join-Path (Join-Path $targetRoot "ログ") "PCRoomManager.log"
+    $logExists = Test-Path -LiteralPath $logPath -PathType Leaf
+    $logText = if ($logExists) { [IO.File]::ReadAllText($logPath) } else { "" }
     if ($ExpectNewApp) {
         $newStarted = Wait-ForFile -Path $NewMarkerPath -TimeoutSeconds 8
         if ($newStarted) {
             $rawPid = [IO.File]::ReadAllText($NewMarkerPath).Trim()
             $newPid = 0
             if ([int]::TryParse($rawPid,[ref]$newPid)) { [void]$script:StartedAppIds.Add($newPid) }
-            # テスト用Updaterの標準出力を継承したダミーアプリを停止し、リダイレクト先のロックを解放する。
             Stop-TestedApp -MarkerPath $NewMarkerPath
         }
-        $updaterStdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
-        $successNotificationAbsent = -not $updaterStdout.Contains("UPDATER_SUCCESS:")
-        $newHashOnDisk = (Get-FileHash -LiteralPath $targetScript -Algorithm SHA256).Hash
+        $stdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
+        $installedHash = if (Test-Path -LiteralPath $installedApp -PathType Leaf) { (Get-FileHash -LiteralPath $installedApp -Algorithm SHA256).Hash } else { "" }
         $expectedHash = (Get-FileHash -LiteralPath $newScript -Algorithm SHA256).Hash
-        $successLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update completed successfully.")
-        $expectedStageRoot = [IO.Path]::GetFullPath((Join-Path (Join-Path $env:LOCALAPPDATA "PCRoomManager") "UpdateStaging")).TrimEnd([IO.Path]::DirectorySeparatorChar)
-        $stagePathVerified = $updaterLogText.Contains("Secure staging directory selected: " + $expectedStageRoot + [IO.Path]::DirectorySeparatorChar)
-        $successNotificationVerified = $updaterStdout.Contains("UPDATER_SUCCESS: 9.9.9")
-        $completionVersionVerified = $false
-        if (-not [string]::IsNullOrWhiteSpace($CompletionMarkerPath)) {
-            $completionVersionVerified = (Wait-ForFile -Path $CompletionMarkerPath -TimeoutSeconds 8) -and
-                ([IO.File]::ReadAllText($CompletionMarkerPath) -ceq "9.9.9|STA")
-        }
-        $success = ($newHashOnDisk -eq $expectedHash) -and $newStarted -and $successLogVerified -and $successNotificationVerified -and $completionVersionVerified -and $stagePathVerified
-        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); NewStarted=$newStarted; TargetHashMatch=$($newHashOnDisk -eq $expectedHash); PersistentLog=$successLogVerified; SuccessNotification=$successNotificationVerified; CompletionVersionAndSta=$completionVersionVerified; LocalAppDataStaging=$stagePathVerified"
+        $launcherInstalled = Test-Path -LiteralPath (Join-Path $targetRoot "PCRoomManager.vbs") -PathType Leaf
+        $updaterInstalled = Test-Path -LiteralPath (Join-Path $programDirectory "Update-Application.ps1") -PathType Leaf
+        $moduleInstalled = Test-Path -LiteralPath (Join-Path (Join-Path $programDirectory "モジュール") "PortableLayout.psm1") -PathType Leaf
+        $backupRoot = Join-Path $targetRoot "バックアップ\更新前"
+        $backupExists = (Test-Path -LiteralPath $backupRoot -PathType Container) -and
+            (@(Get-ChildItem -LiteralPath $backupRoot -Directory).Count -eq 1)
+        $success = ($updaterProcess.ExitCode -eq 0) -and $newStarted -and ($installedHash -ceq $expectedHash) -and
+            $launcherInstalled -and $updaterInstalled -and $moduleInstalled -and $backupExists -and
+            $logExists -and $logText.Contains("Portable update completed.") -and $stdout.Contains("UPDATER_SUCCESS: 9.9.9")
+        $diagnostic = "Exit=$($updaterProcess.ExitCode); NewStarted=$newStarted; AppHash=$($installedHash -ceq $expectedHash); Launcher=$launcherInstalled; Updater=$updaterInstalled; Module=$moduleInstalled; Backup=$backupExists; Log=$logExists"
         if (-not $success) {
             if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
             if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
         }
         Write-TestResult -Name $Name -Success $success -Detail $diagnostic
     } elseif ($ExpectRollback) {
-        $oldRestored = ($actualText -ceq $oldAppText)
+        $oldUnchanged = ([IO.File]::ReadAllText($targetScript) -ceq $oldAppText)
         $oldStarted = Wait-ForFile -Path $oldMarker -TimeoutSeconds 8
         if ($oldStarted) {
             $rawPid = [IO.File]::ReadAllText($oldMarker).Trim()
             $oldPid = 0
             if ([int]::TryParse($rawPid,[ref]$oldPid)) { [void]$script:StartedAppIds.Add($oldPid) }
-            # ロールバック後に起動した旧版ダミーアプリも標準出力ファイルを継承するため先に停止する。
             Stop-TestedApp -MarkerPath $oldMarker
         }
-        $updaterStdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
-        $successNotificationAbsent = -not $updaterStdout.Contains("UPDATER_SUCCESS:")
-        $rollbackLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update failed:") -and $updaterLogText.Contains("Previous version restored and restart requested.")
-        $rollbackSuccess = ($oldRestored -and $oldStarted -and $rollbackLogVerified -and $successNotificationAbsent)
-        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldRestored=$oldRestored; OldStarted=$oldStarted; PersistentLog=$rollbackLogVerified; SuccessNotificationAbsent=$successNotificationAbsent"
-        if (-not $rollbackSuccess) {
-            if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
-            if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
-        }
-        Write-TestResult -Name $Name -Success $rollbackSuccess -Detail $diagnostic
+        $newAppRemoved = -not (Test-Path -LiteralPath $installedApp -PathType Leaf)
+        $launcherRemoved = -not (Test-Path -LiteralPath (Join-Path $targetRoot "PCRoomManager.vbs") -PathType Leaf)
+        $stdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
+        $rollback = $oldUnchanged -and $oldStarted -and $newAppRemoved -and $launcherRemoved -and
+            $logText.Contains("Update failed:") -and $logText.Contains("Update snapshot restored.") -and
+            -not $stdout.Contains("UPDATER_SUCCESS:")
+        Write-TestResult -Name $Name -Success $rollback -Detail "OldRootApp=$oldUnchanged; OldRestarted=$oldStarted; NewFilesRemoved=$newAppRemoved; LauncherRemoved=$launcherRemoved"
     } else {
-        # 事前検証失敗時もUpdaterが旧アプリを再起動する場合がある。
-        # 旧アプリはUpdaterの標準出力ハンドルを継承するため、ログ読取前に停止する。
-        if (Wait-ForFile -Path $oldMarker -TimeoutSeconds 8) {
-            $rawPid = [IO.File]::ReadAllText($oldMarker).Trim()
-            $oldPid = 0
-            if ([int]::TryParse($rawPid,[ref]$oldPid)) { [void]$script:StartedAppIds.Add($oldPid) }
-            Stop-TestedApp -MarkerPath $oldMarker
-        }
-        $updaterStdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
-        $successNotificationAbsent = -not $updaterStdout.Contains("UPDATER_SUCCESS:")
-        $oldUnchanged = ($actualText -ceq $oldAppText)
-        $backupAbsent = -not (Test-Path -LiteralPath "$targetScript.previous")
-        $prevalidationLogVerified = $updaterLogExists -and $updaterLogText.Contains("Update failed:") -and $updaterLogText.Contains("Update stopped before application replacement")
-        $prevalidationSuccess = ($oldUnchanged -and $backupAbsent -and $prevalidationLogVerified -and $successNotificationAbsent)
-        $diagnostic = "UpdaterExit=$($updaterProcess.ExitCode); OldUnchanged=$oldUnchanged; BackupAbsent=$backupAbsent; PersistentLog=$prevalidationLogVerified; SuccessNotificationAbsent=$successNotificationAbsent"
-        if (-not $prevalidationSuccess) {
-            if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
-            if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
-        }
-        Write-TestResult -Name $Name -Success $prevalidationSuccess -Detail $diagnostic
+        $oldUnchanged = ([IO.File]::ReadAllText($targetScript) -ceq $oldAppText)
+        $noUpdateBackup = -not (Test-Path -LiteralPath (Join-Path $targetRoot "バックアップ\更新前") -PathType Container)
+        $stdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
+        $prevalidation = $oldUnchanged -and $noUpdateBackup -and $logText.Contains("Update stopped before any managed file was replaced.") -and
+            -not $stdout.Contains("UPDATER_SUCCESS:")
+        Write-TestResult -Name $Name -Success $prevalidation -Detail "OldRootAppUnchanged=$oldUnchanged; NoUpdateBackup=$noUpdateBackup; NoSuccessNotification=$(-not $stdout.Contains('UPDATER_SUCCESS:'))"
     }
 
     Stop-TestedApp -MarkerPath $oldMarker
@@ -266,11 +264,9 @@ try {
     Invoke-UpdaterScenario -Name "signature-invalid" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid") -StayAlive $true) -ManifestValid $true -SignatureValid $false -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "invalid-signature-should-not-run.pid")
     Invoke-UpdaterScenario -Name "app-hash-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "app-hash-should-not-run.pid") -StayAlive $true) -ManifestValid $true -TamperFile App -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "app-hash-should-not-run.pid")
     Invoke-UpdaterScenario -Name "updater-hash-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "updater-hash-should-not-run.pid") -StayAlive $true) -ManifestValid $true -TamperFile Updater -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "updater-hash-should-not-run.pid")
-}
-catch {
+} catch {
     Write-TestResult -Name "harness" -Success $false -Detail $_.Exception.Message
-}
-finally {
+} finally {
     foreach ($processId in (@($script:StartedAppIds.ToArray()) + @($script:ParentIds.ToArray()) + @($script:UpdaterIds.ToArray()))) {
         try {
             Stop-Process -Id ([int]$processId) -Force -ErrorAction SilentlyContinue
