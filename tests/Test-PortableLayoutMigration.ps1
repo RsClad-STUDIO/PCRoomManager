@@ -15,7 +15,8 @@ $passed = 0
 $failed = 0
 
 function Write-TestResult {
-    param([string]$Name,[bool]$Success,[string]$Detail)
+    [CmdletBinding(PositionalBinding=$false)]
+    param([Parameter(Mandatory=$true)][string]$Name,[Parameter(Mandatory=$true)][bool]$Success,[Parameter(Mandatory=$true)][string]$Detail)
     if ($Success) {
         $script:passed++
         Write-Output ("[PASS] {0}: {1}" -f $Name,$Detail)
@@ -31,8 +32,8 @@ try {
     [void](New-Item -ItemType Directory -Path $appRoot -Force)
     [void](New-Item -ItemType Directory -Path $legacyLogDirectory -Force)
 
-    $oldLayout = Get-PCRoomManagerPortablePaths -AppScriptPath (Join-Path $appRoot 'PCRoomManager.ps1')
-    $newLayout = Get-PCRoomManagerPortablePaths -AppScriptPath (Join-Path $appRoot 'プログラム\PCRoomManager.ps1')
+    $oldLayout = Get-PCRoomManagerPortablePath -AppScriptPath (Join-Path $appRoot 'PCRoomManager.ps1')
+    $newLayout = Get-PCRoomManagerPortablePath -AppScriptPath (Join-Path $appRoot 'プログラム\PCRoomManager.ps1')
     $pathResolution = (
         $oldLayout.AppRoot -eq $appRoot -and
         $newLayout.AppRoot -eq $appRoot -and
@@ -40,7 +41,7 @@ try {
         $newLayout.PcListPath -eq (Join-Path $appRoot '利用者データ\PC一覧.json') -and
         $newLayout.LogDirectory -eq (Join-Path $appRoot 'ログ')
     )
-    Write-TestResult 'path-resolution-japanese-layout' $pathResolution '旧配置・新配置の両方で同じアプリルートと日本語パスを解決'
+    Write-TestResult -Name 'path-resolution-japanese-layout' -Success $pathResolution -Detail '旧配置・新配置の両方で同じアプリルートと日本語パスを解決'
     if (-not $pathResolution) { throw 'パス解決テストに失敗しました。' }
 
     $oldPcList = '[{"Name":"ROOM-PC-01","IP":"192.0.2.10"}]'
@@ -66,20 +67,20 @@ try {
     $sourcePreserved = (Test-Path -LiteralPath (Join-Path $appRoot 'pc_list.json')) -and
         (Test-Path -LiteralPath (Join-Path $legacyLogDirectory 'PCRoomManager.log'))
     $migrationPassed = $pcListCopied -and $backgroundCopied -and $logCopied -and $conflictPreserved -and $backupExists -and $sourcePreserved
-    Write-TestResult 'migration-backup-copy-conflict-protection' $migrationPassed '事前バックアップ・SHA-256照合・競合非上書き・旧ファイル保持'
+    Write-TestResult -Name 'migration-backup-copy-conflict-protection' -Success $migrationPassed -Detail '事前バックアップ・SHA-256照合・競合非上書き・旧ファイル保持'
     if (-not $migrationPassed) { throw '移行処理テストに失敗しました。' }
 
     $statePath = Join-Path $appRoot '状態\移行状態.json'
     $state = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($statePath,[Text.Encoding]::UTF8))
     $stateValid = ($state.schemaVersion -eq 1) -and ($state.status -eq 'CompletedWithConflicts') -and ($state.sourceFilesPreserved -eq $true)
-    Write-TestResult 'migration-state-record' $stateValid '移行結果と競合を状態ファイルへ記録'
+    Write-TestResult -Name 'migration-state-record' -Success $stateValid -Detail '移行結果と競合を状態ファイルへ記録'
     if (-not $stateValid) { throw '移行状態記録テストに失敗しました。' }
 
     $repeatResult = Invoke-PCRoomManagerLegacyMigration -AppRoot $appRoot -LegacyDataDirectory $appRoot -LegacyLogDirectory $legacyLogDirectory
     $idempotent = ($repeatResult.BackupPath -eq $result.BackupPath) -and
         ($repeatResult.Status -eq $result.Status) -and
         (@(Get-ChildItem -LiteralPath (Join-Path $appRoot 'バックアップ\移行前') -Directory).Count -eq 1)
-    Write-TestResult 'migration-idempotent' $idempotent '通常起動で移行済み処理を繰り返さず、バックアップを増殖させない'
+    Write-TestResult -Name 'migration-idempotent' -Success $idempotent -Detail '通常起動で移行済み処理を繰り返さず、バックアップを増殖させない'
     if (-not $idempotent) { throw '移行の冪等性テストに失敗しました。' }
 
     $secondTimestampRejected = $false
@@ -88,7 +89,7 @@ try {
     } catch {
         $secondTimestampRejected = $_.Exception.Message -match '既に存在'
     }
-    Write-TestResult 'migration-backup-collision-safe' $secondTimestampRejected '同一バックアップ先への再実行で上書きを拒否'
+    Write-TestResult -Name 'migration-backup-collision-safe' -Success $secondTimestampRejected -Detail '同一バックアップ先への再実行で上書きを拒否'
     if (-not $secondTimestampRejected) { throw 'バックアップ衝突保護テストに失敗しました。' }
 } finally {
     Remove-Module PortableLayout -ErrorAction SilentlyContinue
