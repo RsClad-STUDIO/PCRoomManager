@@ -494,7 +494,21 @@ function Write-UpdateTransactionState {
     try {
         [IO.File]::WriteAllText($temp,(ConvertTo-Json -InputObject $state -Depth 8),(New-Object Text.UTF8Encoding($false)))
         if (Test-Path -LiteralPath $transactionStatePath -PathType Leaf) {
-            [IO.File]::Replace($temp,$transactionStatePath,$null,$true)
+            try {
+                [IO.File]::Replace($temp,$transactionStatePath,$null,$true)
+            } catch {
+                $stateSwap = $transactionStatePath + ".replace-" + [guid]::NewGuid().ToString("N")
+                [IO.File]::Move($transactionStatePath,$stateSwap)
+                try {
+                    [IO.File]::Move($temp,$transactionStatePath)
+                    try { [IO.File]::Delete($stateSwap) } catch { Write-UpdaterLog -Level WARN -Message ("古い更新状態ファイルを削除できませんでした: " + $stateSwap) }
+                } catch {
+                    if ((Test-Path -LiteralPath $stateSwap -PathType Leaf) -and -not (Test-Path -LiteralPath $transactionStatePath -PathType Leaf)) {
+                        [IO.File]::Move($stateSwap,$transactionStatePath)
+                    }
+                    throw
+                }
+            }
         } else {
             [IO.File]::Move($temp,$transactionStatePath)
         }
@@ -526,7 +540,7 @@ function Restore-UpdateSnapshot {
                     $swap = $target + ".rollback-old-" + [guid]::NewGuid().ToString("N")
                     try {
                         [IO.File]::Replace($temp,$target,$swap,$true)
-                        [IO.File]::Delete($swap)
+                        try { [IO.File]::Delete($swap) } catch { Write-UpdaterLog -Level WARN -Message ("旧ファイルの一時退避を削除できませんでした: " + $swap) }
                     } catch {
                         if (Test-Path -LiteralPath $swap -PathType Leaf) {
                             if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
@@ -709,7 +723,7 @@ try {
             $swap = $target + ".replace-" + [guid]::NewGuid().ToString("N")
             try {
                 [IO.File]::Replace($temp,$target,$swap,$true)
-                [IO.File]::Delete($swap)
+                try { [IO.File]::Delete($swap) } catch { Write-UpdaterLog -Level WARN -Message ("旧ファイルの一時退避を削除できませんでした: " + $swap) }
             } catch {
                 if (Test-Path -LiteralPath $swap -PathType Leaf) {
                     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
