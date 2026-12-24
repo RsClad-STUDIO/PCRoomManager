@@ -106,9 +106,6 @@ if (-not $portableModulePath) {
 Import-Module -Name $portableModulePath -Force -ErrorAction Stop
 $Script:PortablePaths = Get-PCRoomManagerPortablePaths -AppScriptPath $Script:AppScriptPath
 $Script:AppRoot = $Script:PortablePaths.AppRoot
-$Script:ProgramDir = $Script:PortablePaths.ProgramDirectory
-$Script:UpdaterPath = Join-Path $Script:ScriptDir 'Update-Application.ps1'
-$Script:UserDataDir = $Script:PortablePaths.UserDataDirectory
 $Script:BackgroundDirectory = $Script:PortablePaths.BackgroundDirectory
 $Script:InitialBackgroundPath = $Script:PortablePaths.InitialBackgroundPath
 $Script:UpdateCheckWorker = $null
