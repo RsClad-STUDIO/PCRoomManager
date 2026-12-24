@@ -3134,6 +3134,8 @@ function Test-ExtractSignedReleaseArchive {
    }
    $normalized=$n.Normalize([Text.NormalizationForm]::FormKC)
    if(-not $seen.Add($normalized)){throw ("ZIP内に大小文字またはUnicode正規化の重複があります: {0}" -f $n)}
+   $unixType=($e.ExternalAttributes -shr 16) -band 0xF000
+   if($unixType -eq 0xA000 -or (($e.ExternalAttributes -band 0xFFFF) -band [int][IO.FileAttributes]::ReparsePoint) -ne 0){throw ("ZIP内にシンボリックリンクまたは再解析ポイントがあります: {0}" -f $n)}
    if($e.Name -eq ""){
     if($n -cnotin $expectedDirectories){throw ("ZIP内に許可されていないディレクトリがあります: {0}" -f $n)}
     continue
@@ -3211,7 +3213,6 @@ function Test-ExtractSignedReleaseArchive {
 
     $packagePath = Join-Path $tempRoot "package"
     $manifest = Test-ExtractSignedReleaseArchive -ArchivePath $zipPath -DestinationPath $packagePath -ExpectedVersion ([string]$info.Version) -PublicKeyXml $publicKeyXml
-    $appPath = Join-Path $packagePath "プログラム\PCRoomManager.ps1"
     $updaterPath = Join-Path $packagePath "プログラム\Update-Application.ps1"
     return @{ Success=$true; TempRoot=$tempRoot; ZipPath=$zipPath; UpdaterPath=$updaterPath; Version=$info.Version }
 } catch {
