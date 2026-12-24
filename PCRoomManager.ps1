@@ -95,45 +95,45 @@ $Script:COLOR = @{
 # =====================================================================
 $Script:AppScriptPath = $PSCommandPath
 $Script:ScriptDir = Split-Path -Parent $Script:AppScriptPath
-$portableModuleCandidates = @(
-    (Join-Path $Script:ScriptDir 'モジュール\PortableLayout.psm1'),
-    (Join-Path $Script:ScriptDir 'プログラム\モジュール\PortableLayout.psm1')
-)
-$portableModulePath = $portableModuleCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-if (-not $portableModulePath) {
-    throw 'ポータブル構成モジュールが見つかりません。プログラム\モジュール\PortableLayout.psm1 を確認してください。'
+try {
+    $portableModuleCandidates = @(
+        (Join-Path $Script:ScriptDir 'モジュール\PortableLayout.psm1'),
+        (Join-Path $Script:ScriptDir 'プログラム\モジュール\PortableLayout.psm1')
+    )
+    $portableModulePath = $portableModuleCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $portableModulePath) {
+        throw 'ポータブル構成モジュールが見つかりません。プログラム\モジュール\PortableLayout.psm1 を確認してください。'
+    }
+    Import-Module -Name $portableModulePath -Force -ErrorAction Stop
+    $Script:PortablePaths = Get-PCRoomManagerPortablePaths -AppScriptPath $Script:AppScriptPath
+    $Script:AppRoot = $Script:PortablePaths.AppRoot
+    $Script:BackgroundDirectory = $Script:PortablePaths.BackgroundDirectory
+    $Script:InitialBackgroundPath = $Script:PortablePaths.InitialBackgroundPath
+    $Script:UpdateCheckWorker = $null
+    $Script:UpdateCheckTimer = $null
+    $Script:UpdateDownloadWorker = $null
+    $Script:UpdateDownloadTimer = $null
+    $Script:LogDir = $Script:PortablePaths.LogDirectory
+    $Script:LogPath = $Script:PortablePaths.LogPath
+    $Script:PcListPath = $Script:PortablePaths.PcListPath
+    $Script:ConfigPath = $Script:PortablePaths.ConfigPath
+    $Script:MigrationResult = Invoke-PCRoomManagerLegacyMigration -AppRoot $Script:AppRoot -LegacyDataDirectory $Script:AppRoot -LegacyLogDirectory $Script:PortablePaths.LegacyLogDirectory
+} catch {
+    $startupFailure = "PCRoomManagerのポータブル構成を初期化できませんでした。" + [Environment]::NewLine +
+        $_.Exception.Message + [Environment]::NewLine + [Environment]::NewLine +
+        "既存のデータ・ログは移行処理で削除していません。書込権限と空き容量を確認してください。"
+    try {
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        [System.Windows.Forms.MessageBox]::Show(
+            $startupFailure,
+            "PCRoomManager 起動エラー",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+    } catch {
+        [Console]::Error.WriteLine($startupFailure)
+    }
+    exit 1
 }
-Import-Module -Name $portableModulePath -Force -ErrorAction Stop
-$Script:PortablePaths = Get-PCRoomManagerPortablePaths -AppScriptPath $Script:AppScriptPath
-$Script:AppRoot = $Script:PortablePaths.AppRoot
-$Script:BackgroundDirectory = $Script:PortablePaths.BackgroundDirectory
-$Script:InitialBackgroundPath = $Script:PortablePaths.InitialBackgroundPath
-$Script:UpdateCheckWorker = $null
-$Script:UpdateCheckTimer = $null
-$Script:UpdateDownloadWorker = $null
-$Script:UpdateDownloadTimer = $null
-$Script:LogDir = $Script:PortablePaths.LogDirectory
-$Script:LogPath = $Script:PortablePaths.LogPath
-$Script:PcListPath = $Script:PortablePaths.PcListPath
-$Script:ConfigPath = $Script:PortablePaths.ConfigPath
-$Script:MigrationResult = Invoke-PCRoomManagerLegacyMigration -AppRoot $Script:AppRoot -LegacyDataDirectory $Script:AppRoot -LegacyLogDirectory $Script:PortablePaths.LegacyLogDirectory
-$Script:SelectedSeats  = New-Object System.Collections.Generic.List[System.Windows.Forms.Button]
-$Script:SeatButtons    = @()
-$Script:PingRunning    = $false
-$Script:PingHasCompleted = $false
-$Script:PingLastCheckedAt = $null
-$Script:AppClosing     = $false
-# GetNewClosure()からも同一インスタンスを参照できる終了許可状態
-$Script:AppClosingState = @{ Allowed = $false }
-$Script:ActiveModeEnd  = [datetime]::MinValue
-$Script:ActionRunning  = $false
-$Script:ActiveActionContext = $null
-$Script:UnknownActionTargets = New-Object System.Collections.ArrayList
-$Script:CloseWaitTimer = $null
-$Script:TeacherPCs     = @()   # config.jsonで管理する先生用PC一覧
-$Script:SelfTeacherPCs = @()   # 自PCとして常時保護するPC一覧
-$Script:ProtectEnabled = $true # 設定された先生用PCの保護フラグ
-$Script:EditMode       = $false   # レイアウト編集モード
 
 # ドラッグ状態
 $Script:DragButton     = $null
