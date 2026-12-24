@@ -458,6 +458,7 @@ function Copy-UpdateVerifiedFile {
     if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
         [void](New-Item -ItemType Directory -Path $parent -Force -ErrorAction Stop)
     }
+    Assert-NoReparsePointInPath -Path $SourcePath
     Assert-NoReparsePointInPath -Path $parent
     if (Test-Path -LiteralPath $DestinationPath) {
         throw ("バックアップ先を上書きしないため中止しました: {0}" -f $DestinationPath)
@@ -504,7 +505,8 @@ function Write-UpdateTransactionState {
 function Restore-UpdateSnapshot {
     param([object[]]$Records)
     $errors = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($record in @($Records | Select-Object -Last $Records.Count)) {
+    for ($recordIndex = $Records.Count - 1; $recordIndex -ge 0; $recordIndex--) {
+        $record = $Records[$recordIndex]
         try {
             $target = [string]$record.TargetPath
             if ($record.Existed) {
@@ -522,7 +524,7 @@ function Restore-UpdateSnapshot {
                         [IO.File]::Replace($temp,$target,$swap,$true)
                         [IO.File]::Delete($swap)
                     } catch {
-                        if (Test-Path -LiteralPath $swap -PathType Leaf -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                        if ((Test-Path -LiteralPath $swap -PathType Leaf) -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
                             [IO.File]::Move($swap,$target)
                         }
                         throw
@@ -581,9 +583,11 @@ try {
 
     $stagePath = New-SafeUpdateStagingDirectory
     Write-UpdaterLog -Message ("Secure staging directory selected: {0}" -f $stagePath)
-    $manifest = Test-ExtractPortableReleaseArchive -ArchivePath $ArchivePath -DestinationPath $stagePath -ExpectedVersion $ExpectedVersion -PublicKeyXml $publicKeyXml -RunningUpdaterPath $PSCommandPath
+    $packageStagePath = Join-Path $stagePath "package"
+    $manifest = Test-ExtractPortableReleaseArchive -ArchivePath $ArchivePath -DestinationPath $packageStagePath -ExpectedVersion $ExpectedVersion -PublicKeyXml $publicKeyXml -RunningUpdaterPath $PSCommandPath
     Assert-NoReparsePointInPath -Path $stagePath
     Assert-SafeStagingDirectoryAcl -Path $stagePath -ExpectedOwnerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    Assert-SafeStagingDirectoryAcl -Path $packageStagePath -ExpectedOwnerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
 
     $backupBase = Join-Path $appRoot "バックアップ\更新前"
     if (-not (Test-Path -LiteralPath $backupBase -PathType Container)) {
@@ -601,7 +605,7 @@ try {
     foreach ($file in @($manifest.files)) {
         $relative = ([string]$file.path).Replace("/",[IO.Path]::DirectorySeparatorChar)
         $target = Join-Path $appRoot $relative
-        Assert-NoReparsePointInPath -Path (Split-Path -Parent $target)
+        Assert-NoReparsePointInPath -Path $target
         if (Test-Path -LiteralPath $target) {
             if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
                 throw ("更新対象と同名のフォルダーが存在します: {0}" -f $target)
@@ -665,7 +669,7 @@ try {
 
     foreach ($file in @($manifest.files)) {
         $relative = ([string]$file.path).Replace("/",[IO.Path]::DirectorySeparatorChar)
-        $staged = Join-Path $stagePath $relative
+        $staged = Join-Path $packageStagePath $relative
         $target = Join-Path $appRoot $relative
         $parentDirectory = Split-Path -Parent $target
         if (-not (Test-Path -LiteralPath $parentDirectory -PathType Container)) {
@@ -687,7 +691,7 @@ try {
                 [IO.File]::Replace($temp,$target,$swap,$true)
                 [IO.File]::Delete($swap)
             } catch {
-                if (Test-Path -LiteralPath $swap -PathType Leaf -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                if ((Test-Path -LiteralPath $swap -PathType Leaf) -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
                     [IO.File]::Move($swap,$target)
                 }
                 if (Test-Path -LiteralPath $temp -PathType Leaf) { [IO.File]::Delete($temp) }
