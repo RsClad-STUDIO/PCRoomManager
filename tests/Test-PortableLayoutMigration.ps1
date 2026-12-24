@@ -53,7 +53,7 @@ try {
     $existingConfig = '{"ProtectEnabled":false}'
     [IO.File]::WriteAllText((Join-Path $appRoot '利用者データ\設定.json'),$existingConfig,(New-Object Text.UTF8Encoding($false)))
 
-    $result = Invoke-PCRoomManagerLegacyMigration -AppRoot $appRoot -LegacyDataDirectory $appRoot -LegacyLogDirectory $legacyLogDirectory -Timestamp '20261224-120000-000' -Retry
+    $result = Invoke-PCRoomManagerLegacyMigration -AppRoot $appRoot -LegacyDataDirectory $appRoot -LegacyLogDirectory $legacyLogDirectory -Timestamp '20261224-120000-000'
     $pcListCopied = (Test-Path -LiteralPath (Join-Path $appRoot '利用者データ\PC一覧.json')) -and
         ((Get-FileHash -LiteralPath (Join-Path $appRoot 'pc_list.json') -Algorithm SHA256).Hash -ceq
          (Get-FileHash -LiteralPath (Join-Path $appRoot '利用者データ\PC一覧.json') -Algorithm SHA256).Hash)
@@ -77,7 +77,7 @@ try {
 
     $secondTimestampRejected = $false
     try {
-        $null = Invoke-PCRoomManagerLegacyMigration -AppRoot $appRoot -LegacyDataDirectory $appRoot -LegacyLogDirectory $legacyLogDirectory -Timestamp '20261224-120000-000'
+        $null = Invoke-PCRoomManagerLegacyMigration -AppRoot $appRoot -LegacyDataDirectory $appRoot -LegacyLogDirectory $legacyLogDirectory -Timestamp '20261224-120000-000' -Retry
     } catch {
         $secondTimestampRejected = $_.Exception.Message -match '既に存在'
     }
