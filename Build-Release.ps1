@@ -123,7 +123,7 @@ try {
     [IO.File]::WriteAllText($releaseAppPath, $appText, (New-Object Text.UTF8Encoding($true)))
     Copy-Item -LiteralPath $updaterSource -Destination $releaseUpdaterPath
     Copy-Item -LiteralPath $moduleSource -Destination $releaseModulePath
-    [IO.File]::WriteAllText($releaseLauncherPath, $launcherText, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($releaseLauncherPath, $launcherText, (New-Object Text.UnicodeEncoding($false,$true)))
 
     $releaseFiles = @(
         @{ Path = "PCRoomManager.vbs"; FullPath = $releaseLauncherPath },
