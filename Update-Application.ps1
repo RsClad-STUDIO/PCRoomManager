@@ -19,6 +19,9 @@ if ([string]::Equals((Split-Path -Leaf $targetDirectory), 'プログラム', [St
 $programDirectory = Join-Path $appRoot 'プログラム'
 $installedAppPath = Join-Path $programDirectory 'PCRoomManager.ps1'
 $logDirectory = Join-Path $appRoot 'ログ'
+$migrationStatePath = Join-Path (Join-Path $appRoot '状態') '移行状態.json'
+$legacyLayout = -not [string]::Equals((Split-Path -Leaf $targetDirectory), 'プログラム', [StringComparison]::OrdinalIgnoreCase)
+$updaterLogFileName = if ($legacyLayout -and -not (Test-Path -LiteralPath $migrationStatePath -PathType Leaf)) { 'Updater.log' } else { 'PCRoomManager.log' }
 $backupPath = $null
 $stagePath = $null
 $archiveTempRoot = $null
@@ -40,7 +43,7 @@ function Write-UpdaterLog {
         if (-not (Test-Path -LiteralPath $logDirectory -PathType Container)) {
             [void](New-Item -ItemType Directory -Path $logDirectory -Force -ErrorAction Stop)
         }
-        $logPath = Join-Path $logDirectory "PCRoomManager.log"
+        $logPath = Join-Path $logDirectory $updaterLogFileName
         $line = "[{0}][{1}] [Updater] {2}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"),$Level,$Message
 
         # アプリ本体と同じMutexを使い、同時書き込みを避ける。
