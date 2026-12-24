@@ -211,9 +211,13 @@ function Invoke-UpdaterScenario {
         $backupRoot = Join-Path $targetRoot "バックアップ\更新前"
         $backupExists = (Test-Path -LiteralPath $backupRoot -PathType Container) -and
             (@(Get-ChildItem -LiteralPath $backupRoot -Directory).Count -eq 1)
+        $completionValid = (Wait-ForFile -Path $CompletionMarkerPath -TimeoutSeconds 8) -and
+            ([IO.File]::ReadAllText($CompletionMarkerPath) -ceq "9.9.9|STA")
+        $legacyRootPreserved = ([IO.File]::ReadAllText($targetScript) -ceq $oldAppText)
         $success = ($updaterProcess.ExitCode -eq 0) -and $newStarted -and ($installedHash -ceq $expectedHash) -and
             $launcherInstalled -and $updaterInstalled -and $moduleInstalled -and $backupExists -and
-            $logExists -and $logText.Contains("Portable update completed.") -and $stdout.Contains("UPDATER_SUCCESS: 9.9.9")
+            $logExists -and $logText.Contains("Portable update completed.") -and $stdout.Contains("UPDATER_SUCCESS: 9.9.9") -and
+            $completionValid -and $legacyRootPreserved
         $diagnostic = "Exit=$($updaterProcess.ExitCode); NewStarted=$newStarted; AppHash=$($installedHash -ceq $expectedHash); Launcher=$launcherInstalled; Updater=$updaterInstalled; Module=$moduleInstalled; Backup=$backupExists; Log=$logExists"
         if (-not $success) {
             if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
