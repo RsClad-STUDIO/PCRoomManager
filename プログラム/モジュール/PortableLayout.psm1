@@ -186,7 +186,8 @@ function Invoke-PCRoomManagerLegacyMigration {
         [Parameter(Mandatory=$true)][ValidateNotNullOrEmpty()][string]$AppRoot,
         [string]$LegacyDataDirectory,
         [string]$LegacyLogDirectory,
-        [string]$Timestamp
+        [string]$Timestamp,
+        [switch]$Retry
     )
 
     $appRootFull = [IO.Path]::GetFullPath($AppRoot)
@@ -218,6 +219,26 @@ function Invoke-PCRoomManagerLegacyMigration {
             [void](New-Item -ItemType Directory -Path $directory -Force -ErrorAction Stop)
         }
         Assert-PCRoomManagerNoReparsePoint -Path $directory
+    }
+
+    if ((Test-Path -LiteralPath $paths.MigrationStatePath -PathType Leaf) -and -not $Retry) {
+        try {
+            $previousState = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($paths.MigrationStatePath, [Text.Encoding]::UTF8))
+            if ($previousState.schemaVersion -ne 1 -or
+                [string]$previousState.status -notin @('Completed','CompletedWithConflicts','NoLegacyFiles')) {
+                throw '移行状態ファイルのスキーマまたは状態が不正です。'
+            }
+            return [PSCustomObject]@{
+                Status = [string]$previousState.status
+                BackupPath = [string]$previousState.backupPath
+                Migrated = @($previousState.migrated)
+                AlreadyPresent = @($previousState.alreadyPresent)
+                Conflicts = @($previousState.conflicts)
+                SourceFilesPreserved = [bool]$previousState.sourceFilesPreserved
+            }
+        } catch {
+            throw ("既存の移行状態を安全に読み込めません。状態ファイルを保持して中止しました: " + $_.Exception.Message)
+        }
     }
 
     $legacyFiles = @(Get-PCRoomManagerLegacyFiles -LegacyDataDirectory $LegacyDataDirectory -LegacyLogDirectory $LegacyLogDirectory)
