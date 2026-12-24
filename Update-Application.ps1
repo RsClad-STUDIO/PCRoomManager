@@ -624,7 +624,7 @@ try {
 
     Assert-NoReparsePointInPath -Path $appRoot
     Write-UpdaterLog -Message ("Updater started. Version={0}" -f $ExpectedVersion)
-    if (-not (Test-Path -LiteralPath $programDirectory -PathType Container))
+    if (-not (Test-Path -LiteralPath $programDirectory -PathType Container)) {
         [void](New-Item -ItemType Directory -Path $programDirectory -Force -ErrorAction Stop)
     }
     Assert-NoReparsePointInPath -Path $programDirectory
