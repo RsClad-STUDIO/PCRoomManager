@@ -338,7 +338,7 @@ function Test-ExtractPortableReleaseArchive {
         [long]$totalSize = 0
 
         foreach ($entry in $archive.Entries) {
-            $name = [string]$entry.FullName
+            $name = ([string]$entry.FullName).Replace([char]92,[char]47)
             if ([string]::IsNullOrWhiteSpace($name) -or $name.Contains("\") -or $name.Contains(":") -or
                 $name.StartsWith("/") -or $name -match '(^|/)\.\.?(/|$)' -or $name -match '[\. ](/|$)') {
                 throw ("ZIP内に不正な相対パスがあります: {0}" -f $name)
@@ -353,7 +353,7 @@ function Test-ExtractPortableReleaseArchive {
                 throw ("ZIP内にシンボリックリンクまたは再解析ポイントがあります: {0}" -f $name)
             }
 
-            if ($entry.Name -eq "") {
+            if ($name.EndsWith("/",[StringComparison]::Ordinal)) {
                 if ($name -cnotin $expectedDirectories) {
                     throw ("ZIP内に許可されていないディレクトリがあります: {0}" -f $name)
                 }
