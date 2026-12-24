@@ -93,16 +93,33 @@ $Script:COLOR = @{
 # =====================================================================
 # スクリプトスコープ変数
 # =====================================================================
-$Script:AppScriptPath  = $PSCommandPath
-$Script:ScriptDir      = Split-Path -Parent $Script:AppScriptPath
+$Script:AppScriptPath = $PSCommandPath
+$Script:ScriptDir = Split-Path -Parent $Script:AppScriptPath
+$portableModuleCandidates = @(
+    (Join-Path $Script:ScriptDir 'モジュール\PortableLayout.psm1'),
+    (Join-Path $Script:ScriptDir 'プログラム\モジュール\PortableLayout.psm1')
+)
+$portableModulePath = $portableModuleCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $portableModulePath) {
+    throw 'ポータブル構成モジュールが見つかりません。プログラム\モジュール\PortableLayout.psm1 を確認してください。'
+}
+Import-Module -Name $portableModulePath -Force -ErrorAction Stop
+$Script:PortablePaths = Get-PCRoomManagerPortablePaths -AppScriptPath $Script:AppScriptPath
+$Script:AppRoot = $Script:PortablePaths.AppRoot
+$Script:ProgramDir = $Script:PortablePaths.ProgramDirectory
+$Script:UpdaterPath = Join-Path $Script:ScriptDir 'Update-Application.ps1'
+$Script:UserDataDir = $Script:PortablePaths.UserDataDirectory
+$Script:BackgroundDirectory = $Script:PortablePaths.BackgroundDirectory
+$Script:InitialBackgroundPath = $Script:PortablePaths.InitialBackgroundPath
 $Script:UpdateCheckWorker = $null
 $Script:UpdateCheckTimer = $null
 $Script:UpdateDownloadWorker = $null
 $Script:UpdateDownloadTimer = $null
-$Script:LogDir         = Join-Path (Split-Path -Parent $Script:ScriptDir) $Script:CONST.LOG_DIR
-$Script:LogPath        = Join-Path $Script:LogDir    $Script:CONST.LOG_FILENAME
-$Script:PcListPath     = Join-Path $Script:ScriptDir $Script:CONST.PC_LIST_FILENAME
-$Script:ConfigPath     = Join-Path $Script:ScriptDir $Script:CONST.CONFIG_FILENAME
+$Script:LogDir = $Script:PortablePaths.LogDirectory
+$Script:LogPath = $Script:PortablePaths.LogPath
+$Script:PcListPath = $Script:PortablePaths.PcListPath
+$Script:ConfigPath = $Script:PortablePaths.ConfigPath
+$Script:MigrationResult = Invoke-PCRoomManagerLegacyMigration -AppRoot $Script:AppRoot -LegacyDataDirectory $Script:AppRoot -LegacyLogDirectory $Script:PortablePaths.LegacyLogDirectory
 $Script:SelectedSeats  = New-Object System.Collections.Generic.List[System.Windows.Forms.Button]
 $Script:SeatButtons    = @()
 $Script:PingRunning    = $false
@@ -152,7 +169,7 @@ function Invoke-LogRotation {
     }
 
     # 2. 旧 log.txt の移行：Logs\PCRoomManager.log が存在しない場合のみ
-    $oldLog = Join-Path $Script:ScriptDir 'log.txt'
+    $oldLog = Join-Path $Script:AppRoot 'log.txt'
     if ((Test-Path $oldLog) -and (-not (Test-Path $Script:LogPath))) {
         Move-Item -Path $oldLog -Destination $Script:LogPath -ErrorAction SilentlyContinue
     }
@@ -2233,6 +2250,11 @@ if (-not $Script:InstanceMutexOwned) {
     $Script:InstanceMutex.Dispose()
     return
 }
+if ($Script:MigrationResult.Status -eq 'CompletedWithConflicts') {
+    Write-Log ("旧データ移行で競合が {0} 件あります。既存ファイルは上書きしていません。" -f $Script:MigrationResult.Conflicts.Count) -Level WARN
+} elseif ($Script:MigrationResult.Status -eq 'Completed') {
+    Write-Log ("旧データ移行が完了しました。移行前バックアップ: {0}" -f $Script:MigrationResult.BackupPath)
+}
 try { Invoke-LogRotation } catch {
     Write-Log "ログローテーションに失敗しました。アプリケーションは起動を継続します: $_" -Level WARN
 }
@@ -2261,8 +2283,11 @@ $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
 # 背景画像(classroom.png / .jpg / .jpeg が存在する場合、先に見つかった1件を使用)
 $bgImagePath = $null
 foreach ($ext in $Script:CONST.BG_IMAGE_EXTENSIONS) {
-    $path = Join-Path $Script:ScriptDir ($Script:CONST.BG_IMAGE_BASENAME + $ext)
-    if (Test-Path $path) { $bgImagePath = $path; break }
+    $path = Join-Path $Script:BackgroundDirectory ($Script:CONST.BG_IMAGE_BASENAME + $ext)
+    if (Test-Path -LiteralPath $path -PathType Leaf) { $bgImagePath = $path; break }
+}
+if (-not $bgImagePath -and (Test-Path -LiteralPath $Script:InitialBackgroundPath -PathType Leaf)) {
+    $bgImagePath = $Script:InitialBackgroundPath
 }
 if ($bgImagePath) {
     try {
