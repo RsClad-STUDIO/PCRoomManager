@@ -3172,6 +3172,8 @@ function Test-ExtractSignedReleaseArchive {
    }
    $manifestFiles[$path]=$file
   }
+  if(Test-Path -LiteralPath $DestinationPath){throw "ZIP展開先が既に存在します。既存データ保護のため展開を中止しました。"}
+  [void](New-Item -ItemType Directory -Path $DestinationPath -ErrorAction Stop)
   foreach($path in $expectedPaths){
    if(-not $manifestFiles.ContainsKey($path)){throw ("マニフェストに必要なファイルがありません: {0}" -f $path)}
    $entry=$entries[$path]
