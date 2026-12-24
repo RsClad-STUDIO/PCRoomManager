@@ -561,7 +561,7 @@ function Restore-UpdateSnapshot {
                             [IO.File]::Move($target,$swap)
                             try {
                                 [IO.File]::Move($temp,$target)
-                                [IO.File]::Delete($swap)
+                                try { [IO.File]::Delete($swap) } catch { Write-UpdaterLog -Level WARN -Message ("ロールバック後の一時退避を削除できませんでした: " + $swap) }
                             } catch {
                                 if ((Test-Path -LiteralPath $swap -PathType Leaf) -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
                                     [IO.File]::Move($swap,$target)
@@ -750,7 +750,7 @@ try {
                     [IO.File]::Move($target,$swap)
                     try {
                         [IO.File]::Move($temp,$target)
-                        [IO.File]::Delete($swap)
+                        try { [IO.File]::Delete($swap) } catch { Write-UpdaterLog -Level WARN -Message ("更新後の一時退避を削除できませんでした: " + $swap) }
                     } catch {
                         if ((Test-Path -LiteralPath $swap -PathType Leaf) -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
                             [IO.File]::Move($swap,$target)
