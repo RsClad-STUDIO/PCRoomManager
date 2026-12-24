@@ -9,11 +9,22 @@
 $ErrorActionPreference = "Stop"
 
 $publicKeyXml = "<RSAKeyValue><Modulus>wONZzwC/kEPqEm4ddyWsH81vIfyRx8hDdd7x17mUZownXVySCZ5uha07lIwuU7zWnVKqjRfxjtD6s+TlaHzEbBeUyri5iGVB9l/zbDQNxX4t35Nh+bx/U2kghUy0zKXZwd4mdK/zyFNudVimSP327Iu8bJZ1t9ZvdvfEng3qcmS/SvnkfedQHjl/yRjk2lawbYhAvqgUHJhPjSj6toprE7lwK1XJxeB00TJs6huVgSxiDHQ0YvkmOcXdyOat61eotNabBMg+I8KfA9S4e8fo+/vCHnAbQPQPsnKTXc2WT1zxT6T7TTaKr/IZbl1aAwm25Busw2CsT4zf4m/ioHC8BQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
-$backupPath = "$TargetScriptPath.previous"
-$tempScriptPath = "$TargetScriptPath.update-$([guid]::NewGuid().ToString('N'))"
-$replacementStarted = $false
+$TargetScriptPath = [IO.Path]::GetFullPath($TargetScriptPath)
+$targetDirectory = Split-Path -Parent $TargetScriptPath
+if ([string]::Equals((Split-Path -Leaf $targetDirectory), 'プログラム', [StringComparison]::OrdinalIgnoreCase)) {
+    $appRoot = Split-Path -Parent $targetDirectory
+} else {
+    $appRoot = $targetDirectory
+}
+$programDirectory = Join-Path $appRoot 'プログラム'
+$installedAppPath = Join-Path $programDirectory 'PCRoomManager.ps1'
+$logDirectory = Join-Path $appRoot 'ログ'
+$backupPath = $null
 $stagePath = $null
 $archiveTempRoot = $null
+$appliedRecords = New-Object 'System.Collections.Generic.List[object]'
+$backupRecords = New-Object 'System.Collections.Generic.List[object]'
+$transactionStatePath = Join-Path (Join-Path $appRoot '状態') '更新状態.json'
 
 function Write-UpdaterLog {
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部Updaterログ関数です。ログ追記は確認なしで実施する必要があります。')]
@@ -25,9 +36,7 @@ function Write-UpdaterLog {
     $mutex = $null
     $locked = $false
     try {
-        # アプリ本体と同じ Logs\PCRoomManager.log に追記する。
-        $appDirectory = Split-Path -Parent $TargetScriptPath
-        $logDirectory = Join-Path (Split-Path -Parent $appDirectory) "Logs"
+        # アプリ本体と同じルートの日本語ログフォルダーへ追記する。
         if (-not (Test-Path -LiteralPath $logDirectory -PathType Container)) {
             [void](New-Item -ItemType Directory -Path $logDirectory -Force -ErrorAction Stop)
         }
@@ -256,25 +265,303 @@ function New-SafeUpdateStagingDirectory {
     return $transactionPath
 }
 
+
+function Get-UpdateZipEntryBytes {
+    param([Parameter(Mandatory=$true)][object]$Entry,[Parameter(Mandatory=$true)][long]$MaximumBytes)
+    if ($Entry.Length -lt 0 -or $Entry.Length -gt $MaximumBytes) {
+        throw ("ZIP内ファイルのサイズ上限を超えています: {0}" -f $Entry.FullName)
+    }
+    $stream = $null
+    $memory = $null
+    try {
+        $stream = $Entry.Open()
+        $memory = New-Object IO.MemoryStream
+        [byte[]]$buffer = New-Object byte[] 8192
+        [long]$count = 0
+        while (($read = $stream.Read($buffer,0,$buffer.Length)) -gt 0) {
+            $count += $read
+            if ($count -gt $MaximumBytes) { throw "ZIP内ファイルの展開サイズ上限を超えています。" }
+            $memory.Write($buffer,0,$read)
+        }
+        if ($count -ne $Entry.Length) { throw "ZIPエントリの実サイズが一致しません。" }
+        return ,$memory.ToArray()
+    } finally {
+        if ($memory) { $memory.Dispose() }
+        if ($stream) { $stream.Dispose() }
+    }
+}
+
+function Test-ExtractPortableReleaseArchive {
+    param(
+        [string]$ArchivePath,
+        [string]$DestinationPath,
+        [string]$ExpectedVersion,
+        [string]$PublicKeyXml,
+        [string]$RunningUpdaterPath
+    )
+
+    if ((Get-Item -LiteralPath $ArchivePath).Length -gt 64MB) {
+        throw "更新ZIPが最大サイズ64 MiBを超えています。"
+    }
+    Add-Type -AssemblyName System.IO.Compression
+    $stream = $null
+    $archive = $null
+    $rsa = $null
+    $sha = $null
+    $expectedPaths = @(
+        "PCRoomManager.vbs",
+        "プログラム/PCRoomManager.ps1",
+        "プログラム/Update-Application.ps1",
+        "プログラム/モジュール/PortableLayout.psm1"
+    )
+    $expectedDirectories = @("プログラム/","プログラム/モジュール/")
+    $limits = @{
+        "PCRoomManager.vbs" = 32KB
+        "プログラム/PCRoomManager.ps1" = 8MB
+        "プログラム/Update-Application.ps1" = 2MB
+        "プログラム/モジュール/PortableLayout.psm1" = 1MB
+        "release-manifest.json" = 64KB
+        "release-manifest.sig" = 4KB
+    }
+
+    try {
+        $stream = [IO.File]::Open($ArchivePath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        $archive = [System.IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$false)
+        $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $entries = @{}
+        [long]$totalSize = 0
+
+        foreach ($entry in $archive.Entries) {
+            $name = [string]$entry.FullName
+            if ([string]::IsNullOrWhiteSpace($name) -or $name.Contains("\") -or $name.Contains(":") -or
+                $name.StartsWith("/") -or $name -match '(^|/)\.\.?(/|$)' -or $name -match '[\. ](/|$)') {
+                throw ("ZIP内に不正な相対パスがあります: {0}" -f $name)
+            }
+            $normalized = $name.Normalize([Text.NormalizationForm]::FormKC)
+            if (-not $seen.Add($normalized)) {
+                throw ("ZIP内に大小文字またはUnicode正規化の重複があります: {0}" -f $name)
+            }
+
+            $unixType = ($entry.ExternalAttributes -shr 16) -band 0xF000
+            if ($unixType -eq 0xA000 -or (($entry.ExternalAttributes -band 0xFFFF) -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw ("ZIP内にシンボリックリンクまたは再解析ポイントがあります: {0}" -f $name)
+            }
+
+            if ($entry.Name -eq "") {
+                if ($name -cnotin $expectedDirectories) {
+                    throw ("ZIP内に許可されていないディレクトリがあります: {0}" -f $name)
+                }
+                continue
+            }
+            if ($name -cnotin (@($expectedPaths) + @("release-manifest.json","release-manifest.sig"))) {
+                throw ("ZIP内に許可されていないファイルがあります: {0}" -f $name)
+            }
+            if ($entry.Length -gt $limits[$name]) {
+                throw ("ZIP内ファイルのサイズ上限を超えています: {0}" -f $name)
+            }
+            $totalSize += $entry.Length
+            if ($totalSize -gt 12MB) { throw "ZIPの合計展開サイズが12 MiBを超えています。" }
+            $entries[$name] = $entry
+        }
+
+        foreach ($required in (@($expectedPaths) + @("release-manifest.json","release-manifest.sig"))) {
+            if (-not $entries.ContainsKey($required)) {
+                throw ("ZIP内に必要なファイルがありません: {0}" -f $required)
+            }
+        }
+
+        $manifestBytes = Get-UpdateZipEntryBytes $entries["release-manifest.json"] 64KB
+        $signatureText = [Text.Encoding]::UTF8.GetString((Get-UpdateZipEntryBytes $entries["release-manifest.sig"] 4KB)).Trim()
+        try { $signatureBytes = [Convert]::FromBase64String($signatureText) }
+        catch { throw "リリース署名ファイルのBase64形式が不正です。" }
+
+        $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+        $sha = New-Object Security.Cryptography.SHA256CryptoServiceProvider
+        try {
+            $rsa.FromXmlString($PublicKeyXml)
+            if (-not $rsa.VerifyData($manifestBytes,$sha,$signatureBytes)) {
+                throw "リリースマニフェストの電子署名が無効です。"
+            }
+        } finally {
+            $sha.Dispose(); $sha = $null
+            $rsa.Dispose(); $rsa = $null
+        }
+
+        $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
+        if ($manifest.schemaVersion -ne 2 -or [string]$manifest.version -ne $ExpectedVersion -or
+            [string]$manifest.channel -notin @("beta","stable") -or @($manifest.files).Count -ne $expectedPaths.Count) {
+            throw "署名済みマニフェストのスキーマ・バージョン・ファイル一覧が不正です。"
+        }
+
+        $manifestFiles = @{}
+        foreach ($file in @($manifest.files)) {
+            $path = [string]$file.path
+            if ($path -cnotin $expectedPaths -or $manifestFiles.ContainsKey($path) -or
+                [string]$file.sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+                (($file.size -isnot [long]) -and ($file.size -isnot [int])) -or
+                [long]$file.size -lt 0 -or [long]$file.size -gt $limits[$path]) {
+                throw ("署名済みマニフェストのファイル項目が不正です: {0}" -f $path)
+            }
+            $manifestFiles[$path] = $file
+        }
+
+        foreach ($path in $expectedPaths) {
+            if (-not $manifestFiles.ContainsKey($path)) {
+                throw ("マニフェストに必要なファイルがありません: {0}" -f $path)
+            }
+            $entry = $entries[$path]
+            if ([long]$entry.Length -ne [long]$manifestFiles[$path].size) {
+                throw ("ZIPとマニフェストのファイルサイズが一致しません: {0}" -f $path)
+            }
+            $bytes = Get-UpdateZipEntryBytes $entry $limits[$path]
+            $hasher = [Security.Cryptography.SHA256]::Create()
+            try { $hash = [BitConverter]::ToString($hasher.ComputeHash($bytes)).Replace("-","") }
+            finally { $hasher.Dispose() }
+            if ($hash -ine [string]$manifestFiles[$path].sha256) {
+                throw ("ファイルのSHA-256検証に失敗しました: {0}" -f $path)
+            }
+            if ($path -ceq "プログラム/Update-Application.ps1") {
+                $runningHash = (Get-FileHash -LiteralPath $RunningUpdaterPath -Algorithm SHA256).Hash
+                if ($runningHash -ine [string]$manifestFiles[$path].sha256) {
+                    throw "実行中UpdaterのSHA-256検証に失敗しました。"
+                }
+            }
+        }
+
+        if (Test-Path -LiteralPath $DestinationPath) {
+            throw "ステージング展開先が既に存在します。"
+        }
+        [void](New-Item -ItemType Directory -Path $DestinationPath -ErrorAction Stop)
+        foreach ($path in $expectedPaths) {
+            $bytes = Get-UpdateZipEntryBytes $entries[$path] $limits[$path]
+            $destinationFile = Join-Path $DestinationPath ($path.Replace("/",[IO.Path]::DirectorySeparatorChar))
+            $destinationDirectory = Split-Path -Parent $destinationFile
+            if (-not (Test-Path -LiteralPath $destinationDirectory -PathType Container)) {
+                [void](New-Item -ItemType Directory -Path $destinationDirectory -Force -ErrorAction Stop)
+            }
+            [IO.File]::WriteAllBytes($destinationFile,$bytes)
+        }
+        [IO.File]::WriteAllBytes((Join-Path $DestinationPath "release-manifest.json"),$manifestBytes)
+        [IO.File]::WriteAllText((Join-Path $DestinationPath "release-manifest.sig"),$signatureText,(New-Object Text.UTF8Encoding($false)))
+        return $manifest
+    } finally {
+        if ($sha) { $sha.Dispose() }
+        if ($rsa) { $rsa.Dispose() }
+        if ($archive) { $archive.Dispose() }
+        if ($stream) { $stream.Dispose() }
+    }
+}
+
+function Copy-UpdateVerifiedFile {
+    param([string]$SourcePath,[string]$DestinationPath,[string]$ExpectedHash)
+    $parent = Split-Path -Parent $DestinationPath
+    if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $parent -Force -ErrorAction Stop)
+    }
+    Assert-NoReparsePointInPath -Path $parent
+    if (Test-Path -LiteralPath $DestinationPath) {
+        throw ("バックアップ先を上書きしないため中止しました: {0}" -f $DestinationPath)
+    }
+    [IO.File]::Copy($SourcePath,$DestinationPath,$false)
+    $actual = (Get-FileHash -LiteralPath $DestinationPath -Algorithm SHA256).Hash
+    if ($actual -ine $ExpectedHash) {
+        try { [IO.File]::Delete($DestinationPath) } catch { $null = $_ }
+        throw ("コピー後のSHA-256が一致しません: {0}" -f $DestinationPath)
+    }
+}
+
+function Write-UpdateTransactionState {
+    param([string]$Status,[string]$BackupDirectory,[object[]]$Files,[string]$ErrorMessage)
+    $stateDirectory = Split-Path -Parent $transactionStatePath
+    if (-not (Test-Path -LiteralPath $stateDirectory -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $stateDirectory -Force -ErrorAction Stop)
+    }
+    Assert-NoReparsePointInPath -Path $stateDirectory
+    $state = [ordered]@{
+        schemaVersion = 1
+        version = $ExpectedVersion
+        status = $Status
+        updatedAt = [DateTime]::UtcNow.ToString("o")
+        backupPath = $BackupDirectory
+        files = @($Files)
+        error = $ErrorMessage
+    }
+    $temp = $transactionStatePath + "." + [guid]::NewGuid().ToString("N") + ".tmp"
+    try {
+        [IO.File]::WriteAllText($temp,(ConvertTo-Json -InputObject $state -Depth 8),(New-Object Text.UTF8Encoding($false)))
+        if (Test-Path -LiteralPath $transactionStatePath -PathType Leaf) {
+            [IO.File]::Replace($temp,$transactionStatePath,$null,$true)
+        } else {
+            [IO.File]::Move($temp,$transactionStatePath)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temp -PathType Leaf) {
+            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Restore-UpdateSnapshot {
+    param([object[]]$Records)
+    $errors = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($record in @($Records | Select-Object -Last $Records.Count)) {
+        try {
+            $target = [string]$record.TargetPath
+            if ($record.Existed) {
+                if (-not (Test-Path -LiteralPath $record.BackupPath -PathType Leaf)) {
+                    throw ("復元用バックアップがありません: {0}" -f $record.BackupPath)
+                }
+                $temp = $target + ".rollback-" + [guid]::NewGuid().ToString("N")
+                [IO.File]::Copy([string]$record.BackupPath,$temp,$false)
+                $expected = [string]$record.Sha256
+                $actual = (Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash
+                if ($actual -ine $expected) { throw ("復元ファイルのSHA-256が一致しません: {0}" -f $target) }
+                if (Test-Path -LiteralPath $target -PathType Leaf) {
+                    $swap = $target + ".rollback-old-" + [guid]::NewGuid().ToString("N")
+                    try {
+                        [IO.File]::Replace($temp,$target,$swap,$true)
+                        [IO.File]::Delete($swap)
+                    } catch {
+                        if (Test-Path -LiteralPath $swap -PathType Leaf -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                            [IO.File]::Move($swap,$target)
+                        }
+                        throw
+                    }
+                } else {
+                    [IO.File]::Move($temp,$target)
+                }
+            } else {
+                if (Test-Path -LiteralPath $target -PathType Leaf) {
+                    [IO.File]::Delete($target)
+                }
+            }
+        } catch {
+            $errors.Add($_.Exception.Message)
+        }
+    }
+    if ($errors.Count -gt 0) {
+        throw ("一部ファイルのロールバックに失敗しました: " + ($errors -join " / "))
+    }
+}
+
 try {
-    # ArchivePathはアプリ側が作成した専用一時フォルダー内にある場合だけ後始末する。
+    # ArchivePathはUpdater専用の一時フォルダー内にある場合だけ後始末する。
     $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     $candidateTempRoot = [IO.Path]::GetFullPath((Split-Path -Parent $ArchivePath))
     $candidateParent = [IO.Path]::GetDirectoryName($candidateTempRoot)
     $candidateName = [IO.Path]::GetFileName($candidateTempRoot)
-    if ([string]::Equals($candidateParent.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar), $tempBase, [StringComparison]::OrdinalIgnoreCase) -and
-        $candidateName.StartsWith("PCRoomManager-Update-", [StringComparison]::OrdinalIgnoreCase)) {
+    if ([string]::Equals($candidateParent.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar),$tempBase,[StringComparison]::OrdinalIgnoreCase) -and
+        $candidateName.StartsWith("PCRoomManager-Update-",[StringComparison]::OrdinalIgnoreCase)) {
         $archiveTempRoot = $candidateTempRoot
     }
 
     if (-not (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf)) {
-        throw "更新対象のアプリケーションが見つかりません: $TargetScriptPath"
+        throw ("更新元アプリケーションが見つかりません: {0}" -f $TargetScriptPath)
     }
     if (-not (Test-Path -LiteralPath $ArchivePath -PathType Leaf)) {
-        throw "ダウンロードした更新パッケージが見つかりません。"
+        throw "更新ZIPが見つかりません。"
     }
 
-    # 起動中のアプリが終了してから、実行ファイルを置き換える。
     $deadline = (Get-Date).AddSeconds(90)
     while ($true) {
         $parent = Get-Process -Id $ParentProcessId -ErrorAction SilentlyContinue
@@ -284,138 +571,138 @@ try {
         }
         Start-Sleep -Milliseconds 300
     }
+    Write-UpdaterLog -Message "Parent application exited; continuing portable update."
 
-    Write-UpdaterLog -Message "Parent application exited; continuing update."
+    Assert-NoReparsePointInPath -Path $appRoot
+    if (-not (Test-Path -LiteralPath $programDirectory -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $programDirectory -Force -ErrorAction Stop)
+    }
+    Assert-NoReparsePointInPath -Path $programDirectory
 
     $stagePath = New-SafeUpdateStagingDirectory
     Write-UpdaterLog -Message ("Secure staging directory selected: {0}" -f $stagePath)
-    Add-Type -AssemblyName System.IO.Compression
-    $zipStream = $null
-    $zipArchive = $null
-    try {
-        $zipStream = [IO.File]::Open($ArchivePath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-        $zipArchive = [System.IO.Compression.ZipArchive]::new($zipStream,[IO.Compression.ZipArchiveMode]::Read,$false)
-        $allowedNames = @("PCRoomManager.ps1","Update-Application.ps1","release-manifest.json","release-manifest.sig")
-        $limits = @{"PCRoomManager.ps1"=8MB;"Update-Application.ps1"=2MB;"release-manifest.json"=64KB;"release-manifest.sig"=4KB}
-        if ($zipArchive.Entries.Count -ne 4) { throw "ZIPのファイル数が不正です。" }
-        $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        $zipEntries = @{}
-        [long]$totalUncompressed = 0
-        foreach ($entry in $zipArchive.Entries) {
-            $entryName = [string]$entry.FullName
-            if ([string]::IsNullOrWhiteSpace($entryName) -or $entryName.Contains("/") -or $entryName.Contains("\") -or $entryName.Contains(":") -or $entryName.StartsWith(".") -or $entryName -cnotin $allowedNames) { throw ("ZIP内の許可されていないエントリ: " + $entryName) }
-            if (-not $seen.Add($entryName)) { throw ("ZIP内に重複エントリがあります: " + $entryName) }
-            if ($entry.Length -gt $limits[$entryName]) { throw ("ZIP内ファイルのサイズ上限超過: " + $entryName) }
-            $totalUncompressed += $entry.Length
-            if ($totalUncompressed -gt 12MB) { throw "ZIPの合計展開サイズが12 MiBを超えています。" }
-            $zipEntries[$entryName] = $entry
-        }
-        foreach ($requiredName in $allowedNames) { if (-not $zipEntries.ContainsKey($requiredName)) { throw ("ZIP内に必要なファイルがありません: " + $requiredName) } }
-        $readEntry = { param($entry,[long]$limit) if ($entry.Length -gt $limit) { throw "ZIP内ファイルのサイズ上限超過" }; $stream=$entry.Open(); $memory=New-Object IO.MemoryStream; try { [byte[]]$buffer=New-Object byte[] 8192; [long]$count=0; while (($read=$stream.Read($buffer,0,$buffer.Length)) -gt 0) { $count += $read; if ($count -gt $limit) { throw "ZIP展開サイズ上限超過" }; $memory.Write($buffer,0,$read) }; if ($count -ne $entry.Length) { throw "ZIPエントリのサイズ不一致" }; return ,$memory.ToArray() } finally { $memory.Dispose(); $stream.Dispose() } }
-        $manifestBytes = & $readEntry $zipEntries["release-manifest.json"] 64KB
-        $signatureText = [Text.Encoding]::UTF8.GetString((& $readEntry $zipEntries["release-manifest.sig"] 4KB)).Trim()
-        try { $signatureBytes = [Convert]::FromBase64String($signatureText) } catch { throw "リリース署名ファイルのBase64形式が不正です。" }
-        $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
-        $sha256 = New-Object Security.Cryptography.SHA256CryptoServiceProvider
-        try { $rsa.FromXmlString($publicKeyXml); if (-not $rsa.VerifyData($manifestBytes,$sha256,$signatureBytes)) { throw "リリースマニフェストの電子署名が無効です。" } } finally { $sha256.Dispose(); $rsa.Dispose() }
-        $manifestCheck = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
-        if ([string]$manifestCheck.version -ne $ExpectedVersion -or [string]$manifestCheck.appFile -cne "PCRoomManager.ps1" -or [string]$manifestCheck.updaterFile -cne "Update-Application.ps1" -or -not [regex]::IsMatch([string]$manifestCheck.appSha256,"^[A-Fa-f0-9]{64}$") -or -not [regex]::IsMatch([string]$manifestCheck.updaterSha256,"^[A-Fa-f0-9]{64}$")) { throw "署名済みマニフェストの内容が不正です。" }
-        $appBytes = & $readEntry $zipEntries["PCRoomManager.ps1"] 8MB
-        $updaterBytes = & $readEntry $zipEntries["Update-Application.ps1"] 2MB
-        $appHasher = [Security.Cryptography.SHA256]::Create(); $updaterHasher = [Security.Cryptography.SHA256]::Create()
-        try { $appHash = [BitConverter]::ToString($appHasher.ComputeHash($appBytes)).Replace("-",""); $updaterHash = [BitConverter]::ToString($updaterHasher.ComputeHash($updaterBytes)).Replace("-","") } finally { $appHasher.Dispose(); $updaterHasher.Dispose() }
-        if ($appHash -ine [string]$manifestCheck.appSha256 -or $updaterHash -ine [string]$manifestCheck.updaterSha256) { throw "アプリケーションまたはUpdaterのSHA-256検証に失敗しました。" }
-        $runningUpdaterHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
-        if ($runningUpdaterHash -ine [string]$manifestCheck.updaterSha256) { throw "実行中UpdaterのSHA-256検証に失敗しました。" }
-        if (-not (Test-Path -LiteralPath $stagePath -PathType Container)) { throw "ステージング領域が存在しません。" }
-        [IO.File]::WriteAllBytes((Join-Path $stagePath "PCRoomManager.ps1"),$appBytes)
-        [IO.File]::WriteAllBytes((Join-Path $stagePath "Update-Application.ps1"),$updaterBytes)
-        [IO.File]::WriteAllBytes((Join-Path $stagePath "release-manifest.json"),$manifestBytes)
-        [IO.File]::WriteAllBytes((Join-Path $stagePath "release-manifest.sig"),[Text.Encoding]::UTF8.GetBytes($signatureText))
-    } finally { if ($zipArchive) { $zipArchive.Dispose() }; if ($zipStream) { $zipStream.Dispose() } }
-
-    $manifestPath = Join-Path $stagePath "release-manifest.json"
-    $newScriptPath = Join-Path $stagePath "PCRoomManager.ps1"
-    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or
-        -not (Test-Path -LiteralPath $newScriptPath -PathType Leaf)) {
-        throw "更新パッケージの構成が正しくありません。"
-    }
-
-    $signaturePath = Join-Path $stagePath "release-manifest.sig"
-    $newUpdaterPath = Join-Path $stagePath "Update-Application.ps1"
-    if (-not (Test-Path -LiteralPath $signaturePath -PathType Leaf) -or
-        -not (Test-Path -LiteralPath $newUpdaterPath -PathType Leaf)) {
-        throw "署名またはUpdaterファイルがありません。署名付きパッケージのみ更新できます。"
-    }
-
-    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
-    $signatureText = [IO.File]::ReadAllText($signaturePath).Trim()
-    try { $signatureBytes = [Convert]::FromBase64String($signatureText) }
-    catch { throw "release-manifest.sig のBase64形式が不正です。" }
-    $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
-    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
-    try {
-        $rsa.FromXmlString($publicKeyXml)
-        if (-not $rsa.VerifyData($manifestBytes,$sha256,$signatureBytes)) {
-            throw "リリースマニフェストの電子署名が無効です。"
-        }
-    } finally {
-        $sha256.Dispose()
-        $rsa.Dispose()
-    }
-
-    $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
-    if ([string]$manifest.version -ne $ExpectedVersion -or
-        [string]$manifest.appFile -cne "PCRoomManager.ps1" -or
-        [string]$manifest.updaterFile -cne "Update-Application.ps1" -or
-        [string]$manifest.appSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
-        [string]$manifest.updaterSha256 -notmatch '^[A-Fa-f0-9]{64}$') {
-        throw "署名済みマニフェストのバージョン・ファイル名・ハッシュ形式が不正です。"
-    }
-
-    $actualAppHash = (Get-FileHash -LiteralPath $newScriptPath -Algorithm SHA256).Hash
-    $actualUpdaterHash = (Get-FileHash -LiteralPath $newUpdaterPath -Algorithm SHA256).Hash
-    $runningUpdaterHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
-    if ($actualAppHash -ine [string]$manifest.appSha256) {
-        throw "アプリケーション本体のSHA-256検証に失敗しました。"
-    }
-    if ($actualUpdaterHash -ine [string]$manifest.updaterSha256 -or
-        $runningUpdaterHash -ine [string]$manifest.updaterSha256) {
-        throw "UpdaterのSHA-256検証に失敗しました。"
-    }
-
-    Write-UpdaterLog -Message "Manifest signature and application/Updater SHA-256 validation passed."
-
-    # 展開後・置換直前にステージング経路とACLを再検査する。
-    $stagingOwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $normalizedStagePath = [IO.Path]::GetFullPath($stagePath).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-    $normalizedLocalRoot = [IO.Path]::GetFullPath([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-    if (-not $normalizedStagePath.StartsWith(($normalizedLocalRoot + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) {
-        throw "検証済みステージング領域がLocalAppDataの外側へ移動しています。"
-    }
+    $manifest = Test-ExtractPortableReleaseArchive -ArchivePath $ArchivePath -DestinationPath $stagePath -ExpectedVersion $ExpectedVersion -PublicKeyXml $publicKeyXml -RunningUpdaterPath $PSCommandPath
     Assert-NoReparsePointInPath -Path $stagePath
-    Assert-SafeStagingDirectoryAcl -Path (Split-Path -Parent (Split-Path -Parent $stagePath)) -ExpectedOwnerSid $stagingOwnerSid
-    Assert-SafeStagingDirectoryAcl -Path (Split-Path -Parent $stagePath) -ExpectedOwnerSid $stagingOwnerSid
-    Assert-SafeStagingDirectoryAcl -Path $stagePath -ExpectedOwnerSid $stagingOwnerSid
-    foreach ($stagedFile in @($manifestPath,$signaturePath,$newScriptPath,$newUpdaterPath)) {
-        $stagedItem = Get-Item -LiteralPath $stagedFile -Force -ErrorAction Stop
-        if (($stagedItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw ("ステージング内のファイルが再解析ポイントに置き換わっています: " + $stagedFile)
+    Assert-SafeStagingDirectoryAcl -Path $stagePath -ExpectedOwnerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+
+    $backupBase = Join-Path $appRoot "バックアップ\更新前"
+    if (-not (Test-Path -LiteralPath $backupBase -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $backupBase -Force -ErrorAction Stop)
+    }
+    Assert-NoReparsePointInPath -Path $backupBase
+    $backupName = "{0}_{1}" -f $ExpectedVersion,(Get-Date -Format "yyyyMMdd-HHmmss-fff")
+    $backupPath = Join-Path $backupBase $backupName
+    if (Test-Path -LiteralPath $backupPath) {
+        throw ("更新前バックアップ先が既に存在します。上書きしません: {0}" -f $backupPath)
+    }
+    [void](New-Item -ItemType Directory -Path $backupPath -ErrorAction Stop)
+
+    [long]$requiredBackupBytes = 16MB
+    foreach ($file in @($manifest.files)) {
+        $relative = ([string]$file.path).Replace("/",[IO.Path]::DirectorySeparatorChar)
+        $target = Join-Path $appRoot $relative
+        Assert-NoReparsePointInPath -Path (Split-Path -Parent $target)
+        if (Test-Path -LiteralPath $target) {
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                throw ("更新対象と同名のフォルダーが存在します: {0}" -f $target)
+            }
+            $requiredBackupBytes += (Get-Item -LiteralPath $target).Length
+        }
+    }
+    if ($TargetScriptPath -ine $installedAppPath -and (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf)) {
+        $requiredBackupBytes += (Get-Item -LiteralPath $TargetScriptPath).Length
+    }
+    $targetDrive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($appRoot))
+    if ($targetDrive.AvailableFreeSpace -lt $requiredBackupBytes) {
+        throw ("更新先の空き容量が不足しています。必要={0} bytes / 空き={1} bytes" -f $requiredBackupBytes,$targetDrive.AvailableFreeSpace)
+    }
+
+    # 更新対象の現行ファイルをすべてバックアップし、ハッシュを照合してから切替を始める。
+    foreach ($file in @($manifest.files)) {
+        $relative = ([string]$file.path).Replace("/",[IO.Path]::DirectorySeparatorChar)
+        $target = Join-Path $appRoot $relative
+        $existed = Test-Path -LiteralPath $target -PathType Leaf
+        $backupFile = Join-Path $backupPath $relative
+        $hash = $null
+        if ($existed) {
+            $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+            Copy-UpdateVerifiedFile -SourcePath $target -DestinationPath $backupFile -ExpectedHash $hash
+        }
+        $backupRecords.Add([PSCustomObject]@{
+            RelativePath = [string]$file.path
+            TargetPath = $target
+            Existed = [bool]$existed
+            BackupPath = $backupFile
+            Sha256 = $hash
+        })
+    }
+
+    $legacyAppBackup = $null
+    if ($TargetScriptPath -ine $installedAppPath -and (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf)) {
+        $legacyAppBackup = Join-Path $backupPath "旧配置\PCRoomManager.ps1"
+        $legacyHash = (Get-FileHash -LiteralPath $TargetScriptPath -Algorithm SHA256).Hash
+        Copy-UpdateVerifiedFile -SourcePath $TargetScriptPath -DestinationPath $legacyAppBackup -ExpectedHash $legacyHash
+    }
+
+    $backupManifest = [ordered]@{
+        schemaVersion = 1
+        version = $ExpectedVersion
+        createdUtc = [DateTime]::UtcNow.ToString("o")
+        files = @($backupRecords.ToArray())
+        legacyAppBackup = $legacyAppBackup
+    }
+    [IO.File]::WriteAllText((Join-Path $backupPath "backup-manifest.json"),(ConvertTo-Json -InputObject $backupManifest -Depth 8),(New-Object Text.UTF8Encoding($false)))
+    foreach ($record in $backupRecords) {
+        if ($record.Existed) {
+            $verify = (Get-FileHash -LiteralPath $record.BackupPath -Algorithm SHA256).Hash
+            if ($verify -ine [string]$record.Sha256) { throw ("更新前バックアップの検証に失敗しました: {0}" -f $record.RelativePath) }
         }
     }
 
-    # 旧版を保持してから、同じフォルダー内の一時ファイルで置き換える。
-    Write-UpdaterLog -Message "Replacing the application script; previous-version backup will be retained."
-    if (Test-Path -LiteralPath $backupPath) {
-        Remove-Item -LiteralPath $backupPath -Force
+    Write-UpdateTransactionState -Status "BackupReady" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $null
+    Write-UpdaterLog -Message ("Verified update snapshot created: {0}" -f $backupPath)
+    Write-UpdateTransactionState -Status "Applying" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $null
+
+    foreach ($file in @($manifest.files)) {
+        $relative = ([string]$file.path).Replace("/",[IO.Path]::DirectorySeparatorChar)
+        $staged = Join-Path $stagePath $relative
+        $target = Join-Path $appRoot $relative
+        $parentDirectory = Split-Path -Parent $target
+        if (-not (Test-Path -LiteralPath $parentDirectory -PathType Container)) {
+            [void](New-Item -ItemType Directory -Path $parentDirectory -Force -ErrorAction Stop)
+        }
+        Assert-NoReparsePointInPath -Path $parentDirectory
+
+        $temp = $target + ".update-" + [guid]::NewGuid().ToString("N")
+        [IO.File]::Copy($staged,$temp,$false)
+        $stagedHash = (Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash
+        if ($stagedHash -ine [string]$file.sha256) {
+            [IO.File]::Delete($temp)
+            throw ("切替直前のSHA-256検証に失敗しました: {0}" -f $relative)
+        }
+
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            $swap = $target + ".replace-" + [guid]::NewGuid().ToString("N")
+            try {
+                [IO.File]::Replace($temp,$target,$swap,$true)
+                [IO.File]::Delete($swap)
+            } catch {
+                if (Test-Path -LiteralPath $swap -PathType Leaf -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                    [IO.File]::Move($swap,$target)
+                }
+                if (Test-Path -LiteralPath $temp -PathType Leaf) { [IO.File]::Delete($temp) }
+                throw
+            }
+        } else {
+            [IO.File]::Move($temp,$target)
+        }
+
+        $appliedRecords.Add(($backupRecords | Where-Object { $_.TargetPath -ieq $target } | Select-Object -First 1))
+        Write-UpdaterLog -Message ("Updated managed file: {0}" -f $relative)
     }
-    [IO.File]::Copy($newScriptPath, $tempScriptPath, $true)
-    [IO.File]::Replace($tempScriptPath, $TargetScriptPath, $backupPath)
-    $replacementStarted = $true
-    Write-UpdaterLog -Message "Application script replacement completed."
 
     $powerShellExe = Join-Path $PSHOME "powershell.exe"
-    $arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -UpdateCompletedVersion "{1}"' -f $TargetScriptPath,$ExpectedVersion
+    $arguments = '-NoProfile -STA -File "{0}" -UpdateCompletedVersion "{1}"' -f $installedAppPath,$ExpectedVersion
     $newProcess = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -PassThru -ErrorAction Stop
     Start-Sleep -Seconds 3
     $newProcess.Refresh()
@@ -423,37 +710,39 @@ try {
         throw "更新後のアプリケーションが起動直後に終了しました。旧版へ戻します。"
     }
 
-    Write-UpdaterLog -Message ("Update completed successfully. NewProcessId={0}" -f $newProcess.Id)
+    Write-UpdateTransactionState -Status "Committed" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $null
+    Write-UpdaterLog -Message ("Portable update completed. NewProcessId={0}" -f $newProcess.Id)
     Show-UpdateSuccess -Version $ExpectedVersion -NonInteractive:$NonInteractive
-    Write-Output "PCRoomManager $ExpectedVersion updated successfully."
+    Write-Output ("PCRoomManager {0} updated successfully." -f $ExpectedVersion)
 } catch {
     $failure = $_.Exception.Message
     Write-UpdaterLog -Level ERROR -Message ("Update failed: {0}" -f $failure)
-    if ($replacementStarted -and (Test-Path -LiteralPath $backupPath)) {
+    if ($appliedRecords.Count -gt 0) {
         try {
-            [IO.File]::Copy($backupPath, $TargetScriptPath, $true)
-            $powerShellExe = Join-Path $PSHOME "powershell.exe"
-            $arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File "{0}"' -f $TargetScriptPath
-            Start-Process -FilePath $powerShellExe -ArgumentList $arguments -ErrorAction Stop
-            $failure += [Environment]::NewLine + "旧バージョンを復元して起動しました。"
-            Write-UpdaterLog -Level WARN -Message "Previous version restored and restart requested."
+            Restore-UpdateSnapshot -Records @($appliedRecords.ToArray())
+            Write-UpdateTransactionState -Status "RolledBack" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $failure
+            Write-UpdaterLog -Level WARN -Message "Update snapshot restored."
+            if (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf) {
+                $powerShellExe = Join-Path $PSHOME "powershell.exe"
+                $arguments = '-NoProfile -STA -File "{0}"' -f $TargetScriptPath
+                Start-Process -FilePath $powerShellExe -ArgumentList $arguments -ErrorAction Stop
+                $failure += [Environment]::NewLine + "旧アプリケーションを再起動しました。"
+            }
         } catch {
-            $failure += [Environment]::NewLine + "旧バージョンの復元にも失敗しました: $($_.Exception.Message)"
-            Write-UpdaterLog -Level ERROR -Message ("Previous-version rollback failed: {0}" -f $_.Exception.Message)
+            $failure += [Environment]::NewLine + "ロールバックに失敗しました: $($_.Exception.Message)"
+            try {
+                Write-UpdateTransactionState -Status "RecoveryRequired" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $failure
+            } catch { $null = $_ }
+            Write-UpdaterLog -Level ERROR -Message ("Rollback failed; recovery is required: {0}" -f $_.Exception.Message)
         }
     } else {
-        if ($replacementStarted) {
-            Write-UpdaterLog -Level ERROR -Message "Application replacement occurred but the previous-version backup is missing; automatic rollback was not possible."
-        } else {
-            Write-UpdaterLog -Level WARN -Message "Update stopped before application replacement; the installed script was not changed."
+        if ($backupPath) {
+            try { Write-UpdateTransactionState -Status "FailedBeforeApply" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $failure } catch { $null = $_ }
         }
-        if (Test-Path -LiteralPath $tempScriptPath) {
-            Remove-Item -LiteralPath $tempScriptPath -Force -ErrorAction SilentlyContinue
-        }
+        Write-UpdaterLog -Level WARN -Message "Update stopped before any managed file was replaced."
     }
     Show-UpdateFailure -Message ("更新を完了できませんでした。" + [Environment]::NewLine + [Environment]::NewLine + $failure) -NonInteractive:$NonInteractive
 } finally {
-    # 展開先と、このUpdater専用のダウンロード一時フォルダーを必ず後始末する。
     if ($stagePath -and (Test-Path -LiteralPath $stagePath -PathType Container)) {
         Remove-Item -LiteralPath $stagePath -Recurse -Force -ErrorAction SilentlyContinue
     }
