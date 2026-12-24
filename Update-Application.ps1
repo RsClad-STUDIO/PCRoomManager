@@ -47,6 +47,7 @@ function Write-UpdaterLog {
         }
         Assert-NoReparsePointInPath -Path $logDirectory
         $logPath = Join-Path $logDirectory $updaterLogFileName
+        Assert-NoReparsePointInPath -Path $logPath
         $line = "[{0}][{1}] [Updater] {2}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"),$Level,$Message
 
         # アプリ本体と同じMutexを使い、同時書き込みを避ける。
@@ -485,6 +486,7 @@ function Write-UpdateTransactionState {
         [void](New-Item -ItemType Directory -Path $stateDirectory -Force -ErrorAction Stop)
     }
     Assert-NoReparsePointInPath -Path $stateDirectory
+    Assert-NoReparsePointInPath -Path $transactionStatePath
     $state = [ordered]@{
         schemaVersion = 1
         version = $ExpectedVersion
