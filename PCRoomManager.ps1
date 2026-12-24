@@ -105,7 +105,7 @@ try {
         throw 'ポータブル構成モジュールが見つかりません。プログラム\モジュール\PortableLayout.psm1 を確認してください。'
     }
     Import-Module -Name $portableModulePath -Force -ErrorAction Stop
-    $Script:PortablePaths = Get-PCRoomManagerPortablePaths -AppScriptPath $Script:AppScriptPath
+    $Script:PortablePaths = Get-PCRoomManagerPortablePath -AppScriptPath $Script:AppScriptPath
     $Script:AppRoot = $Script:PortablePaths.AppRoot
     $Script:BackgroundDirectory = $Script:PortablePaths.BackgroundDirectory
     $Script:InitialBackgroundPath = $Script:PortablePaths.InitialBackgroundPath
