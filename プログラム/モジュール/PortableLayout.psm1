@@ -222,6 +222,7 @@ function Invoke-PCRoomManagerLegacyMigration {
         Assert-PCRoomManagerNoReparsePoint -Path $directory
     }
 
+    Assert-PCRoomManagerNoReparsePoint -Path $paths.MigrationStatePath
     if ((Test-Path -LiteralPath $paths.MigrationStatePath -PathType Leaf) -and -not $Retry) {
         try {
             $previousState = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($paths.MigrationStatePath, [Text.Encoding]::UTF8))
