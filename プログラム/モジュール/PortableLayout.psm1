@@ -222,6 +222,17 @@ function Invoke-PCRoomManagerLegacyMigration {
         Assert-PCRoomManagerNoReparsePoint -Path $directory
     }
 
+    foreach ($managedPath in @(
+        $paths.PcListPath,
+        $paths.ConfigPath,
+        $paths.LogPath,
+        (Join-Path $paths.BackgroundDirectory 'classroom.png'),
+        (Join-Path $paths.BackgroundDirectory 'classroom.jpg'),
+        (Join-Path $paths.BackgroundDirectory 'classroom.jpeg'),
+        $paths.InitialBackgroundPath
+    )) {
+        Assert-PCRoomManagerNoReparsePoint -Path $managedPath
+    }
     Assert-PCRoomManagerNoReparsePoint -Path $paths.MigrationStatePath
     if ((Test-Path -LiteralPath $paths.MigrationStatePath -PathType Leaf) -and -not $Retry) {
         try {
