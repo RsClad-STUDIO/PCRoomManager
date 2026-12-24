@@ -263,15 +263,9 @@ function Invoke-PCRoomManagerLegacyMigration {
         [void](New-Item -ItemType Directory -Path $backupPath -ErrorAction Stop)
 
         # 先に旧ファイル一式をバックアップし、全件のハッシュ検証が終わるまで移行先へコピーしない。
-        $backupRecords = New-Object 'System.Collections.Generic.List[object]'
         foreach ($file in $legacyFiles) {
             $backupDestination = Join-Path $backupPath $file.BackupRelativePath
-            $hash = Copy-PCRoomManagerVerifiedFile -SourcePath $file.SourcePath -DestinationPath $backupDestination
-            $backupRecords.Add([PSCustomObject]@{
-                SourcePath = $file.SourcePath
-                BackupPath = $backupDestination
-                Sha256 = $hash
-            })
+            $null = Copy-PCRoomManagerVerifiedFile -SourcePath $file.SourcePath -DestinationPath $backupDestination
         }
 
         $migrated = New-Object 'System.Collections.Generic.List[object]'
