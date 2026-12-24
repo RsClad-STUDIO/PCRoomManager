@@ -75,6 +75,13 @@ try {
     Write-TestResult 'migration-state-record' $stateValid '移行結果と競合を状態ファイルへ記録'
     if (-not $stateValid) { throw '移行状態記録テストに失敗しました。' }
 
+    $repeatResult = Invoke-PCRoomManagerLegacyMigration -AppRoot $appRoot -LegacyDataDirectory $appRoot -LegacyLogDirectory $legacyLogDirectory
+    $idempotent = ($repeatResult.BackupPath -eq $result.BackupPath) -and
+        ($repeatResult.Status -eq $result.Status) -and
+        (@(Get-ChildItem -LiteralPath (Join-Path $appRoot 'バックアップ\移行前') -Directory).Count -eq 1)
+    Write-TestResult 'migration-idempotent' $idempotent '通常起動で移行済み処理を繰り返さず、バックアップを増殖させない'
+    if (-not $idempotent) { throw '移行の冪等性テストに失敗しました。' }
+
     $secondTimestampRejected = $false
     try {
         $null = Invoke-PCRoomManagerLegacyMigration -AppRoot $appRoot -LegacyDataDirectory $appRoot -LegacyLogDirectory $legacyLogDirectory -Timestamp '20261224-120000-000' -Retry
