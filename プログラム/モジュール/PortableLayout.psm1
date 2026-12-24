@@ -1,7 +1,17 @@
 ﻿#requires -Version 5.1
 Set-StrictMode -Version Latest
 
-function Get-PCRoomManagerPortablePaths {
+<#
+.SYNOPSIS
+アプリケーション配置先からポータブル版の各種パスを解決します。
+.DESCRIPTION
+旧配置と「プログラム」配下の新配置の両方に対応し、アプリケーションルート基準の保存先を返します。
+.PARAMETER AppScriptPath
+PCRoomManager.ps1 のフルパスです。
+.OUTPUTS
+System.Management.Automation.PSCustomObject
+#>
+function Get-PCRoomManagerPortablePath {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
@@ -84,7 +94,7 @@ function Assert-PCRoomManagerNoReparsePoint {
     }
 }
 
-function Get-PCRoomManagerLegacyFiles {
+function Get-PCRoomManagerLegacyFile {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)][string]$LegacyDataDirectory,
@@ -179,6 +189,24 @@ function Copy-PCRoomManagerVerifiedFile {
     }
 }
 
+<#
+.SYNOPSIS
+旧配置の利用者データとログをポータブル版のフォルダー構成へ移行します。
+.DESCRIPTION
+移行前バックアップとSHA-256検証を行い、既存ファイルを上書きせずにコピーします。旧ファイルは削除しません。
+.PARAMETER AppRoot
+アプリケーションのルートフォルダーです。
+.PARAMETER LegacyDataDirectory
+旧版のデータファイルが存在するフォルダーです。省略時はAppRootを使用します。
+.PARAMETER LegacyLogDirectory
+旧版のログフォルダーです。省略時はAppRootの親にあるLogsを使用します。
+.PARAMETER Timestamp
+移行前バックアップの一意な日時識別子です。
+.PARAMETER Retry
+以前の移行状態を再利用せず、移行を再試行します。
+.OUTPUTS
+System.Management.Automation.PSCustomObject
+#>
 function Invoke-PCRoomManagerLegacyMigration {
     [CmdletBinding()]
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='アプリ初回起動時の旧データ移行処理です。事前バックアップ・ハッシュ検証・競合時非上書きを必須とします。')]
@@ -197,7 +225,7 @@ function Invoke-PCRoomManagerLegacyMigration {
     }
 
     Assert-PCRoomManagerNoReparsePoint -Path $appRootFull
-    $paths = Get-PCRoomManagerPortablePaths -AppScriptPath (Join-Path (Join-Path $appRootFull 'プログラム') 'PCRoomManager.ps1')
+    $paths = Get-PCRoomManagerPortablePath -AppScriptPath (Join-Path (Join-Path $appRootFull 'プログラム') 'PCRoomManager.ps1')
     foreach ($directory in @(
         $paths.ProgramDirectory,
         $paths.ModuleDirectory,
@@ -254,7 +282,7 @@ function Invoke-PCRoomManagerLegacyMigration {
         }
     }
 
-    $legacyFiles = @(Get-PCRoomManagerLegacyFiles -LegacyDataDirectory $LegacyDataDirectory -LegacyLogDirectory $LegacyLogDirectory)
+    $legacyFiles = @(Get-PCRoomManagerLegacyFile -LegacyDataDirectory $LegacyDataDirectory -LegacyLogDirectory $LegacyLogDirectory)
     if ($legacyFiles.Count -eq 0) {
         $result = [PSCustomObject]@{
             Status = 'NoLegacyFiles'
@@ -361,4 +389,4 @@ function Invoke-PCRoomManagerLegacyMigration {
     return $result
 }
 
-Export-ModuleMember -Function Get-PCRoomManagerPortablePaths, Invoke-PCRoomManagerLegacyMigration
+Export-ModuleMember -Function Get-PCRoomManagerPortablePath, Invoke-PCRoomManagerLegacyMigration
