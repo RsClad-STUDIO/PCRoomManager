@@ -158,7 +158,13 @@ function Invoke-UpdaterScenario {
     } elseif ($TamperFile -eq "Updater") {
         [IO.File]::AppendAllText($packageUpdater,"# tampered after signing")
     }
-    Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $archivePath -CompressionLevel Optimal
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $packageRoot,
+        $archivePath,
+        [System.IO.Compression.CompressionLevel]::Optimal,
+        $false
+    )
 
     $powershellExe = Join-Path $PSHOME "powershell.exe"
     $parent = Start-Process -FilePath $powershellExe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 90"' -PassThru -WindowStyle Hidden
