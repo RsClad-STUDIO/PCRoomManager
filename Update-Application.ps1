@@ -291,6 +291,7 @@ function Get-UpdateZipEntryBytes {
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='署名済みアーカイブを隔離ステージングへ展開する内部処理です。')]
 function Test-ExtractPortableReleaseArchive {
     param(
         [string]$ArchivePath,
@@ -452,6 +453,7 @@ function Test-ExtractPortableReleaseArchive {
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='更新前スナップショット専用の検証付きコピー処理です。')]
 function Copy-UpdateVerifiedFile {
     param([string]$SourcePath,[string]$DestinationPath,[string]$ExpectedHash)
     $parent = Split-Path -Parent $DestinationPath
@@ -471,6 +473,7 @@ function Copy-UpdateVerifiedFile {
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Updater内部のトランザクション状態を記録します。')]
 function Write-UpdateTransactionState {
     param([string]$Status,[string]$BackupDirectory,[object[]]$Files,[string]$ErrorMessage)
     $stateDirectory = Split-Path -Parent $transactionStatePath
@@ -502,6 +505,7 @@ function Write-UpdateTransactionState {
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='更新トランザクション失敗時の内部ロールバック処理です。')]
 function Restore-UpdateSnapshot {
     param([object[]]$Records)
     $errors = New-Object 'System.Collections.Generic.List[string]'
@@ -524,10 +528,26 @@ function Restore-UpdateSnapshot {
                         [IO.File]::Replace($temp,$target,$swap,$true)
                         [IO.File]::Delete($swap)
                     } catch {
-                        if ((Test-Path -LiteralPath $swap -PathType Leaf) -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
-                            [IO.File]::Move($swap,$target)
+                        if (Test-Path -LiteralPath $swap -PathType Leaf) {
+                            if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                                [IO.File]::Move($swap,$target)
+                            }
+                            throw
                         }
-                        throw
+                        if (Test-Path -LiteralPath $target -PathType Leaf) {
+                            [IO.File]::Move($target,$swap)
+                            try {
+                                [IO.File]::Move($temp,$target)
+                                [IO.File]::Delete($swap)
+                            } catch {
+                                if ((Test-Path -LiteralPath $swap -PathType Leaf) -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                                    [IO.File]::Move($swap,$target)
+                                }
+                                throw
+                            }
+                        } else {
+                            throw
+                        }
                     }
                 } else {
                     [IO.File]::Move($temp,$target)
@@ -691,11 +711,28 @@ try {
                 [IO.File]::Replace($temp,$target,$swap,$true)
                 [IO.File]::Delete($swap)
             } catch {
-                if ((Test-Path -LiteralPath $swap -PathType Leaf) -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
-                    [IO.File]::Move($swap,$target)
+                if (Test-Path -LiteralPath $swap -PathType Leaf) {
+                    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                        [IO.File]::Move($swap,$target)
+                    }
+                    if (Test-Path -LiteralPath $temp -PathType Leaf) { [IO.File]::Delete($temp) }
+                    throw
                 }
-                if (Test-Path -LiteralPath $temp -PathType Leaf) { [IO.File]::Delete($temp) }
-                throw
+                if (Test-Path -LiteralPath $target -PathType Leaf) {
+                    [IO.File]::Move($target,$swap)
+                    try {
+                        [IO.File]::Move($temp,$target)
+                        [IO.File]::Delete($swap)
+                    } catch {
+                        if ((Test-Path -LiteralPath $swap -PathType Leaf) -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                            [IO.File]::Move($swap,$target)
+                        }
+                        if (Test-Path -LiteralPath $temp -PathType Leaf) { [IO.File]::Delete($temp) }
+                        throw
+                    }
+                } else {
+                    throw
+                }
             }
         } else {
             [IO.File]::Move($temp,$target)
