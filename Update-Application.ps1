@@ -296,8 +296,8 @@ function Get-UpdateZipEntryBytes {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='署名済みアーカイブを隔離ステージングへ展開する内部処理です。')]
 function Test-ExtractPortableReleaseArchive {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='署名済みアーカイブを隔離ステージングへ展開する内部処理です。')]
     param(
         [string]$ArchivePath,
         [string]$DestinationPath,
@@ -458,8 +458,8 @@ function Test-ExtractPortableReleaseArchive {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='更新前スナップショット専用の検証付きコピー処理です。')]
 function Copy-UpdateVerifiedFile {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='更新前スナップショット専用の検証付きコピー処理です。')]
     param([string]$SourcePath,[string]$DestinationPath,[string]$ExpectedHash)
     $parent = Split-Path -Parent $DestinationPath
     if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
@@ -478,8 +478,8 @@ function Copy-UpdateVerifiedFile {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Updater内部のトランザクション状態を記録します。')]
 function Write-UpdateTransactionState {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Updater内部のトランザクション状態を記録します。')]
     param([string]$Status,[string]$BackupDirectory,[object[]]$Files,[string]$ErrorMessage)
     $stateDirectory = Split-Path -Parent $transactionStatePath
     if (-not (Test-Path -LiteralPath $stateDirectory -PathType Container)) {
@@ -525,8 +525,8 @@ function Write-UpdateTransactionState {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='更新トランザクション失敗時の内部ロールバック処理です。')]
 function Restore-UpdateSnapshot {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='更新トランザクション失敗時の内部ロールバック処理です。')]
     param([object[]]$Records)
     $errors = New-Object 'System.Collections.Generic.List[string]'
     for ($recordIndex = $Records.Count - 1; $recordIndex -ge 0; $recordIndex--) {
