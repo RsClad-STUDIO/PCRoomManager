@@ -16,14 +16,20 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
+$moduleSource = Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"
 $distPath = Join-Path $repoRoot "dist"
 $packagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Release-" + [guid]::NewGuid().ToString("N"))
 $zipName = "PCRoomManager-v$Version.zip"
 $zipPath = Join-Path $distPath $zipName
 
-if (-not (Test-Path -LiteralPath $appSource -PathType Leaf)) { throw "PCRoomManager.ps1 が見つかりません。" }
-if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf)) { throw "Update-Application.ps1 が見つかりません。" }
-if (-not (Test-Path -LiteralPath $SigningKeyPath -PathType Leaf)) { throw "署名用秘密鍵が見つかりません: $SigningKeyPath" }
+foreach ($source in @($appSource,$updaterSource,$moduleSource)) {
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+        throw ("リリースに必要なファイルが見つかりません: {0}" -f $source)
+    }
+}
+if (-not (Test-Path -LiteralPath $SigningKeyPath -PathType Leaf)) {
+    throw "署名用秘密鍵が見つかりません: $SigningKeyPath"
+}
 
 $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
 try {
@@ -57,6 +63,7 @@ try {
 } finally {
     $embeddedRsa.Dispose()
 }
+
 $versionPattern = '(?m)^(\s*APP_VERSION\s*=\s*)"0\.0\.0-dev"'
 $versionMatches = [regex]::Matches($appText, $versionPattern)
 if ($versionMatches.Count -ne 1) { throw "APP_VERSION の開発版定義が1か所見つかりません。ソースを確認してください。" }
@@ -66,30 +73,82 @@ $channelMatches = [regex]::Matches($appText, $channelPattern)
 if ($channelMatches.Count -ne 1) { throw "UPDATE_CHANNEL の定義が1か所見つかりません。ソースを確認してください。" }
 $appText = [regex]::Replace($appText, $channelPattern, ('$1"' + $Channel.ToLowerInvariant() + '"'))
 
+$launcherText = @'
+Option Explicit
+
+Dim shell, fso, rootPath, appPath, windowsRoot, architecture, powershellPath, commandLine
+Set shell = CreateObject("WScript.Shell")
+Set fso = CreateObject("Scripting.FileSystemObject")
+
+rootPath = fso.GetParentFolderName(WScript.ScriptFullName)
+appPath = fso.BuildPath(rootPath, "プログラム\PCRoomManager.ps1")
+If Not fso.FileExists(appPath) Then
+    MsgBox "アプリケーション本体が見つかりません。" & vbCrLf & appPath, vbCritical, "PCRoomManager"
+    WScript.Quit 1
+End If
+
+windowsRoot = shell.ExpandEnvironmentStrings("%SystemRoot%")
+architecture = shell.ExpandEnvironmentStrings("%PROCESSOR_ARCHITEW6432%")
+If architecture <> "" And architecture <> "%PROCESSOR_ARCHITEW6432%" Then
+    powershellPath = windowsRoot & "\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+Else
+    powershellPath = windowsRoot & "\System32\WindowsPowerShell\v1.0\powershell.exe"
+End If
+If Not fso.FileExists(powershellPath) Then
+    MsgBox "Windows PowerShell 5.1 が見つかりません。" & vbCrLf & powershellPath, vbCritical, "PCRoomManager"
+    WScript.Quit 1
+End If
+
+commandLine = """" & powershellPath & """ -NoProfile -STA -File """ & appPath & """"
+shell.Run commandLine, 0, False
+'@
+
 try {
     [void](New-Item -ItemType Directory -Path $distPath -Force)
     $checksumPath = "$zipPath.sha256"
     if ((Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath $checksumPath)) {
         throw "同じバージョンの成果物が既に存在します。既存ファイルを保護するため上書きしません: $zipName"
     }
-    [void](New-Item -ItemType Directory -Path $packagePath -Force)
-    $releaseAppPath = Join-Path $packagePath "PCRoomManager.ps1"
-    [IO.File]::WriteAllText($releaseAppPath, $appText, (New-Object Text.UTF8Encoding($true)))
-    Copy-Item -LiteralPath $updaterSource -Destination (Join-Path $packagePath "Update-Application.ps1")
 
-    $releaseUpdaterPath = Join-Path $packagePath "Update-Application.ps1"
-    $appHash = (Get-FileHash -LiteralPath $releaseAppPath -Algorithm SHA256).Hash
-    $updaterHash = (Get-FileHash -LiteralPath $releaseUpdaterPath -Algorithm SHA256).Hash
+    [void](New-Item -ItemType Directory -Path $packagePath -Force)
+    $programDirectory = Join-Path $packagePath "プログラム"
+    $moduleDirectory = Join-Path $programDirectory "モジュール"
+    [void](New-Item -ItemType Directory -Path $moduleDirectory -Force)
+
+    $releaseAppPath = Join-Path $programDirectory "PCRoomManager.ps1"
+    $releaseUpdaterPath = Join-Path $programDirectory "Update-Application.ps1"
+    $releaseModulePath = Join-Path $moduleDirectory "PortableLayout.psm1"
+    $releaseLauncherPath = Join-Path $packagePath "PCRoomManager.vbs"
+
+    [IO.File]::WriteAllText($releaseAppPath, $appText, (New-Object Text.UTF8Encoding($true)))
+    Copy-Item -LiteralPath $updaterSource -Destination $releaseUpdaterPath
+    Copy-Item -LiteralPath $moduleSource -Destination $releaseModulePath
+    [IO.File]::WriteAllText($releaseLauncherPath, $launcherText, (New-Object Text.UTF8Encoding($false)))
+
+    $releaseFiles = @(
+        @{ Path = "PCRoomManager.vbs"; FullPath = $releaseLauncherPath },
+        @{ Path = "プログラム/PCRoomManager.ps1"; FullPath = $releaseAppPath },
+        @{ Path = "プログラム/Update-Application.ps1"; FullPath = $releaseUpdaterPath },
+        @{ Path = "プログラム/モジュール/PortableLayout.psm1"; FullPath = $releaseModulePath }
+    )
+    $manifestFiles = @(
+        foreach ($file in $releaseFiles) {
+            [ordered]@{
+                path = $file.Path
+                size = (Get-Item -LiteralPath $file.FullPath).Length
+                sha256 = (Get-FileHash -LiteralPath $file.FullPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+    )
+
     $manifest = [ordered]@{
+        schemaVersion = 2
         version = $Version
         channel = $Channel.ToLowerInvariant()
-        appFile = "PCRoomManager.ps1"
-        appSha256 = $appHash
-        updaterFile = "Update-Application.ps1"
-        updaterSha256 = $updaterHash
+        files = $manifestFiles
         createdUtc = [DateTime]::UtcNow.ToString("o")
     }
-    $manifestJson = ConvertTo-Json -InputObject $manifest -Depth 3
+    $manifestJson = ConvertTo-Json -InputObject $manifest -Depth 6
     $manifestPath = Join-Path $packagePath "release-manifest.json"
     [IO.File]::WriteAllText($manifestPath,$manifestJson,(New-Object Text.UTF8Encoding($false)))
     $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
@@ -105,9 +164,6 @@ try {
         (New-Object Text.UTF8Encoding($false))
     )
 
-    # Use .NET ZipFile instead of Compress-Archive. The latter writes progress
-    # records through the host UI and can fail in nested/redirected PowerShell
-    # hosts even when the archive operation itself is otherwise valid.
     Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
     [System.IO.Compression.ZipFile]::CreateFromDirectory(
         $packagePath,
