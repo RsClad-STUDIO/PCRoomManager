@@ -3035,7 +3035,7 @@ function Invoke-UpdateHandoff {
             }
         }
 
-        $argumentLine = ('-NoProfile -ExecutionPolicy Bypass -STA -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f $UpdaterPath,$TargetScriptPath,$ArchivePath,$ExpectedVersion,$ParentProcessId)
+        $argumentLine = ('-NoProfile -STA -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4}' -f $UpdaterPath,$TargetScriptPath,$ArchivePath,$ExpectedVersion,$ParentProcessId)
         $updaterProcess = & $StartProcess $PowerShellPath $argumentLine
         if (-not $updaterProcess) { throw "Updaterプロセスを開始できませんでした。" }
 
