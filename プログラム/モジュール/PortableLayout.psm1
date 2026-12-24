@@ -144,9 +144,9 @@ function Get-PCRoomManagerLegacyFiles {
     return $files.ToArray()
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='移行専用の内部コピー処理で、呼び出し元が事前バックアップと競合検査を行います。')]
 function Copy-PCRoomManagerVerifiedFile {
     [CmdletBinding()]
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='移行専用の内部コピー処理で、呼び出し元が事前バックアップと競合検査を行います。')]
     param(
         [Parameter(Mandatory=$true)][string]$SourcePath,
         [Parameter(Mandatory=$true)][string]$DestinationPath
@@ -179,9 +179,9 @@ function Copy-PCRoomManagerVerifiedFile {
     }
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='アプリ初回起動時の旧データ移行処理です。事前バックアップ・ハッシュ検証・競合時非上書きを必須とします。')]
 function Invoke-PCRoomManagerLegacyMigration {
     [CmdletBinding()]
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='アプリ初回起動時の旧データ移行処理です。事前バックアップ・ハッシュ検証・競合時非上書きを必須とします。')]
     param(
         [Parameter(Mandatory=$true)][ValidateNotNullOrEmpty()][string]$AppRoot,
         [string]$LegacyDataDirectory,
