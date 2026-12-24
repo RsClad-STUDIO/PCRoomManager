@@ -191,7 +191,7 @@ function Invoke-UpdaterScenario {
     }
 
     $installedApp = Join-Path $programDirectory "PCRoomManager.ps1"
-    $logPath = Join-Path (Join-Path $targetRoot "ログ") "PCRoomManager.log"
+    $logPath = Join-Path (Join-Path $targetRoot "ログ") "Updater.log"
     $logExists = Test-Path -LiteralPath $logPath -PathType Leaf
     $logText = if ($logExists) { [IO.File]::ReadAllText($logPath) } else { "" }
     if ($ExpectNewApp) {
