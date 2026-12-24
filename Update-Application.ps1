@@ -40,9 +40,11 @@ function Write-UpdaterLog {
     $locked = $false
     try {
         # アプリ本体と同じルートの日本語ログフォルダーへ追記する。
+        Assert-NoReparsePointInPath -Path $appRoot
         if (-not (Test-Path -LiteralPath $logDirectory -PathType Container)) {
             [void](New-Item -ItemType Directory -Path $logDirectory -Force -ErrorAction Stop)
         }
+        Assert-NoReparsePointInPath -Path $logDirectory
         $logPath = Join-Path $logDirectory $updaterLogFileName
         $line = "[{0}][{1}] [Updater] {2}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"),$Level,$Message
 
@@ -61,8 +63,6 @@ function Write-UpdaterLog {
         if ($mutex) { $mutex.Dispose() }
     }
 }
-
-Write-UpdaterLog -Message ("Updater started. Version={0}" -f $ExpectedVersion)
 
 function Show-UpdateFailure {
     param(
@@ -623,7 +623,8 @@ try {
     Write-UpdaterLog -Message "Parent application exited; continuing portable update."
 
     Assert-NoReparsePointInPath -Path $appRoot
-    if (-not (Test-Path -LiteralPath $programDirectory -PathType Container)) {
+    Write-UpdaterLog -Message ("Updater started. Version={0}" -f $ExpectedVersion)
+    if (-not (Test-Path -LiteralPath $programDirectory -PathType Container))
         [void](New-Item -ItemType Directory -Path $programDirectory -Force -ErrorAction Stop)
     }
     Assert-NoReparsePointInPath -Path $programDirectory
@@ -636,9 +637,14 @@ try {
     Assert-SafeStagingDirectoryAcl -Path $stagePath -ExpectedOwnerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
     Assert-SafeStagingDirectoryAcl -Path $packageStagePath -ExpectedOwnerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
 
-    $backupBase = Join-Path $appRoot "バックアップ\更新前"
+    $backupDirectory = Join-Path $appRoot "バックアップ"
+    if (-not (Test-Path -LiteralPath $backupDirectory -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $backupDirectory -ErrorAction Stop)
+    }
+    Assert-NoReparsePointInPath -Path $backupDirectory
+    $backupBase = Join-Path $backupDirectory "更新前"
     if (-not (Test-Path -LiteralPath $backupBase -PathType Container)) {
-        [void](New-Item -ItemType Directory -Path $backupBase -Force -ErrorAction Stop)
+        [void](New-Item -ItemType Directory -Path $backupBase -ErrorAction Stop)
     }
     Assert-NoReparsePointInPath -Path $backupBase
     $backupName = "{0}_{1}" -f $ExpectedVersion,(Get-Date -Format "yyyyMMdd-HHmmss-fff")
