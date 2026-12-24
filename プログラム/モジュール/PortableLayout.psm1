@@ -22,27 +22,38 @@ function Get-PCRoomManagerPortablePaths {
 
     $userDataDirectory = Join-Path $appRoot '利用者データ'
     $logDirectory = Join-Path $appRoot 'ログ'
+    $updateDataDirectory = Join-Path $appRoot '更新データ'
     $backupDirectory = Join-Path $appRoot 'バックアップ'
+    $updateBackupDirectory = Join-Path $backupDirectory '更新前'
     $migrationBackupDirectory = Join-Path $backupDirectory '移行前'
     $stateDirectory = Join-Path $appRoot '状態'
+    $descriptionDirectory = Join-Path $appRoot '説明書'
 
     return [PSCustomObject]@{
         AppRoot = $appRoot
         ProgramDirectory = $programDirectory
         ModuleDirectory = Join-Path $programDirectory 'モジュール'
         ResourceDirectory = Join-Path $programDirectory 'リソース'
+        IconDirectory = Join-Path (Join-Path $programDirectory 'リソース') 'アイコン'
+        InitialBackgroundPath = Join-Path (Join-Path $programDirectory 'リソース') '初期背景.png'
         UserDataDirectory = $userDataDirectory
         PcListPath = Join-Path $userDataDirectory 'PC一覧.json'
         ConfigPath = Join-Path $userDataDirectory '設定.json'
         BackgroundDirectory = Join-Path $userDataDirectory '背景画像'
         LogDirectory = $logDirectory
         LogPath = Join-Path $logDirectory 'PCRoomManager.log'
-        UpdateDataDirectory = Join-Path $appRoot '更新データ'
+        UpdateDataDirectory = $updateDataDirectory
+        DownloadDirectory = Join-Path $updateDataDirectory 'ダウンロード'
+        ExtractionDirectory = Join-Path $updateDataDirectory '展開'
+        UpdateProcessStateDirectory = Join-Path $updateDataDirectory '処理状態'
         BackupDirectory = $backupDirectory
+        UpdateBackupDirectory = $updateBackupDirectory
         MigrationBackupDirectory = $migrationBackupDirectory
         StateDirectory = $stateDirectory
+        VersionStatePath = Join-Path $stateDirectory 'バージョン.json'
         MigrationStatePath = Join-Path $stateDirectory '移行状態.json'
         UpdateStatePath = Join-Path $stateDirectory '更新状態.json'
+        DescriptionDirectory = $descriptionDirectory
         LegacyDataDirectory = $appRoot
         LegacyLogDirectory = Join-Path (Split-Path -Parent $appRoot) 'Logs'
     }
@@ -130,9 +141,10 @@ function Get-PCRoomManagerLegacyFiles {
         }
     }
 
-    return ,$files.ToArray()
+    return $files.ToArray()
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='移行専用の内部コピー処理で、呼び出し元が事前バックアップと競合検査を行います。')]
 function Copy-PCRoomManagerVerifiedFile {
     [CmdletBinding()]
     param(
@@ -167,6 +179,7 @@ function Copy-PCRoomManagerVerifiedFile {
     }
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='アプリ初回起動時の旧データ移行処理です。事前バックアップ・ハッシュ検証・競合時非上書きを必須とします。')]
 function Invoke-PCRoomManagerLegacyMigration {
     [CmdletBinding()]
     param(
@@ -184,15 +197,22 @@ function Invoke-PCRoomManagerLegacyMigration {
 
     $paths = Get-PCRoomManagerPortablePaths -AppScriptPath (Join-Path (Join-Path $appRootFull 'プログラム') 'PCRoomManager.ps1')
     foreach ($directory in @(
+        $paths.ProgramDirectory,
+        $paths.ModuleDirectory,
+        $paths.ResourceDirectory,
+        $paths.IconDirectory,
         $paths.UserDataDirectory,
         $paths.BackgroundDirectory,
         $paths.LogDirectory,
+        $paths.BackupDirectory,
+        $paths.UpdateBackupDirectory,
         $paths.MigrationBackupDirectory,
         $paths.StateDirectory,
         $paths.UpdateDataDirectory,
-        (Join-Path $paths.UpdateDataDirectory 'ダウンロード'),
-        (Join-Path $paths.UpdateDataDirectory '展開'),
-        (Join-Path $paths.UpdateDataDirectory '処理状態')
+        $paths.DownloadDirectory,
+        $paths.ExtractionDirectory,
+        $paths.UpdateProcessStateDirectory,
+        $paths.DescriptionDirectory
     )) {
         if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
             [void](New-Item -ItemType Directory -Path $directory -Force -ErrorAction Stop)
