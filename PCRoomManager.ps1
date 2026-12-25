@@ -2687,6 +2687,17 @@ function Update-RightButtonLayout {
     $Script:BtnToEdit.Left  = $btnSelectAll.Left
 }
 
+function Format-UpdateVersionLabel {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+        [Parameter(Mandatory=$true)][bool]$IsBeta
+    )
+    if ($IsBeta) { return "$Version Beta" }
+    return $Version
+}
+
 # -----------------------------------------------------------------
 # ステータスバー
 # -----------------------------------------------------------------
@@ -2697,7 +2708,7 @@ $Script:StatusLabel.Spring = $true
 $Script:StatusLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
 $Script:StatusLabel.Text = "PCの接続状態を確認しています..."
 $Script:VersionLabel = New-Object System.Windows.Forms.ToolStripStatusLabel
-$Script:VersionLabel.Text = "Ver. $($Script:CONST.APP_VERSION)"
+$Script:VersionLabel.Text = "Ver. $(Format-UpdateVersionLabel -Version ([string]$Script:CONST.APP_VERSION) -IsBeta ($Script:CONST.UPDATE_CHANNEL -eq 'beta'))"
 $Script:VersionLabel.Alignment = [System.Windows.Forms.ToolStripItemAlignment]::Right
 $Script:VersionLabel.BorderSides = [System.Windows.Forms.ToolStripStatusLabelBorderSides]::Left
 $statusStrip.Items.Add($Script:StatusLabel) | Out-Null
@@ -2841,17 +2852,6 @@ function Invoke-ReleaseUpdateDownloadCompletion {
         & $ShowMessage ("更新プログラムを起動できませんでした。現在の版は変更されていません。" + [Environment]::NewLine + $_) "更新エラー" "Error"
         return "HandoffFailed"
     }
-}
-
-function Format-UpdateVersionLabel {
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory=$true)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
-        [Parameter(Mandatory=$true)][bool]$IsBeta
-    )
-    if ($IsBeta) { return "$Version Beta" }
-    return $Version
 }
 
 function Select-UpdateRelease {
