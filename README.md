@@ -215,7 +215,7 @@ PowerShell 5.1以上でリポジトリのルートから実行します。署名
 .\Build-Release.ps1 -Version 0.1.0 -Channel Beta -SigningKeyPath "$env:USERPROFILE\Documents\PCRoomManagerSigning\private-key.xml" -BootstrapSourcePath .\Bootstrap-Update.ps1
 ~~~
 
-`dist/` に `PCRoomManager-v0.1.0.zip` とSHA-256ファイルが生成されます。ZIPにはVBS起動口、`プログラム/` 配下のアプリ・Updater・モジュール、署名済みManifest v2が含まれます。同じバージョンの成果物が存在する場合は上書きせず停止します。GitHub Releaseへの添付・公開は手動で行い、GitHub Actionsは使用しません。
+`dist/` に旧v0.0.9互換の `PCRoomManager-v0.1.0.zip`（Manifest v1・固定4エントリ）と、新形式の `PCRoomManager-v0.1.0-portable.zip`（Manifest v2・portable-app）および各SHA-256ファイルが生成されます。両ZIPを一時領域で生成・検証してから配置し、同じバージョンの成果物が存在する場合は上書きせず停止します。GitHub Releaseへの添付・公開は手動で行い、GitHub Actionsは使用しません。
 
 ### 更新に失敗した場合
 
