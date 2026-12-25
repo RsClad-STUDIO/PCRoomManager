@@ -14,10 +14,12 @@
 #>
 
 param(
-    [string]$UpdateCompletedVersion
+    [string]$UpdateCompletedVersion,
+    [ValidateSet("beta","stable")][string]$UpdateCompletedChannel = "stable"
 )
 
 $Script:UpdateCompletedVersion = $UpdateCompletedVersion
+$Script:UpdateCompletedChannel = $UpdateCompletedChannel
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -229,7 +231,10 @@ function Write-Log {
 }
 
 function Show-UpdateCompletionNotification {
-    param([AllowNull()][string]$Version)
+    param(
+        [AllowNull()][string]$Version,
+        [ValidateSet("beta","stable")][string]$Channel = "stable"
+    )
 
     if ([string]::IsNullOrWhiteSpace($Version)) { return }
     if ($Version -notmatch '^\d+\.\d+\.\d+$') {
@@ -237,8 +242,9 @@ function Show-UpdateCompletionNotification {
         return
     }
 
+    $displayVersion = Format-UpdateVersionLabel -Version $Version -IsBeta ($Channel -eq "beta")
     $message = "更新が正常に完了しました。" + [Environment]::NewLine + [Environment]::NewLine +
-        ("バージョン: {0}" -f $Version)
+        ("バージョン: {0}" -f $displayVersion)
     try {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show(
@@ -246,7 +252,7 @@ function Show-UpdateCompletionNotification {
             "PCRoomManager 更新完了",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-        Write-Log ("更新完了ダイアログを表示しました: {0}" -f $Version)
+        Write-Log ("更新完了ダイアログを表示しました: {0}" -f $displayVersion)
     } catch {
         Write-Log ("更新完了ダイアログ表示に失敗: {0}" -f $_.Exception.ToString()) -Level ERROR
     }
@@ -2968,9 +2974,10 @@ try {
                 $Script:UpdateCheckWorker = $null
             }
             if ($Script:AppClosing) { return }
+            $isBetaChannel = ([string]$Script:CONST.UPDATE_CHANNEL -eq "beta")
             $confirmUpdate = {
                 param($release)
-                $currentLabel = Format-UpdateVersionLabel -Version ([string]$release.Current) -IsBeta ($Script:CONST.UPDATE_CHANNEL -eq "beta")
+                $currentLabel = Format-UpdateVersionLabel -Version ([string]$release.Current) -IsBeta $isBetaChannel
                 $latestLabel = Format-UpdateVersionLabel -Version ([string]$release.Version) -IsBeta ([bool]$release.Prerelease)
                 $message = "新しいバージョンが公開されています。" + [Environment]::NewLine +
                     [Environment]::NewLine + "現在: $currentLabel" +
@@ -3579,7 +3586,7 @@ $form.Add_Resize({
 
 $form.Add_Shown({
     Update-RightButtonLayout
-    Show-UpdateCompletionNotification -Version $Script:UpdateCompletedVersion
+    Show-UpdateCompletionNotification -Version $Script:UpdateCompletedVersion -Channel $Script:UpdateCompletedChannel
     if ($Script:SeatButtons.Count -eq 0) {
         $Script:PingHasCompleted = $true
         Set-ConnectionStatus
