@@ -255,6 +255,11 @@ Start-Sleep -Seconds 120
     if (Test-Path -LiteralPath $bootstrapStagingRoot -PathType Container) {
         $stagingBefore = @(Get-ChildItem -LiteralPath $bootstrapStagingRoot -Directory -ErrorAction Stop | ForEach-Object { $_.FullName })
     }
+    $legacyStagingRoot = Join-Path (Join-Path $localAppData "PCRoomManager") "UpdateStaging"
+    $legacyStagingBefore = @()
+    if (Test-Path -LiteralPath $legacyStagingRoot -PathType Container) {
+        $legacyStagingBefore = @(Get-ChildItem -LiteralPath $legacyStagingRoot -Directory -ErrorAction Stop | ForEach-Object { $_.FullName })
+    }
 
     $bootstrapStdout = Join-Path $testRoot "legacy-updater.stdout.txt"
     $bootstrapStderr = Join-Path $testRoot "legacy-updater.stderr.txt"
@@ -354,6 +359,14 @@ Start-Sleep -Seconds 120
     $stagingCleaned = ($newStaging.Count -eq 0)
     Write-TestResult -Name "bootstrap-staging-cleanup" -Success $stagingCleaned -Detail ("今回生成したBootstrap staging残存数=" + $newStaging.Count)
 
+    $legacyStagingAfter = @()
+    if (Test-Path -LiteralPath $legacyStagingRoot -PathType Container) {
+        $legacyStagingAfter = @(Get-ChildItem -LiteralPath $legacyStagingRoot -Directory -ErrorAction Stop | ForEach-Object { $_.FullName })
+    }
+    $newLegacyStaging = @($legacyStagingAfter | Where-Object { $_ -notin $legacyStagingBefore })
+    $legacyStagingCleaned = ($newLegacyStaging.Count -eq 0)
+    Write-TestResult -Name "legacy-updater-staging-cleanup" -Success $legacyStagingCleaned -Detail ("今回生成した旧Updater staging残存数=" + $newLegacyStaging.Count)
+
     Write-TestResult -Name "updater-process-exited" -Success $updaterExited -Detail "更新完了後の新Updaterプロセス終了"
 
 } catch {
@@ -371,6 +384,16 @@ Start-Sleep -Seconds 120
     if ($bootstrapProcess -and -not $bootstrapProcess.HasExited) { Stop-TestProcess -ProcessId $bootstrapProcess.Id -ExpectedCommandLine $legacyUpdaterPath }
     if ($legacyParentProcessId -gt 0) { Stop-TestProcess -ProcessId $legacyParentProcessId -ExpectedCommandLine $legacyParentPath }
     if ($bootstrapRuntimeProcessId -gt 0) { Stop-TestProcess -ProcessId $bootstrapRuntimeProcessId -ExpectedCommandLine $targetBootstrapPath }
+    if ($targetBootstrapPath) {
+        try {
+            $orphanedBootstrapProcesses = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+                $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($targetBootstrapPath)
+            })
+            foreach ($orphanedProcess in $orphanedBootstrapProcesses) {
+                Stop-TestProcess -ProcessId ([int]$orphanedProcess.ProcessId) -ExpectedCommandLine $targetBootstrapPath
+            }
+        } catch { $null = $_ }
+    }
     if ($serverJob) {
         Stop-Job -Job $serverJob -ErrorAction SilentlyContinue
         Remove-Job -Job $serverJob -Force -ErrorAction SilentlyContinue
@@ -381,6 +404,6 @@ Start-Sleep -Seconds 120
     if ($testRsa) { $testRsa.Dispose() }
 }
 
-Write-Output ("===== Bootstrap integration: {0} PASS / {1} FAIL =====" -f $passed,$failed)
+Write-Output ("===== Legacy updater → Bootstrap integration: {0} PASS / {1} FAIL =====" -f $passed,$failed)
 if ($failed -gt 0) { exit 1 }
 exit 0
