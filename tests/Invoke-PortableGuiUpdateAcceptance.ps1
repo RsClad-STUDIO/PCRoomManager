@@ -84,8 +84,20 @@ try {
     $trackedStatus = @(& git -C $repoRoot status --porcelain --untracked-files=no)
     if ($LASTEXITCODE -ne 0 -or $trackedStatus.Count -gt 0) { throw 'Tracked working-tree changes exist; commit or safely preserve them before acceptance.' }
     $allowedUntrackedDirectories = @('バックアップ/','ログ/','利用者データ/','状態/','プログラム/リソース/','更新データ/','説明書/')
-    $untracked = @(& git -C $repoRoot -c core.quotepath=false ls-files --others --exclude-standard --directory)
-    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect untracked files.' }
+    $gitInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $gitInfo.FileName = (Get-Command git.exe -ErrorAction Stop).Source
+    $gitInfo.Arguments = '-C "' + $repoRoot.Replace('"','\\"') + '" -c core.quotepath=false ls-files --others --exclude-standard --directory'
+    $gitInfo.UseShellExecute = $false
+    $gitInfo.RedirectStandardOutput = $true
+    $gitInfo.RedirectStandardError = $true
+    $gitInfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $gitInfo.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    $gitProcess = [System.Diagnostics.Process]::Start($gitInfo)
+    $untrackedOutput = $gitProcess.StandardOutput.ReadToEnd()
+    $gitError = $gitProcess.StandardError.ReadToEnd()
+    $gitProcess.WaitForExit()
+    if ($gitProcess.ExitCode -ne 0) { throw ('Could not inspect untracked files: ' + $gitError) }
+    $untracked = @($untrackedOutput -split '\r?\n' | Where-Object { $_.Length -gt 0 })
     $unexpectedUntracked = @($untracked | Where-Object { $_ -notin $allowedUntrackedDirectories })
     if ($unexpectedUntracked.Count -gt 0) {
         throw ('Unexpected untracked files exist: ' + ($unexpectedUntracked -join ', '))
