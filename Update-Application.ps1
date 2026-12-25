@@ -606,6 +606,246 @@ try {
         $candidateName.StartsWith("PCRoomManager-Update-",[StringComparison]::OrdinalIgnoreCase)) {
         $archiveTempRoot = $candidateTempRoot
     }
+    # BootstrapがLocalAppDataに作成したGUID専用領域も、検証・更新完了後にUpdater自身が削除する。
+    $localRoot = [IO.Path]::GetFullPath([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $bootstrapRoot = Join-Path (Join-Path $localRoot "PCRoomManager") "BootstrapStaging"
+    $normalizedBootstrapRoot = [IO.Path]::GetFullPath($bootstrapRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    if ([string]::Equals($candidateParent,$normalizedBootstrapRoot,[StringComparison]::OrdinalIgnoreCase) -and
+        $candidateName -match '^[0-9a-fA-F]{32}
+    if (-not (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf)) {
+        throw ("更新元アプリケーションが見つかりません: {0}" -f $TargetScriptPath)
+    }
+    if (-not (Test-Path -LiteralPath $ArchivePath -PathType Leaf)) {
+        throw "更新ZIPが見つかりません。"
+    }
+
+    $deadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+        $parent = Get-Process -Id $ParentProcessId -ErrorAction SilentlyContinue
+        if (-not $parent) { break }
+        if ((Get-Date) -ge $deadline) {
+            throw "アプリケーションの終了を90秒以内に確認できませんでした。更新を中止しました。"
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    Write-UpdaterLog -Message "Parent application exited; continuing portable update."
+
+    Assert-NoReparsePointInPath -Path $appRoot
+    Write-UpdaterLog -Message ("Updater started. Version={0}" -f $ExpectedVersion)
+    if (-not (Test-Path -LiteralPath $programDirectory -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $programDirectory -Force -ErrorAction Stop)
+    }
+    Assert-NoReparsePointInPath -Path $programDirectory
+
+    $stagePath = New-SafeUpdateStagingDirectory
+    Write-UpdaterLog -Message ("Secure staging directory selected: {0}" -f $stagePath)
+    $packageStagePath = Join-Path $stagePath "package"
+    $manifest = Test-ExtractPortableReleaseArchive -ArchivePath $ArchivePath -DestinationPath $packageStagePath -ExpectedVersion $ExpectedVersion -PublicKeyXml $publicKeyXml -RunningUpdaterPath $PSCommandPath
+    Assert-NoReparsePointInPath -Path $stagePath
+    Assert-SafeStagingDirectoryAcl -Path $stagePath -ExpectedOwnerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    Assert-SafeStagingDirectoryAcl -Path $packageStagePath -ExpectedOwnerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+
+    $backupDirectory = Join-Path $appRoot "バックアップ"
+    if (-not (Test-Path -LiteralPath $backupDirectory -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $backupDirectory -ErrorAction Stop)
+    }
+    Assert-NoReparsePointInPath -Path $backupDirectory
+    $backupBase = Join-Path $backupDirectory "更新前"
+    if (-not (Test-Path -LiteralPath $backupBase -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $backupBase -ErrorAction Stop)
+    }
+    Assert-NoReparsePointInPath -Path $backupBase
+    $backupName = "{0}_{1}" -f $ExpectedVersion,(Get-Date -Format "yyyyMMdd-HHmmss-fff")
+    $backupPath = Join-Path $backupBase $backupName
+    if (Test-Path -LiteralPath $backupPath) {
+        throw ("更新前バックアップ先が既に存在します。上書きしません: {0}" -f $backupPath)
+    }
+    [void](New-Item -ItemType Directory -Path $backupPath -ErrorAction Stop)
+
+    [long]$requiredBackupBytes = 16MB
+    foreach ($file in @($manifest.files)) {
+        $relative = ([string]$file.path).Replace("/",[IO.Path]::DirectorySeparatorChar)
+        $target = Join-Path $appRoot $relative
+        Assert-NoReparsePointInPath -Path $target
+        if (Test-Path -LiteralPath $target) {
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                throw ("更新対象と同名のフォルダーが存在します: {0}" -f $target)
+            }
+            $requiredBackupBytes += (Get-Item -LiteralPath $target).Length
+        }
+    }
+    if ($TargetScriptPath -ine $installedAppPath -and (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf)) {
+        $requiredBackupBytes += (Get-Item -LiteralPath $TargetScriptPath).Length
+    }
+    $targetDrive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($appRoot))
+    if ($targetDrive.AvailableFreeSpace -lt $requiredBackupBytes) {
+        throw ("更新先の空き容量が不足しています。必要={0} bytes / 空き={1} bytes" -f $requiredBackupBytes,$targetDrive.AvailableFreeSpace)
+    }
+
+    # 更新対象の現行ファイルをすべてバックアップし、ハッシュを照合してから切替を始める。
+    foreach ($file in @($manifest.files)) {
+        $relative = ([string]$file.path).Replace("/",[IO.Path]::DirectorySeparatorChar)
+        $target = Join-Path $appRoot $relative
+        $existed = Test-Path -LiteralPath $target -PathType Leaf
+        $backupFile = Join-Path $backupPath $relative
+        $hash = $null
+        if ($existed) {
+            $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+            Copy-UpdateVerifiedFile -SourcePath $target -DestinationPath $backupFile -ExpectedHash $hash
+        }
+        $backupRecords.Add([PSCustomObject]@{
+            RelativePath = [string]$file.path
+            TargetPath = $target
+            Existed = [bool]$existed
+            BackupPath = $backupFile
+            Sha256 = $hash
+            NewSha256 = [string]$file.sha256
+        })
+    }
+
+    $legacyAppBackup = $null
+    if ($TargetScriptPath -ine $installedAppPath -and (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf)) {
+        $legacyAppBackup = Join-Path $backupPath "旧配置\PCRoomManager.ps1"
+        $legacyHash = (Get-FileHash -LiteralPath $TargetScriptPath -Algorithm SHA256).Hash
+        Copy-UpdateVerifiedFile -SourcePath $TargetScriptPath -DestinationPath $legacyAppBackup -ExpectedHash $legacyHash
+    }
+
+    $backupManifest = [ordered]@{
+        schemaVersion = 1
+        version = $ExpectedVersion
+        createdUtc = [DateTime]::UtcNow.ToString("o")
+        files = @($backupRecords.ToArray())
+        legacyAppBackup = $legacyAppBackup
+    }
+    [IO.File]::WriteAllText((Join-Path $backupPath "backup-manifest.json"),(ConvertTo-Json -InputObject $backupManifest -Depth 8),(New-Object Text.UTF8Encoding($false)))
+    foreach ($record in $backupRecords) {
+        if ($record.Existed) {
+            $verify = (Get-FileHash -LiteralPath $record.BackupPath -Algorithm SHA256).Hash
+            if ($verify -ine [string]$record.Sha256) { throw ("更新前バックアップの検証に失敗しました: {0}" -f $record.RelativePath) }
+        }
+    }
+
+    Write-UpdateTransactionState -Status "BackupReady" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $null
+    Write-UpdaterLog -Message ("Verified update snapshot created: {0}" -f $backupPath)
+    Write-UpdateTransactionState -Status "Applying" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $null
+
+    foreach ($file in @($manifest.files)) {
+        $relative = ([string]$file.path).Replace("/",[IO.Path]::DirectorySeparatorChar)
+        $staged = Join-Path $packageStagePath $relative
+        $target = Join-Path $appRoot $relative
+        $parentDirectory = Split-Path -Parent $target
+        if (-not (Test-Path -LiteralPath $parentDirectory -PathType Container)) {
+            [void](New-Item -ItemType Directory -Path $parentDirectory -Force -ErrorAction Stop)
+        }
+        Assert-NoReparsePointInPath -Path $parentDirectory
+
+        $temp = $target + ".update-" + [guid]::NewGuid().ToString("N")
+        [IO.File]::Copy($staged,$temp,$false)
+        $stagedHash = (Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash
+        if ($stagedHash -ine [string]$file.sha256) {
+            [IO.File]::Delete($temp)
+            throw ("切替直前のSHA-256検証に失敗しました: {0}" -f $relative)
+        }
+
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            $swap = $target + ".replace-" + [guid]::NewGuid().ToString("N")
+            try {
+                [IO.File]::Replace($temp,$target,$swap,$true)
+                try { [IO.File]::Delete($swap) } catch { Write-UpdaterLog -Level WARN -Message ("旧ファイルの一時退避を削除できませんでした: " + $swap) }
+            } catch {
+                if (Test-Path -LiteralPath $swap -PathType Leaf) {
+                    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                        [IO.File]::Move($swap,$target)
+                    }
+                    if (Test-Path -LiteralPath $temp -PathType Leaf) { [IO.File]::Delete($temp) }
+                    throw
+                }
+                if (Test-Path -LiteralPath $target -PathType Leaf) {
+                    [IO.File]::Move($target,$swap)
+                    try {
+                        [IO.File]::Move($temp,$target)
+                        try { [IO.File]::Delete($swap) } catch { Write-UpdaterLog -Level WARN -Message ("更新後の一時退避を削除できませんでした: " + $swap) }
+                    } catch {
+                        if ((Test-Path -LiteralPath $swap -PathType Leaf) -and -not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                            [IO.File]::Move($swap,$target)
+                        }
+                        if (Test-Path -LiteralPath $temp -PathType Leaf) { [IO.File]::Delete($temp) }
+                        throw
+                    }
+                } else {
+                    throw
+                }
+            }
+        } else {
+            [IO.File]::Move($temp,$target)
+        }
+
+        $appliedRecords.Add(($backupRecords | Where-Object { $_.TargetPath -ieq $target } | Select-Object -First 1))
+        Write-UpdaterLog -Message ("Updated managed file: {0}" -f $relative)
+    }
+
+    $powerShellExecutableName = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
+    $powerShellExe = Join-Path $PSHOME $powerShellExecutableName
+    $arguments = '-NoProfile -STA -File "{0}" -UpdateCompletedVersion "{1}" -UpdateCompletedChannel "{2}"' -f $installedAppPath,$ExpectedVersion,[string]$manifest.channel
+    $newProcess = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -PassThru -ErrorAction Stop
+    Start-Sleep -Seconds 3
+    $newProcess.Refresh()
+    if ($newProcess.HasExited) {
+        throw "更新後のアプリケーションが起動直後に終了しました。旧版へ戻します。"
+    }
+
+    Write-UpdateTransactionState -Status "Committed" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $null
+    Write-UpdaterLog -Message ("Portable update completed. NewProcessId={0}" -f $newProcess.Id)
+    Show-UpdateSuccess -Version $ExpectedVersion -NonInteractive:$NonInteractive
+    Write-Output ("PCRoomManager {0} updated successfully." -f $ExpectedVersion)
+} catch {
+    $failure = $_.Exception.Message
+    Write-UpdaterLog -Level ERROR -Message ("Update failed: {0}" -f $failure)
+    if ($appliedRecords.Count -gt 0) {
+        try {
+            if ($newProcess) {
+                $newProcess.Refresh()
+                if (-not $newProcess.HasExited) {
+                    Stop-Process -Id $newProcess.Id -Force -ErrorAction Stop
+                    try { Wait-Process -Id $newProcess.Id -Timeout 5 -ErrorAction SilentlyContinue } catch { $null = $_ }
+                }
+            }
+            Restore-UpdateSnapshot -Records @($appliedRecords.ToArray())
+            Write-UpdateTransactionState -Status "RolledBack" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $failure
+            Write-UpdaterLog -Level WARN -Message "Update snapshot restored."
+            if (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf) {
+                $powerShellExecutableName = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
+                $powerShellExe = Join-Path $PSHOME $powerShellExecutableName
+                $arguments = '-NoProfile -STA -File "{0}"' -f $TargetScriptPath
+                Start-Process -FilePath $powerShellExe -ArgumentList $arguments -ErrorAction Stop
+                $failure += [Environment]::NewLine + "旧アプリケーションを再起動しました。"
+            }
+        } catch {
+            $failure += [Environment]::NewLine + "ロールバックに失敗しました: $($_.Exception.Message)"
+            try {
+                Write-UpdateTransactionState -Status "RecoveryRequired" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $failure
+            } catch { $null = $_ }
+            Write-UpdaterLog -Level ERROR -Message ("Rollback failed; recovery is required: {0}" -f $_.Exception.Message)
+        }
+    } else {
+        if ($backupPath) {
+            try { Write-UpdateTransactionState -Status "FailedBeforeApply" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $failure } catch { $null = $_ }
+        }
+        Write-UpdaterLog -Level WARN -Message "Update stopped before any managed file was replaced."
+    }
+    Show-UpdateFailure -Message ("更新を完了できませんでした。" + [Environment]::NewLine + [Environment]::NewLine + $failure) -NonInteractive:$NonInteractive
+} finally {
+    if ($stagePath -and (Test-Path -LiteralPath $stagePath -PathType Container)) {
+        Remove-Item -LiteralPath $stagePath -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($archiveTempRoot -and (Test-Path -LiteralPath $archiveTempRoot -PathType Container)) {
+        Remove-Item -LiteralPath $archiveTempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+) {
+        Assert-NoReparsePointInPath -Path $candidateTempRoot
+        $archiveTempRoot = $candidateTempRoot
+    }
 
     if (-not (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf)) {
         throw ("更新元アプリケーションが見つかりません: {0}" -f $TargetScriptPath)
