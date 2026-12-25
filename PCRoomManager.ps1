@@ -147,6 +147,9 @@ $Script:UndoStack        = New-Object 'System.Collections.Generic.Stack[object]'
 $Script:RightClickedBtn  = $null
 $Script:SeatButtons     = @()  # 起動時は空配列。Form.Shownより前に初期化する。
 $Script:SelfTeacherPCs  = @()  # 自PC保護対象。Import-Configより前に初期化する。
+$Script:SelectedSeats = New-Object 'System.Collections.Generic.List[System.Windows.Forms.Button]'
+$Script:UnknownActionTargets = New-Object 'System.Collections.Generic.List[object]'
+$Script:AppClosingState = [PSCustomObject]@{ Allowed = $false }
 
 # ウィンドウサイズ(config.json から上書きされる。デフォルトは定数値)
 $Script:WindowWidth    = $Script:CONST.WINDOW_WIDTH
