@@ -370,7 +370,12 @@ try {
     Invoke-UpdaterScenario -Name "app-hash-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "app-hash-should-not-run.pid") -StayAlive $true) -ManifestValid $true -TamperFile App -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "app-hash-should-not-run.pid")
     Invoke-UpdaterScenario -Name "updater-hash-mismatch" -NewAppText (Get-DummyAppScriptText -MarkerPath (Join-Path $testRoot "updater-hash-should-not-run.pid") -StayAlive $true) -ManifestValid $true -TamperFile Updater -ExpectNewApp $false -NewMarkerPath (Join-Path $testRoot "updater-hash-should-not-run.pid")
 } catch {
-    Write-TestResult -Name "harness" -Success $false -Detail $_.Exception.Message
+    $harnessError = $_
+    Write-TestResult -Name "harness" -Success $false -Detail $harnessError.Exception.Message
+    Write-Host ("[HARNESS-DIAGNOSTIC] " + ($harnessError | Format-List * -Force | Out-String -Width 300).Trim())
+    if ($harnessError.ScriptStackTrace) {
+        Write-Host ("[HARNESS-STACK] " + $harnessError.ScriptStackTrace)
+    }
 } finally {
     foreach ($processId in (@($script:StartedAppIds.ToArray()) + @($script:ParentIds.ToArray()) + @($script:UpdaterIds.ToArray()))) {
         try {
