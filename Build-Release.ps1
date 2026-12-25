@@ -25,6 +25,9 @@ $legacyZipName = "PCRoomManager-v$Version.zip"
 $portableZipName = "PCRoomManager-v$Version-portable.zip"
 $legacyZipPath = Join-Path $distPath $legacyZipName
 $portableZipPath = Join-Path $distPath $portableZipName
+$stagedLegacyZipPath = Join-Path $tempRoot $legacyZipName
+$stagedPortableZipPath = Join-Path $tempRoot $portableZipName
+$publishedPaths = New-Object 'System.Collections.Generic.List[string]'
 
 foreach ($source in @($appSource,$updaterSource,$moduleSource,$BootstrapSourcePath,$LegacyUpdaterSourcePath)) {
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
@@ -167,7 +170,7 @@ try {
         appSha256 = (Get-FileHash -LiteralPath $legacyAppPath -Algorithm SHA256).Hash.ToLowerInvariant()
         updaterSha256 = (Get-FileHash -LiteralPath $legacyUpdaterPath -Algorithm SHA256).Hash.ToLowerInvariant()
     }
-    Write-SignedArchive -StagePath $legacyStage -ZipPath $legacyZipPath -ChecksumPath ($legacyZipPath + ".sha256") -Manifest $legacyManifest
+    Write-SignedArchive -StagePath $legacyStage -ZipPath $stagedLegacyZipPath -ChecksumPath ($stagedLegacyZipPath + ".sha256") -Manifest $legacyManifest
     $legacyEntries = @(Get-ChildItem -LiteralPath $legacyStage -File | ForEach-Object { $_.Name } | Sort-Object)
     $legacyExpected = @("PCRoomManager.ps1","Update-Application.ps1","release-manifest.json","release-manifest.sig")
     if ((@($legacyEntries) -join "|") -cne (@($legacyExpected | Sort-Object) -join "|")) {
@@ -210,7 +213,22 @@ try {
         files = $manifestFiles
         createdUtc = [DateTime]::UtcNow.ToString("o")
     }
-    Write-SignedArchive -StagePath $portableStage -ZipPath $portableZipPath -ChecksumPath ($portableZipPath + ".sha256") -Manifest $portableManifest
+    Write-SignedArchive -StagePath $portableStage -ZipPath $stagedPortableZipPath -ChecksumPath ($stagedPortableZipPath + ".sha256") -Manifest $portableManifest
+
+    # 両Artifactの生成が成功してからdistへ配置する。途中失敗時は今回作成した出力だけを戻す。
+    $publishPairs = @(
+        @{ Source = $stagedLegacyZipPath; Target = $legacyZipPath },
+        @{ Source = ($stagedLegacyZipPath + ".sha256"); Target = ($legacyZipPath + ".sha256") },
+        @{ Source = $stagedPortableZipPath; Target = $portableZipPath },
+        @{ Source = ($stagedPortableZipPath + ".sha256"); Target = ($portableZipPath + ".sha256") }
+    )
+    foreach ($pair in $publishPairs) {
+        if (Test-Path -LiteralPath $pair.Target) {
+            throw ("出力先が生成中に作成されました。既存ファイルを保護するため停止します: {0}" -f $pair.Target)
+        }
+        [IO.File]::Move([string]$pair.Source,[string]$pair.Target)
+        $publishedPaths.Add([string]$pair.Target)
+    }
 
     Write-Output "Release artifacts created:"
     Write-Output $legacyZipPath
@@ -218,6 +236,13 @@ try {
     Write-Output $portableZipPath
     Write-Output ($portableZipPath + ".sha256")
     Write-Output "GitHub Release tag: v$Version"
+} catch {
+    foreach ($publishedPath in $publishedPaths) {
+        if (Test-Path -LiteralPath $publishedPath -PathType Leaf) {
+            Remove-Item -LiteralPath $publishedPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+    throw
 } finally {
     if ($rsa) { $rsa.Dispose() }
     if (Test-Path -LiteralPath $tempRoot -PathType Container) {
