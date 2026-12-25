@@ -151,9 +151,8 @@ Start-Sleep -Seconds 120
     $preservedLogHash = (Get-FileHash -LiteralPath $preservedLogPath -Algorithm SHA256).Hash
 
     # Loopback限定の簡易HTTPサーバー。外部ネットワークへの通信は行わない。
-    $serverJob = Start-Job -ArgumentList $port,$zipPath,$expectedAssetPath -ScriptBlock {
-        param($ListenPort,$ArchivePath,$AssetPath)
-        $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,[int]$ListenPort)
+    $serverJob = Start-Job -ScriptBlock {
+        $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,[int]$using:port)
         $listener.Start()
         try {
             $served = $false
@@ -172,8 +171,8 @@ Start-Sleep -Seconds 120
                     if ($requestPath -eq "/health") {
                         [byte[]]$body = [Text.Encoding]::ASCII.GetBytes("ready")
                         $status = "200 OK"
-                    } elseif ($requestPath -ceq $AssetPath) {
-                        [byte[]]$body = [IO.File]::ReadAllBytes($ArchivePath)
+                    } elseif ($requestPath -ceq $using:expectedAssetPath) {
+                        [byte[]]$body = [IO.File]::ReadAllBytes($using:zipPath)
                         $status = "200 OK"
                         $served = $true
                     } else {
