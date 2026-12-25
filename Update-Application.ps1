@@ -844,6 +844,7 @@ try {
 }
 ) {
         Assert-NoReparsePointInPath -Path $candidateTempRoot
+        Assert-SafeStagingDirectoryAcl -Path $candidateTempRoot -ExpectedOwnerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
         $archiveTempRoot = $candidateTempRoot
     }
 
