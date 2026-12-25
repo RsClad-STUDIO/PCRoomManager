@@ -340,6 +340,9 @@ try {
     $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4} -NonInteractive' -f $updaterPath,$targetScriptPath,$zipPath,$bootstrapVersion,$PID
     $process = Start-Process -FilePath $powerShellExe -ArgumentList $argumentLine -WindowStyle Hidden -PassThru -ErrorAction Stop
     if (-not $process -or $process.Id -le 0) { throw "新Updaterを起動できませんでした。" }
+    Start-Sleep -Milliseconds 500
+    $process.Refresh()
+    if ($process.HasExited) { throw "新Updaterが起動直後に終了しました。" }
     $handoffStarted = $true
     Write-Output ("BOOTSTRAP_HANDOFF: Version={0}; UpdaterPID={1}" -f $bootstrapVersion,$process.Id)
 } catch {
