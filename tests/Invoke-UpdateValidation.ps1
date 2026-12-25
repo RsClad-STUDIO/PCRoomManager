@@ -51,7 +51,9 @@ $testPaths = @(
     (Join-Path $PSScriptRoot "Test-BootstrapSecurity.ps1"),
     (Join-Path $PSScriptRoot "Test-LegacyUpdaterBootstrapE2E.ps1"),
     (Join-Path $PSScriptRoot "Test-DeployedPortableRuntimeE2E.ps1"),
-    (Join-Path $PSScriptRoot "Test-BootstrapIntegration.ps1")
+    (Join-Path $PSScriptRoot "Test-BootstrapIntegration.ps1"),
+    (Join-Path $PSScriptRoot "Test-BootstrapRollbackE2E.ps1"),
+    (Join-Path $PSScriptRoot "Test-BootstrapRollbackE2E.ps1")
 )
 $scriptPaths = @(
     (Join-Path $repoRoot "PCRoomManager.ps1"),
