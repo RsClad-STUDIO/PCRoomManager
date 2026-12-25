@@ -205,7 +205,7 @@ Updaterはアプリ終了後に同一ボリューム上の一時ファイルで�
 
 ### リリースパッケージの作成
 
-旧v0.0.9向けManifest v1互換ZIPと、新ポータブル向けManifest v2 ZIPを同時に生成します。Bootstrapソースには、アプリ/Updaterと同じRSA公開鍵、および `__PCR_VERSION__`、`__PCR_CHANNEL__`、`__PCR_PORTABLE_ASSET__` の置換トークンをそれぞれ1回ずつ含めてください。Bootstrap未実装の状態ではリリースを生成できません。
+旧v0.0.9向けManifest v1互換ZIPと、新ポータブル向けManifest v2 ZIPを同時に生成します。Bootstrapソースには、アプリ/Updaterと同じRSA公開鍵、および `__PCR_VERSION__`、`__PCR_CHANNEL__`、`__PCR_PORTABLE_ASSET__` の置換トークンをそれぞれ1回ずつ含めてください。Bootstrapは `Bootstrap-Update.ps1` として実装済みです。旧Updaterから起動され、同一Releaseのportable ZIPを署名・内容検証して新Updaterへ引き継ぎます。
 
 
 
