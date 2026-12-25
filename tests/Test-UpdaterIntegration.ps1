@@ -9,6 +9,17 @@ $moduleSource = Join-Path $repoRoot "プログラム\モジュール\PortableLay
 if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf) -or -not (Test-Path -LiteralPath $moduleSource -PathType Leaf)) {
     throw "Updaterまたはポータブルモジュールが見つかりません。"
 }
+$appSource = Join-Path $repoRoot "PCRoomManager.ps1"
+$tokens = $null
+$parseErrors = $null
+$appAst = [System.Management.Automation.Language.Parser]::ParseFile($appSource,[ref]$tokens,[ref]$parseErrors)
+if ($parseErrors.Count -gt 0) { throw "アプリ本体のParser検証に失敗しました: $($parseErrors[0].Message)" }
+$handoffNodes = @($appAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Invoke-UpdateHandoff"
+},$true))
+if ($handoffNodes.Count -ne 1) { throw "Invoke-UpdateHandoffを一意に取得できません: $($handoffNodes.Count)" }
+. ([scriptblock]::Create($handoffNodes[0].Extent.Text))
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Updater-Test-" + [guid]::NewGuid().ToString("N"))
 $script:StartedAppIds = New-Object System.Collections.ArrayList
