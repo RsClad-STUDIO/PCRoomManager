@@ -38,13 +38,18 @@ function Restore-LegacyApplicationAfterBootstrapFailure {
         throw "Bootstrap実行ファイルが更新後に変更されているため、旧アプリへ戻しません。"
     }
     $tempPath = $TargetPath + ".restore-" + [guid]::NewGuid().ToString("N")
+    $replaceBackupPath = $TargetPath + ".bootstrap-" + [guid]::NewGuid().ToString("N") + ".bak"
     try {
         [IO.File]::Copy($backupPath,$tempPath,$false)
-        [IO.File]::Replace($tempPath,$TargetPath,$null,$true)
+        # File.Replaceには有効な退避先パスを渡し、置換前のBootstrapを一時退避する。
+        [IO.File]::Replace($tempPath,$TargetPath,$replaceBackupPath,$true)
         return $true
     } finally {
         if (Test-Path -LiteralPath $tempPath -PathType Leaf) {
             [IO.File]::Delete($tempPath)
+        }
+        if (Test-Path -LiteralPath $replaceBackupPath -PathType Leaf) {
+            try { [IO.File]::Delete($replaceBackupPath) } catch { $null = $_ }
         }
     }
 }
