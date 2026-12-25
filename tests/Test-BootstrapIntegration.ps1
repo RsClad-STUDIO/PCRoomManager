@@ -46,7 +46,7 @@ function Wait-ForFile {
 }
 
 function Stop-TestProcess {
-    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSUseShouldProcessForStateChangingFunctions","","Justification="隔離テストが起動したプロセスだけを終了します。")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='隔離テストが起動したプロセスだけを終了します。')]
     param([int]$ProcessId,[string]$ExpectedCommandLine)
     if ($ProcessId -gt 0 -and $ProcessId -ne $PID) {
         try {
