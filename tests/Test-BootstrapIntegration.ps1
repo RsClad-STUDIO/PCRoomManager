@@ -1,0 +1,296 @@
+﻿#requires -Version 5.1
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$bootstrapSource = Join-Path $repoRoot "Bootstrap-Update.ps1"
+$updaterSource = Join-Path $repoRoot "Update-Application.ps1"
+$moduleSource = Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"
+$testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Bootstrap-E2E-" + [guid]::NewGuid().ToString("N"))
+$version = "9.8.7"
+$channel = "beta"
+$passed = 0
+$failed = 0
+$serverJob = $null
+$bootstrapProcess = $null
+$updaterProcessId = 0
+$appProcessId = 0
+$testRsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider(2048)
+
+function Write-TestResult {
+    param([string]$Name,[bool]$Success,[string]$Detail)
+    if ($Success) { $script:passed++; Write-Output ("[PASS] {0}: {1}" -f $Name,$Detail) }
+    else { $script:failed++; Write-Output ("[FAIL] {0}: {1}" -f $Name,$Detail) }
+}
+
+function ConvertTo-QuotedArgument {
+    param([Parameter(Mandatory=$true)][string]$Value)
+    return '"' + $Value.Replace('"','\"') + '"'
+}
+
+function Get-FreeTcpPort {
+    $probe = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,0)
+    try { $probe.Start(); return ([Net.IPEndPoint]$probe.LocalEndpoint).Port }
+    finally { $probe.Stop() }
+}
+
+function Wait-ForFile {
+    param([string]$Path,[int]$TimeoutSeconds = 45)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $Path -PathType Leaf) { return $true }
+        Start-Sleep -Milliseconds 200
+    }
+    return (Test-Path -LiteralPath $Path -PathType Leaf)
+}
+
+function Stop-TestProcess {
+    param([int]$ProcessId)
+    if ($ProcessId -gt 0 -and $ProcessId -ne $PID) {
+        try { Stop-Process -Id $ProcessId -Force -ErrorAction Stop }
+        catch { $null = $_ }
+    }
+}
+
+try {
+    foreach ($required in @($bootstrapSource,$updaterSource,$moduleSource)) {
+        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw ("必要なソースファイルがありません: " + $required) }
+    }
+    $powerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    if (-not (Test-Path -LiteralPath $powerShellExe -PathType Leaf)) { throw "Windows PowerShell 5.1が見つかりません。" }
+    [void](New-Item -ItemType Directory -Path $testRoot -ErrorAction Stop)
+
+    $packageRoot = Join-Path $testRoot "package"
+    $programDirectory = Join-Path $packageRoot "プログラム"
+    $moduleDirectory = Join-Path $programDirectory "モジュール"
+    [void](New-Item -ItemType Directory -Path $moduleDirectory -Force)
+
+    $port = Get-FreeTcpPort
+    $assetName = "PCRoomManager-v$version-portable.zip"
+    $expectedAssetPath = "/RsClad-STUDIO/PCRoomManager/releases/download/v$version/$assetName"
+    $zipPath = Join-Path $testRoot $assetName
+
+    # 製品GUIの代わりに起動引数を記録して待機するテストアプリを使う。
+    $appMarker = Join-Path $testRoot "new-app-started.json"
+    $markerLiteral = "'" + $appMarker.Replace("'","''") + "'"
+    $dummyApp = @'
+param([string]$UpdateCompletedVersion,[string]$UpdateCompletedChannel)
+$record = [ordered]@{ version=$UpdateCompletedVersion; channel=$UpdateCompletedChannel; processId=$PID }
+[IO.File]::WriteAllText(__MARKER_PATH__,(ConvertTo-Json -InputObject $record -Depth 3),(New-Object Text.UTF8Encoding($false)))
+Start-Sleep -Seconds 120
+'@
+    $dummyApp = $dummyApp.Replace("__MARKER_PATH__",$markerLiteral)
+    $dummyAppPath = Join-Path $programDirectory "PCRoomManager.ps1"
+    [IO.File]::WriteAllText($dummyAppPath,$dummyApp,(New-Object Text.UTF8Encoding($true)))
+
+    $launcherPath = Join-Path $packageRoot "PCRoomManager.vbs"
+    [IO.File]::WriteAllText($launcherPath,'Option Explicit' + [Environment]::NewLine + 'WScript.Quit 0',(New-Object Text.UnicodeEncoding($false,$true)))
+
+    $testPublicKeyXml = $testRsa.ToXmlString($false)
+    $updaterText = [IO.File]::ReadAllText($updaterSource,[Text.Encoding]::UTF8)
+    $productionKeyMatch = [regex]::Match($updaterText,'(?m)^\$publicKeyXml\s*=\s*"(?<Key><RSAKeyValue>.*?</RSAKeyValue>)"')
+    if (-not $productionKeyMatch.Success) { throw "Updaterの公開鍵定義を取得できません。" }
+    $updaterText = $updaterText.Replace($productionKeyMatch.Groups["Key"].Value,$testPublicKeyXml)
+    $packageUpdaterPath = Join-Path $programDirectory "Update-Application.ps1"
+    [IO.File]::WriteAllText($packageUpdaterPath,$updaterText,(New-Object Text.UTF8Encoding($true)))
+    Copy-Item -LiteralPath $moduleSource -Destination (Join-Path $moduleDirectory "PortableLayout.psm1")
+
+    $releaseFiles = @(
+        @{ path="PCRoomManager.vbs"; fullPath=$launcherPath },
+        @{ path="プログラム/PCRoomManager.ps1"; fullPath=$dummyAppPath },
+        @{ path="プログラム/Update-Application.ps1"; fullPath=$packageUpdaterPath },
+        @{ path="プログラム/モジュール/PortableLayout.psm1"; fullPath=(Join-Path $moduleDirectory "PortableLayout.psm1") }
+    )
+    $manifestFiles = @(
+        foreach ($file in $releaseFiles) {
+            [ordered]@{
+                path = $file.path
+                size = [long](Get-Item -LiteralPath $file.fullPath).Length
+                sha256 = (Get-FileHash -LiteralPath $file.fullPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+    )
+    $manifest = [ordered]@{ schemaVersion=2; artifactId="portable-app"; version=$version; channel=$channel; files=$manifestFiles; createdUtc=[DateTime]::UtcNow.ToString("o") }
+    $manifestPath = Join-Path $packageRoot "release-manifest.json"
+    $manifestBytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $manifest -Depth 8))
+    [IO.File]::WriteAllBytes($manifestPath,$manifestBytes)
+    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+    try { $signature = $testRsa.SignData($manifestBytes,$sha256) } finally { $sha256.Dispose() }
+    [IO.File]::WriteAllText((Join-Path $packageRoot "release-manifest.sig"),[Convert]::ToBase64String($signature),(New-Object Text.UTF8Encoding($false)))
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    [IO.Compression.ZipFile]::CreateFromDirectory($packageRoot,$zipPath,[IO.Compression.CompressionLevel]::Optimal,$false)
+
+    # Bootstrapのテスト用コピーだけLoopback HTTPへ接続させる。署名と全ハッシュ検証は実コードのまま。
+    $bootstrapText = [IO.File]::ReadAllText($bootstrapSource,[Text.Encoding]::UTF8)
+    $bootstrapKeyMatch = [regex]::Match($bootstrapText,'(?m)^\$publicKeyXml\s*=\s*"(?<Key><RSAKeyValue>.*?</RSAKeyValue>)"')
+    if (-not $bootstrapKeyMatch.Success) { throw "Bootstrapの公開鍵定義を取得できません。" }
+    $bootstrapText = $bootstrapText.Replace($bootstrapKeyMatch.Groups["Key"].Value,$testPublicKeyXml)
+    $bootstrapText = $bootstrapText.Replace('__PCR_VERSION__',$version).Replace('__PCR_CHANNEL__',$channel).Replace('__PCR_PORTABLE_ASSET__',$assetName)
+    $secureUriGuard = 'if ($uri.UserInfo -or $uri.Fragment -or $uri.Scheme -cne "https" -or $uri.Port -ne 443) {'
+    $loopbackGuard = 'if ($uri.Host -ceq "127.0.0.1" -and $uri.Scheme -ceq "http" -and $uri.Port -eq ' + [string]$port + ' -and -not $uri.UserInfo -and -not $uri.Fragment -and -not $uri.Query -and $uri.AbsolutePath -ceq $ExpectedPath) { return $uri }' + [Environment]::NewLine + '    ' + $secureUriGuard
+    if (-not $bootstrapText.Contains($secureUriGuard)) { throw "BootstrapのURL検証箇所を特定できません。" }
+    $bootstrapText = $bootstrapText.Replace($secureUriGuard,$loopbackGuard)
+    $productionUrl = 'https://github.com/RsClad-STUDIO/PCRoomManager/releases/download/v$bootstrapVersion/$portableAsset'
+    $testUrl = 'http://127.0.0.1:' + [string]$port + '$expectedPath'
+    if (-not $bootstrapText.Contains($productionUrl)) { throw "Bootstrapの固定Release URLを特定できません。" }
+    $bootstrapText = $bootstrapText.Replace($productionUrl,$testUrl)
+
+    # 旧版からBootstrapへ置換済みの配置を、専用Runtimeだけで再現する。
+    $targetRoot = Join-Path $testRoot "legacy-runtime"
+    [void](New-Item -ItemType Directory -Path $targetRoot -Force)
+    $targetBootstrapPath = Join-Path $targetRoot "PCRoomManager.ps1"
+    [IO.File]::WriteAllText($targetBootstrapPath,$bootstrapText,(New-Object Text.UTF8Encoding($true)))
+    $legacyBackupPath = $targetBootstrapPath + ".previous"
+    [IO.File]::WriteAllText($legacyBackupPath,'# synthetic v0.0.9 application backup',(New-Object Text.UTF8Encoding($true)))
+    $preservedDataPath = Join-Path $targetRoot "利用者データ\keep.txt"
+    $preservedLogPath = Join-Path $targetRoot "ログ\keep.log"
+    [void](New-Item -ItemType Directory -Path (Split-Path -Parent $preservedDataPath) -Force)
+    [void](New-Item -ItemType Directory -Path (Split-Path -Parent $preservedLogPath) -Force)
+    [IO.File]::WriteAllText($preservedDataPath,"preserve-user-data")
+    [IO.File]::WriteAllText($preservedLogPath,"preserve-application-log")
+    $preservedDataHash = (Get-FileHash -LiteralPath $preservedDataPath -Algorithm SHA256).Hash
+    $preservedLogHash = (Get-FileHash -LiteralPath $preservedLogPath -Algorithm SHA256).Hash
+
+    # Loopback限定の簡易HTTPサーバー。外部ネットワークへの通信は行わない。
+    $serverJob = Start-Job -ArgumentList $port,$zipPath,$expectedAssetPath -ScriptBlock {
+        param($ListenPort,$ArchivePath,$AssetPath)
+        $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,[int]$ListenPort)
+        $listener.Start()
+        try {
+            $served = $false
+            while (-not $served) {
+                $client = $listener.AcceptTcpClient()
+                try {
+                    $stream = $client.GetStream()
+                    $reader = New-Object IO.StreamReader($stream,[Text.Encoding]::ASCII,$false,1024,$true)
+                    $requestLine = $reader.ReadLine()
+                    while ($null -ne ($headerLine = $reader.ReadLine()) -and $headerLine.Length -gt 0) { }
+                    $requestPath = ""
+                    if ($requestLine) {
+                        $parts = $requestLine.Split(' ')
+                        if ($parts.Length -ge 2) { $requestPath = $parts[1] }
+                    }
+                    if ($requestPath -eq "/health") {
+                        [byte[]]$body = [Text.Encoding]::ASCII.GetBytes("ready")
+                        $status = "200 OK"
+                    } elseif ($requestPath -ceq $AssetPath) {
+                        [byte[]]$body = [IO.File]::ReadAllBytes($ArchivePath)
+                        $status = "200 OK"
+                        $served = $true
+                    } else {
+                        [byte[]]$body = [Text.Encoding]::ASCII.GetBytes("not found")
+                        $status = "404 Not Found"
+                    }
+                    $headerText = "HTTP/1.1 " + $status + [Environment]::NewLine +
+                        "Content-Type: application/octet-stream" + [Environment]::NewLine +
+                        "Content-Length: " + [string]$body.Length + [Environment]::NewLine +
+                        "Connection: close" + [Environment]::NewLine + [Environment]::NewLine
+                    $header = [Text.Encoding]::ASCII.GetBytes($headerText)
+                    $stream.Write($header,0,$header.Length)
+                    if ($body.Length -gt 0) { $stream.Write($body,0,$body.Length) }
+                    $stream.Flush()
+                    $reader.Dispose()
+                } finally { $client.Close() }
+            }
+        } finally { $listener.Stop() }
+    }
+
+    $serverReady = $false
+    for ($attempt=0; $attempt -lt 30 -and -not $serverReady; $attempt++) {
+        Start-Sleep -Milliseconds 200
+        try {
+            $health = Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/health" -f $port) -UseBasicParsing -TimeoutSec 2
+            $serverReady = ($health.StatusCode -eq 200 -and $health.Content -eq "ready")
+        } catch { $serverReady = $false }
+        if ($serverJob.State -eq "Failed") { throw "Loopback配信サーバーを起動できません。" }
+    }
+    if (-not $serverReady) { throw "Loopback配信サーバーの起動がタイムアウトしました。" }
+
+    $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+    $bootstrapStagingRoot = Join-Path (Join-Path $localAppData "PCRoomManager") "BootstrapStaging"
+    $stagingBefore = @()
+    if (Test-Path -LiteralPath $bootstrapStagingRoot -PathType Container) {
+        $stagingBefore = @(Get-ChildItem -LiteralPath $bootstrapStagingRoot -Directory -ErrorAction Stop | ForEach-Object { $_.FullName })
+    }
+
+    $bootstrapStdout = Join-Path $testRoot "bootstrap.stdout.txt"
+    $bootstrapStderr = Join-Path $testRoot "bootstrap.stderr.txt"
+    $bootstrapArguments = '-NoProfile -ExecutionPolicy Bypass -File {0} -UpdateCompletedVersion {1} -NonInteractive' -f (ConvertTo-QuotedArgument $targetBootstrapPath),$version
+    $bootstrapProcess = Start-Process -FilePath $powerShellExe -ArgumentList $bootstrapArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $bootstrapStdout -RedirectStandardError $bootstrapStderr
+    if (-not $bootstrapProcess.WaitForExit(30000)) {
+        Stop-TestProcess -ProcessId $bootstrapProcess.Id
+        throw "Bootstrapプロセスが30秒以内に終了しませんでした。"
+    }
+    $bootstrapOutput = if (Test-Path -LiteralPath $bootstrapStdout) { [IO.File]::ReadAllText($bootstrapStdout) } else { "" }
+    $bootstrapErrors = if (Test-Path -LiteralPath $bootstrapStderr) { [IO.File]::ReadAllText($bootstrapStderr) } else { "" }
+    $handoffMatch = [regex]::Match($bootstrapOutput,'BOOTSTRAP_HANDOFF: Version=([0-9.]+); UpdaterPID=(\d+)')
+    if (-not $handoffMatch.Success -or $handoffMatch.Groups[1].Value -cne $version) {
+        throw ("Bootstrap handoffを確認できません。STDOUT={0} STDERR={1}" -f $bootstrapOutput,$bootstrapErrors)
+    }
+    $updaterProcessId = [int]$handoffMatch.Groups[2].Value
+    Write-TestResult -Name "bootstrap-process-handoff" -Success $true -Detail ("実Bootstrapが署名検証後に新Updaterを起動。PID=" + $updaterProcessId)
+
+    $transactionPath = Join-Path $targetRoot "状態\更新状態.json"
+    $appStarted = Wait-ForFile -Path $appMarker -TimeoutSeconds 60
+    $transactionCommitted = $false
+    if (Test-Path -LiteralPath $transactionPath -PathType Leaf) {
+        try {
+            $transaction = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($transactionPath,[Text.Encoding]::UTF8))
+            $transactionCommitted = ([string]$transaction.status -ceq "Committed" -and [string]$transaction.version -ceq $version)
+        } catch { $transactionCommitted = $false }
+    }
+    Write-TestResult -Name "real-updater-apply-and-restart" -Success ($appStarted -and $transactionCommitted) -Detail ("実Updaterの切替・Committed状態・更新後アプリ起動=" + $appStarted)
+    if (-not ($appStarted -and $transactionCommitted)) {
+        $logPath = Join-Path $targetRoot "ログ\Updater.log"
+        $details = if (Test-Path -LiteralPath $logPath) { [IO.File]::ReadAllText($logPath) } else { "Updater log unavailable" }
+        throw ("Updaterによる更新完了を確認できません。{0}" -f $details)
+    }
+
+    $appRecord = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($appMarker,[Text.Encoding]::UTF8))
+    $appProcessId = [int]$appRecord.processId
+    $expectedAppHash = (Get-FileHash -LiteralPath $dummyAppPath -Algorithm SHA256).Hash
+    $managedFilesValid = (
+        (Get-FileHash -LiteralPath (Join-Path $targetRoot "プログラム\PCRoomManager.ps1") -Algorithm SHA256).Hash -ieq $expectedAppHash -and
+        (Test-Path -LiteralPath (Join-Path $targetRoot "プログラム\Update-Application.ps1") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $targetRoot "プログラム\モジュール\PortableLayout.psm1") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $targetRoot "PCRoomManager.vbs") -PathType Leaf)
+    )
+    Write-TestResult -Name "managed-files-installed" -Success $managedFilesValid -Detail "署名済み4管理ファイルの配置"
+
+    $dataPreserved = (Get-FileHash -LiteralPath $preservedDataPath -Algorithm SHA256).Hash -ieq $preservedDataHash
+    $logPreserved = (Get-FileHash -LiteralPath $preservedLogPath -Algorithm SHA256).Hash -ieq $preservedLogHash
+    $legacyBackupPreserved = Test-Path -LiteralPath $legacyBackupPath -PathType Leaf
+    Write-TestResult -Name "user-data-and-legacy-backup-preserved" -Success ($dataPreserved -and $logPreserved -and $legacyBackupPreserved) -Detail "利用者データ・ログ・旧アプリ.previousを保持"
+
+    $stagingAfter = @()
+    if (Test-Path -LiteralPath $bootstrapStagingRoot -PathType Container) {
+        $stagingAfter = @(Get-ChildItem -LiteralPath $bootstrapStagingRoot -Directory -ErrorAction Stop | ForEach-Object { $_.FullName })
+    }
+    $newStaging = @($stagingAfter | Where-Object { $_ -notin $stagingBefore })
+    $stagingCleaned = ($newStaging.Count -eq 0)
+    Write-TestResult -Name "bootstrap-staging-cleanup" -Success $stagingCleaned -Detail ("今回生成したBootstrap staging残存数=" + $newStaging.Count)
+
+    $updaterExited = ($null -eq (Get-Process -Id $updaterProcessId -ErrorAction SilentlyContinue))
+    Write-TestResult -Name "updater-process-exited" -Success $updaterExited -Detail "更新完了後の新Updaterプロセス終了"
+
+} catch {
+    Write-Output ("[FAIL] bootstrap-integration-harness: " + $_.Exception.Message)
+    $script:failed++
+} finally {
+    if ($appProcessId -gt 0) { Stop-TestProcess -ProcessId $appProcessId }
+    if ($updaterProcessId -gt 0) { Stop-TestProcess -ProcessId $updaterProcessId }
+    if ($bootstrapProcess -and -not $bootstrapProcess.HasExited) { Stop-TestProcess -ProcessId $bootstrapProcess.Id }
+    if ($serverJob) {
+        Stop-Job -Job $serverJob -ErrorAction SilentlyContinue
+        Remove-Job -Job $serverJob -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $testRoot -PathType Container) {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($testRsa) { $testRsa.Dispose() }
+}
+
+Write-Output ("===== Bootstrap integration: {0} PASS / {1} FAIL =====" -f $passed,$failed)
+if ($failed -gt 0) { exit 1 }
+exit 0
