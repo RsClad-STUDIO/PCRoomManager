@@ -7,10 +7,12 @@
     [string]$SigningKeyPath,
     [Parameter(Mandatory=$true)]
     [ValidateSet("Beta","Stable")]
-    [string]$Channel
+    [string]$Channel,
+    [Parameter(Mandatory=$true)]
+    [ValidateNotNullOrEmpty()]
+    [string]$BootstrapSourcePath,
+    [string]$LegacyUpdaterSourcePath = (Join-Path $PSScriptRoot "tests\fixtures\v0.0.9\Update-Application.ps1")
 )
-
-Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -18,11 +20,13 @@ $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
 $moduleSource = Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"
 $distPath = Join-Path $repoRoot "dist"
-$packagePath = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Release-" + [guid]::NewGuid().ToString("N"))
-$zipName = "PCRoomManager-v$Version.zip"
-$zipPath = Join-Path $distPath $zipName
+$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Release-" + [guid]::NewGuid().ToString("N"))
+$legacyZipName = "PCRoomManager-v$Version.zip"
+$portableZipName = "PCRoomManager-v$Version-portable.zip"
+$legacyZipPath = Join-Path $distPath $legacyZipName
+$portableZipPath = Join-Path $distPath $portableZipName
 
-foreach ($source in @($appSource,$updaterSource,$moduleSource)) {
+foreach ($source in @($appSource,$updaterSource,$moduleSource,$BootstrapSourcePath,$LegacyUpdaterSourcePath)) {
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
         throw ("リリースに必要なファイルが見つかりません: {0}" -f $source)
     }
@@ -43,12 +47,13 @@ try {
     throw ("署名用秘密鍵を読み込めません: " + $_.Exception.Message)
 }
 
-$appText = [IO.File]::ReadAllText($appSource, [Text.Encoding]::UTF8)
-$updaterText = [IO.File]::ReadAllText($updaterSource, [Text.Encoding]::UTF8)
+$appText = [IO.File]::ReadAllText($appSource,[Text.Encoding]::UTF8)
+$updaterText = [IO.File]::ReadAllText($updaterSource,[Text.Encoding]::UTF8)
 $appKeyMatch = [regex]::Match($appText,'(?m)^\$publicKeyXml\s*=\s*"(?<Key><RSAKeyValue>.*?</RSAKeyValue>)"')
 $updaterKeyMatch = [regex]::Match($updaterText,'(?m)^\$publicKeyXml\s*=\s*"(?<Key><RSAKeyValue>.*?</RSAKeyValue>)"')
 if (-not $appKeyMatch.Success -or -not $updaterKeyMatch.Success -or
     $appKeyMatch.Groups["Key"].Value -cne $updaterKeyMatch.Groups["Key"].Value) {
+    $rsa.Dispose()
     throw "アプリとUpdaterに組み込まれた公開鍵が一致しません。"
 }
 $embeddedRsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
@@ -64,29 +69,45 @@ try {
     $embeddedRsa.Dispose()
 }
 
+$bootstrapText = [IO.File]::ReadAllText($BootstrapSourcePath,[Text.Encoding]::UTF8)
+$bootstrapKeyMatch = [regex]::Match($bootstrapText,'(?m)^\$publicKeyXml\s*=\s*"(?<Key><RSAKeyValue>.*?</RSAKeyValue>)"')
+if (-not $bootstrapKeyMatch.Success -or $bootstrapKeyMatch.Groups["Key"].Value -cne $appKeyMatch.Groups["Key"].Value) {
+    $rsa.Dispose()
+    throw "Bootstrapに組み込まれた公開鍵がアプリ/Updaterと一致しません。"
+}
+$bootstrapTokens = @(
+    @{ Name = "version"; Token = "__PCR_VERSION__"; Value = $Version },
+    @{ Name = "channel"; Token = "__PCR_CHANNEL__"; Value = $Channel.ToLowerInvariant() },
+    @{ Name = "portableAsset"; Token = "__PCR_PORTABLE_ASSET__"; Value = $portableZipName }
+)
+foreach ($token in $bootstrapTokens) {
+    if ([regex]::Matches($bootstrapText,[regex]::Escape($token.Token)).Count -ne 1) {
+        $rsa.Dispose()
+        throw ("Bootstrapの置換トークンは1か所必要です: {0}" -f $token.Token)
+    }
+    $bootstrapText = $bootstrapText.Replace($token.Token,[string]$token.Value)
+}
+
 $versionPattern = '(?m)^(\s*APP_VERSION\s*=\s*)"0\.0\.0-dev"'
-$versionMatches = [regex]::Matches($appText, $versionPattern)
-if ($versionMatches.Count -ne 1) { throw "APP_VERSION の開発版定義が1か所見つかりません。ソースを確認してください。" }
-$appText = [regex]::Replace($appText, $versionPattern, ('$1"' + $Version + '"'))
+$versionMatches = [regex]::Matches($appText,$versionPattern)
+if ($versionMatches.Count -ne 1) { $rsa.Dispose(); throw "APP_VERSION の開発版定義が1か所見つかりません。ソースを確認してください。" }
+$appText = [regex]::Replace($appText,$versionPattern,('$1"' + $Version + '"'))
 $channelPattern = '(?m)^(\s*UPDATE_CHANNEL\s*=\s*)"stable"'
-$channelMatches = [regex]::Matches($appText, $channelPattern)
-if ($channelMatches.Count -ne 1) { throw "UPDATE_CHANNEL の定義が1か所見つかりません。ソースを確認してください。" }
-$appText = [regex]::Replace($appText, $channelPattern, ('$1"' + $Channel.ToLowerInvariant() + '"'))
+$channelMatches = [regex]::Matches($appText,$channelPattern)
+if ($channelMatches.Count -ne 1) { $rsa.Dispose(); throw "UPDATE_CHANNEL の定義が1か所見つかりません。ソースを確認してください。" }
+$appText = [regex]::Replace($appText,$channelPattern,('$1"' + $Channel.ToLowerInvariant() + '"'))
 
 $launcherText = @'
 Option Explicit
-
 Dim shell, fso, rootPath, appPath, windowsRoot, architecture, powershellPath, commandLine
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
-
 rootPath = fso.GetParentFolderName(WScript.ScriptFullName)
 appPath = fso.BuildPath(rootPath, "プログラム\PCRoomManager.ps1")
 If Not fso.FileExists(appPath) Then
     MsgBox "アプリケーション本体が見つかりません。" & vbCrLf & appPath, vbCritical, "PCRoomManager"
     WScript.Quit 1
 End If
-
 windowsRoot = shell.ExpandEnvironmentStrings("%SystemRoot%")
 architecture = shell.ExpandEnvironmentStrings("%PROCESSOR_ARCHITEW6432%")
 If architecture <> "" And architecture <> "%PROCESSOR_ARCHITEW6432%" Then
@@ -98,32 +119,73 @@ If Not fso.FileExists(powershellPath) Then
     MsgBox "Windows PowerShell 5.1 が見つかりません。" & vbCrLf & powershellPath, vbCritical, "PCRoomManager"
     WScript.Quit 1
 End If
-
 commandLine = """" & powershellPath & """ -NoProfile -STA -File """ & appPath & """"
 shell.Run commandLine, 0, False
 '@
 
+function Write-SignedArchive {
+    param(
+        [Parameter(Mandatory=$true)][string]$StagePath,
+        [Parameter(Mandatory=$true)][string]$ZipPath,
+        [Parameter(Mandatory=$true)][string]$ChecksumPath,
+        [Parameter(Mandatory=$true)][System.Collections.IDictionary]$Manifest
+    )
+    $manifestPath = Join-Path $StagePath "release-manifest.json"
+    [IO.File]::WriteAllText($manifestPath,(ConvertTo-Json -InputObject $Manifest -Depth 8),(New-Object Text.UTF8Encoding($false)))
+    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
+    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+    try { $signatureBytes = $rsa.SignData($manifestBytes,$sha256) } finally { $sha256.Dispose() }
+    [IO.File]::WriteAllText((Join-Path $StagePath "release-manifest.sig"),[Convert]::ToBase64String($signatureBytes),(New-Object Text.UTF8Encoding($false)))
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($StagePath,$ZipPath,[System.IO.Compression.CompressionLevel]::Optimal,$false)
+    $zipHash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText($ChecksumPath,"$zipHash  $([IO.Path]::GetFileName($ZipPath))" + [Environment]::NewLine,(New-Object Text.UTF8Encoding($false)))
+}
+
 try {
     [void](New-Item -ItemType Directory -Path $distPath -Force)
-    $checksumPath = "$zipPath.sha256"
-    if ((Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath $checksumPath)) {
-        throw "同じバージョンの成果物が既に存在します。既存ファイルを保護するため上書きしません: $zipName"
+    foreach ($artifact in @(@{Zip=$legacyZipPath;Name=$legacyZipName},@{Zip=$portableZipPath;Name=$portableZipName})) {
+        if ((Test-Path -LiteralPath $artifact.Zip) -or (Test-Path -LiteralPath ($artifact.Zip + ".sha256"))) {
+            throw ("同じバージョンの成果物が既に存在します。既存ファイルを保護するため上書きしません: {0}" -f $artifact.Name)
+        }
     }
 
-    [void](New-Item -ItemType Directory -Path $packagePath -Force)
-    $programDirectory = Join-Path $packagePath "プログラム"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    $legacyStage = Join-Path $tempRoot "legacy"
+    $portableStage = Join-Path $tempRoot "portable"
+    [void](New-Item -ItemType Directory -Path $legacyStage -Force)
+    [void](New-Item -ItemType Directory -Path $portableStage -Force)
+
+    # v0.0.9 Updaterが認識する固定4エントリのManifest v1互換Artifact。
+    $legacyAppPath = Join-Path $legacyStage "PCRoomManager.ps1"
+    $legacyUpdaterPath = Join-Path $legacyStage "Update-Application.ps1"
+    [IO.File]::WriteAllText($legacyAppPath,$bootstrapText,(New-Object Text.UTF8Encoding($true)))
+    Copy-Item -LiteralPath $LegacyUpdaterSourcePath -Destination $legacyUpdaterPath
+    $legacyManifest = [ordered]@{
+        version = $Version
+        appFile = "PCRoomManager.ps1"
+        updaterFile = "Update-Application.ps1"
+        appSha256 = (Get-FileHash -LiteralPath $legacyAppPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        updaterSha256 = (Get-FileHash -LiteralPath $legacyUpdaterPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    Write-SignedArchive -StagePath $legacyStage -ZipPath $legacyZipPath -ChecksumPath ($legacyZipPath + ".sha256") -Manifest $legacyManifest
+    $legacyEntries = @(Get-ChildItem -LiteralPath $legacyStage -File | ForEach-Object { $_.Name } | Sort-Object)
+    $legacyExpected = @("PCRoomManager.ps1","Update-Application.ps1","release-manifest.json","release-manifest.sig")
+    if ((@($legacyEntries) -join "|") -cne (@($legacyExpected | Sort-Object) -join "|")) {
+        throw "旧互換Artifactの固定4ファイル構成が一致しません。"
+    }
+
+    # 新ポータブルArtifactは現行のManifest v2と4管理ファイルを維持する。
+    $programDirectory = Join-Path $portableStage "プログラム"
     $moduleDirectory = Join-Path $programDirectory "モジュール"
     [void](New-Item -ItemType Directory -Path $moduleDirectory -Force)
-
     $releaseAppPath = Join-Path $programDirectory "PCRoomManager.ps1"
     $releaseUpdaterPath = Join-Path $programDirectory "Update-Application.ps1"
     $releaseModulePath = Join-Path $moduleDirectory "PortableLayout.psm1"
-    $releaseLauncherPath = Join-Path $packagePath "PCRoomManager.vbs"
-
-    [IO.File]::WriteAllText($releaseAppPath, $appText, (New-Object Text.UTF8Encoding($true)))
+    $releaseLauncherPath = Join-Path $portableStage "PCRoomManager.vbs"
+    [IO.File]::WriteAllText($releaseAppPath,$appText,(New-Object Text.UTF8Encoding($true)))
     Copy-Item -LiteralPath $updaterSource -Destination $releaseUpdaterPath
     Copy-Item -LiteralPath $moduleSource -Destination $releaseModulePath
-    [IO.File]::WriteAllText($releaseLauncherPath, $launcherText, (New-Object Text.UnicodeEncoding($false,$true)))
+    [IO.File]::WriteAllText($releaseLauncherPath,$launcherText,(New-Object Text.UnicodeEncoding($false,$true)))
 
     $releaseFiles = @(
         @{ Path = "PCRoomManager.vbs"; FullPath = $releaseLauncherPath },
@@ -140,52 +202,25 @@ try {
             }
         }
     )
-
-    $manifest = [ordered]@{
+    $portableManifest = [ordered]@{
         schemaVersion = 2
+        artifactId = "portable-app"
         version = $Version
         channel = $Channel.ToLowerInvariant()
         files = $manifestFiles
         createdUtc = [DateTime]::UtcNow.ToString("o")
     }
-    $manifestJson = ConvertTo-Json -InputObject $manifest -Depth 6
-    $manifestPath = Join-Path $packagePath "release-manifest.json"
-    [IO.File]::WriteAllText($manifestPath,$manifestJson,(New-Object Text.UTF8Encoding($false)))
-    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
-    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
-    try {
-        $signatureBytes = $rsa.SignData($manifestBytes,$sha256)
-    } finally {
-        $sha256.Dispose()
-    }
-    [IO.File]::WriteAllText(
-        (Join-Path $packagePath "release-manifest.sig"),
-        [Convert]::ToBase64String($signatureBytes),
-        (New-Object Text.UTF8Encoding($false))
-    )
+    Write-SignedArchive -StagePath $portableStage -ZipPath $portableZipPath -ChecksumPath ($portableZipPath + ".sha256") -Manifest $portableManifest
 
-    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
-    [System.IO.Compression.ZipFile]::CreateFromDirectory(
-        $packagePath,
-        $zipPath,
-        [System.IO.Compression.CompressionLevel]::Optimal,
-        $false
-    )
-
-    $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    [IO.File]::WriteAllText(
-        $checksumPath,
-        "$zipHash  $zipName" + [Environment]::NewLine,
-        (New-Object Text.UTF8Encoding($false))
-    )
-
-    Write-Output "Release package created:"
-    Write-Output $zipPath
-    Write-Output $checksumPath
+    Write-Output "Release artifacts created:"
+    Write-Output $legacyZipPath
+    Write-Output ($legacyZipPath + ".sha256")
+    Write-Output $portableZipPath
+    Write-Output ($portableZipPath + ".sha256")
     Write-Output "GitHub Release tag: v$Version"
 } finally {
     if ($rsa) { $rsa.Dispose() }
-    if (Test-Path -LiteralPath $packagePath) {
-        Remove-Item -LiteralPath $packagePath -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $tempRoot -PathType Container) {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
