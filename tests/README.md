@@ -219,3 +219,42 @@ Windows PowerShell 5.1の対話デスクトップ環境で実行してくださ�
 - テスト用ZIPはBuild-Release.ps1で作成します。GitHub Releaseへの公開は不要です。
 - FiddlerのHTTPS復号・AutoResponderはテスト対象の通信に限定して使用し、テスト後は無効化してください。
 - GUIテストはWindows PowerShell 5.1の対話デスクトップ上で実行してください。ロック画面・リモートセッション切断中など、UI Automationが操作できない状態では実行できません。
+
+## 6. 現行ポータブル版のGUI更新受け入れ試験（Manifest v2）
+
+現在の「プログラム」配下の配置とManifest v2を対象に、ローカル疑似Releaseサーバーを使って実際のGUI更新・Updater引き継ぎ・ファイル置換・アプリ再起動を確認します。旧配置を前提とする従来のGUI/Channel acceptanceスクリプトの代わりに使用してください。
+
+### 前提条件
+
+- Windows PowerShell 5.1で実行します。
+- Python 3の `python.exe` がPATHに必要です（Docker/Fiddlerは不要）。
+- アプリとUpdaterに組み込まれた公開鍵に対応するRSA秘密鍵が必要です。既定値は `%USERPROFILE%\Documents\PCRoomManagerSigning\private-key.xml` です。
+- `127.0.0.1:8080` が未使用である必要があります。
+- Gitブランチは `fix/initial-issue-remediation`、作業ツリーはクリーンである必要があります。
+
+### 実行
+
+GitHubから既存ブランチをfast-forwardで同期した後、リポジトリのルートで実行します。
+
+~~~powershell
+git pull --ff-only
+.\tests\Invoke-PortableGuiUpdateAcceptance.ps1
+~~~
+
+秘密鍵の場所が既定値と異なる場合:
+
+~~~powershell
+.\tests\Invoke-PortableGuiUpdateAcceptance.ps1 -SigningKeyPath "D:\path\to\private-key.xml"
+~~~
+
+### 試験内容と安全範囲
+
+- 一意な `%LOCALAPPDATA%\PCRoomManager-GuiAcceptance-<GUID>` に初期版0.0.7・更新版0.0.8の署名済みManifest v2パッケージを作成します。
+- テスト用アプリの更新API URLだけをループバックへ変更します。リポジトリのソース、既存の `dist`、実運用Runtime、USB配置は変更しません。
+- モックサーバーは `127.0.0.1` のみにバインドします。既に8080番ポートを使用しているプロセスは停止しません。
+- 空のPC一覧を使用し、WOL・シャットダウン・再起動・サインアウト等のリモート操作は行いません。
+- GUIで更新確認の「はい」を選び、更新完了通知を確認してからテストアプリを通常終了します。
+- 4つの管理対象ファイルのSHA-256、再起動プロセス、Updater完了ログ、更新前バックアップ、利用者データ・ログのセンチネルを確認します。
+- 試験用ワークスペースとログは成功・失敗にかかわらず自動削除しません。結果確認後、不要であることを確認してから手動で削除してください。
+
+失敗時は画面に表示されたWorkspaceのパスを保持し、`server.stdout.log`、`server.stderr.log`、アプリの `ログ\PCRoomManager.log` を確認してください。実機GUIの操作は利用者が行うため、このスクリプトの実行完了までは受け入れ試験PASSとは扱いません。
