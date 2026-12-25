@@ -190,7 +190,11 @@ function Invoke-UpdaterScenario {
         $false
     )
 
-    $powershellExe = Join-Path $PSHOME "powershell.exe"
+    $powershellCommand = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
+    $powershellExe = Join-Path $PSHOME $powershellCommand
+    if (-not (Test-Path -LiteralPath $powershellExe -PathType Leaf)) {
+        throw "現在のPowerShell実行ファイルが見つかりません: $powershellExe"
+    }
     $parent = Start-Process -FilePath $powershellExe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 90"' -PassThru -WindowStyle Hidden
     [void]$script:ParentIds.Add($parent.Id)
     Start-Sleep -Milliseconds 300
