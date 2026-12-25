@@ -198,7 +198,12 @@ Start-Sleep -Seconds 120
         Start-Sleep -Milliseconds 200
         try {
             $health = Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/health" -f $port) -UseBasicParsing -TimeoutSec 2
-            $serverReady = ($health.StatusCode -eq 200 -and $health.Content -eq "ready")
+            $healthContent = if ($health.Content -is [byte[]]) {
+                [Text.Encoding]::UTF8.GetString($health.Content)
+            } else {
+                [string]$health.Content
+            }
+            $serverReady = ($health.StatusCode -eq 200 -and $healthContent -eq "ready")
         } catch { $serverReady = $false }
         if ($serverJob.State -eq "Failed") { throw "Loopback配信サーバーを起動できません。" }
     }
