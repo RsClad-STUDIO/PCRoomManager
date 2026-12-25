@@ -216,9 +216,15 @@ Start-Sleep -Seconds 120
     $bootstrapStderr = Join-Path $testRoot "bootstrap.stderr.txt"
     $bootstrapArguments = '-NoProfile -ExecutionPolicy Bypass -File {0} -UpdateCompletedVersion {1} -NonInteractive' -f (ConvertTo-QuotedArgument $targetBootstrapPath),$version
     $bootstrapProcess = Start-Process -FilePath $powerShellExe -ArgumentList $bootstrapArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $bootstrapStdout -RedirectStandardError $bootstrapStderr
-    if (-not $bootstrapProcess.WaitForExit(30000)) {
+    # 旧v0.0.9 Updaterの3秒後生存確認を再現する。Bootstrapはその確認を通過するまで終了してはならない。
+    $legacyLivenessObserved = -not $bootstrapProcess.WaitForExit(3300)
+    Write-TestResult -Name "legacy-updater-three-second-liveness" -Success $legacyLivenessObserved -Detail "旧Updaterの3秒後チェック時点でBootstrapが稼働中"
+    if (-not $legacyLivenessObserved) {
+        throw "Bootstrapが旧Updaterの3秒後生存確認より先に終了しました。"
+    }
+    if (-not $bootstrapProcess.WaitForExit(15000)) {
         Stop-TestProcess -ProcessId $bootstrapProcess.Id -ExpectedCommandLine $targetBootstrapPath
-        throw "Bootstrapプロセスが30秒以内に終了しませんでした。"
+        throw "Bootstrapプロセスが旧Updater確認後に終了しませんでした。"
     }
     $bootstrapOutput = if (Test-Path -LiteralPath $bootstrapStdout) { [IO.File]::ReadAllText($bootstrapStdout) } else { "" }
     $bootstrapErrors = if (Test-Path -LiteralPath $bootstrapStderr) { [IO.File]::ReadAllText($bootstrapStderr) } else { "" }
