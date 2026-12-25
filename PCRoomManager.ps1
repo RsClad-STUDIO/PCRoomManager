@@ -3125,7 +3125,7 @@ function Test-ExtractSignedReleaseArchive {
   $seen=[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   $entries=@{};[long]$total=0
   foreach($e in $z.Entries){
-   $n=[string]$e.FullName
+   $n=([string]$e.FullName).Replace([char]92,[char]47)
    if([string]::IsNullOrWhiteSpace($n) -or $n.Contains("\") -or $n.Contains(":") -or $n.StartsWith("/") -or $n -match '(^|/)\.\.?(/|$)' -or $n -match '[\. ](/|$)'){
     throw ("ZIP内に不正な相対パスがあります: {0}" -f $n)
    }
@@ -3133,7 +3133,7 @@ function Test-ExtractSignedReleaseArchive {
    if(-not $seen.Add($normalized)){throw ("ZIP内に大小文字またはUnicode正規化の重複があります: {0}" -f $n)}
    $unixType=($e.ExternalAttributes -shr 16) -band 0xF000
    if($unixType -eq 0xA000 -or (($e.ExternalAttributes -band 0xFFFF) -band [int][IO.FileAttributes]::ReparsePoint) -ne 0){throw ("ZIP内にシンボリックリンクまたは再解析ポイントがあります: {0}" -f $n)}
-   if($e.Name -eq ""){
+   if($n.EndsWith("/",[StringComparison]::Ordinal)){
     if($n -cnotin $expectedDirectories){throw ("ZIP内に許可されていないディレクトリがあります: {0}" -f $n)}
     continue
    }
