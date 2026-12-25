@@ -115,6 +115,19 @@ function Invoke-UpdaterScenario {
     [void](New-Item -ItemType Directory -Path $packageModules -Force)
     [void](New-Item -ItemType Directory -Path $archiveRoot -Force)
     [void]$script:ArchiveRoots.Add($archiveRoot)
+    $preservedFiles = @(
+        @{ RelativePath = "利用者データ\PC一覧.json"; Content = '{"pcs":[{"name":"acceptance-preserve"}]}' },
+        @{ RelativePath = "利用者データ\設定.json"; Content = '{"theme":"acceptance-preserve"}' },
+        @{ RelativePath = "利用者データ\背景画像\acceptance.txt"; Content = "background-preserve" },
+        @{ RelativePath = "ログ\PCRoomManager.log"; Content = "application-log-preserve" }
+    )
+    $preservedHashes = @{}
+    foreach ($preserved in $preservedFiles) {
+        $preservedPath = Join-Path $targetRoot $preserved.RelativePath
+        [void](New-Item -ItemType Directory -Path (Split-Path -Parent $preservedPath) -Force)
+        [IO.File]::WriteAllText($preservedPath,$preserved.Content,(New-Object Text.UTF8Encoding($false)))
+        $preservedHashes[$preserved.RelativePath] = (Get-FileHash -LiteralPath $preservedPath -Algorithm SHA256).Hash
+    }
 
     $targetScript = Join-Path $targetRoot "PCRoomManager.ps1"
     $newScript = Join-Path $packageProgram "PCRoomManager.ps1"
@@ -214,10 +227,28 @@ exit [int]$childExitCode
         "-ParentProcessId $($parent.Id)",
         "-ExitCodePath $(ConvertTo-QuotedArgument $exitCodePath)"
     ) -join " "
-    $runnerProcess = Start-Process -FilePath $powershellExe -ArgumentList $runnerArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+    $handoffState = @{ RunnerProcess = $null }
+    $startProcess = {
+        param($filePath,$argumentLine)
+        $null = $argumentLine
+        $handoffState.RunnerProcess = Start-Process -FilePath $filePath -ArgumentList $runnerArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+        return $handoffState.RunnerProcess
+    }.GetNewClosure()
+    $closeApplication = {
+        try { Stop-Process -Id $parent.Id -Force -ErrorAction SilentlyContinue } catch { $null = $_ }
+        try { Wait-Process -Id $parent.Id -Timeout 5 -ErrorAction SilentlyContinue } catch { $null = $_ }
+        return ($null -eq (Get-Process -Id $parent.Id -ErrorAction SilentlyContinue))
+    }.GetNewClosure()
+    $stopUpdater = {
+        param($process)
+        if ($process) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+    }.GetNewClosure()
+    $handoff = Invoke-UpdateHandoff -PowerShellPath $powershellExe -UpdaterPath $packageUpdater -TargetScriptPath $targetScript -ArchivePath $archivePath -ExpectedVersion "9.9.9" -ParentProcessId $parent.Id -TempRoot $archiveRoot -StartProcess $startProcess -CloseApplication $closeApplication -StopProcess $stopUpdater
+    if (-not $handoff.Started -or $handoff.Blocked -or -not $handoffState.RunnerProcess) {
+        throw "アプリ本体のUpdater引き継ぎに失敗しました。"
+    }
+    $runnerProcess = $handoffState.RunnerProcess
     [void]$script:UpdaterIds.Add($runnerProcess.Id)
-    Start-Sleep -Milliseconds 500
-    Stop-Process -Id $parent.Id -Force -ErrorAction SilentlyContinue
 
     $deadline = (Get-Date).AddSeconds(60)
     do {
