@@ -34,6 +34,7 @@ $checks = [ordered]@{
     "version-and-channel-binding" = $source.Contains('[string]$manifest.version -cne $bootstrapVersion') -and $source.Contains('[string]$manifest.channel -cne $bootstrapChannel')
     "all-managed-file-hashes" = $source.Contains('$hasher.ComputeHash($bytes)') -and $source.Contains('[string]$manifestFiles[$path].sha256')
     "localappdata-acl-staging" = $source.Contains('BootstrapStaging') -and $source.Contains('$security.SetAccessRuleProtection($true,$false)') -and $source.Contains('$security.SetOwner($sid)')
+    "legacy-app-rollback-on-bootstrap-failure" = $source.Contains("Restore-LegacyApplicationAfterBootstrapFailure") -and $source.Contains("$TargetScriptPath.previous")
     "verified-updater-handoff" = $source.Contains(' -TargetScriptPath "{1}" -ArchivePath "{2}"') -and $source.Contains('$handoffStarted = $true')
     "updater-cleans-bootstrap-stage" = $updater.Contains('"BootstrapStaging"') -and $updater.Contains('$archiveTempRoot = $candidateTempRoot')
     "no-implicit-webrequest-redirect" = -not $source.Contains('Invoke-WebRequest')
