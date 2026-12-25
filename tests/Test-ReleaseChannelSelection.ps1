@@ -32,6 +32,16 @@ try {
     Write-TestResult -Name "beta-version-label" -Success ($betaLabel -ceq "0.0.9 Beta") -Detail "BetaはバージョンにBetaを付ける"
     $stableLabel=Format-UpdateVersionLabel -Version "0.0.9" -IsBeta $false
     Write-TestResult -Name "stable-version-label" -Success ($stableLabel -ceq "0.0.9") -Detail "Stableは数字のみ表示"
+    $versionLabelAssignments = @($ast.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $node.Left.Extent.Text -eq '$Script:VersionLabel.Text'
+    },$true))
+    $versionLabelWired = ($versionLabelAssignments.Count -eq 1 -and
+        $versionLabelAssignments[0].Right.Extent.Text.Contains("Format-UpdateVersionLabel") -and
+        $versionLabelAssignments[0].Right.Extent.Text.Contains("APP_VERSION") -and
+        $versionLabelAssignments[0].Right.Extent.Text.Contains("UPDATE_CHANNEL"))
+    Write-TestResult -Name "status-bar-version-channel-wiring" -Success $versionLabelWired -Detail "右下のバージョン表示は共通Formatterとアプリの更新チャンネルを使用"
     $releases=@((Get-ReleaseFixture -Version "1.2.0" -Prerelease $false),(Get-ReleaseFixture -Version "1.3.0" -Prerelease $true),(Get-ReleaseFixture -Version "1.1.0" -Prerelease $false),(Get-ReleaseFixture -Version "1.5.0" -Prerelease $true -Draft $true),(Get-ReleaseFixture -Version "1.6.0" -Prerelease $true -Draft $false -AssetsValid $false),(Get-ReleaseFixture -Version "1.4.0" -Prerelease $false))
     $betaPrerelease=Select-UpdateRelease -Releases @($releases[0],$releases[1]) -Channel beta -CurrentVersion "1.0.0"
     Write-TestResult -Name "beta-selects-prerelease" -Success ($betaPrerelease.Available -and $betaPrerelease.Version -eq "1.3.0" -and $betaPrerelease.Prerelease) -Detail "Betaは公開Prereleaseを候補に含める"
