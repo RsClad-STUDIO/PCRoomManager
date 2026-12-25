@@ -145,6 +145,7 @@ $Script:DragStartY     = 0
 $Script:UndoStack        = New-Object 'System.Collections.Generic.Stack[object]'
 # 右クリックメニュー用：クリックされた座席ボタンを一時保存
 $Script:RightClickedBtn  = $null
+$Script:SeatButtons     = @()  # 起動時は空配列。Form.Shownより前に初期化する。
 
 # ウィンドウサイズ(config.json から上書きされる。デフォルトは定数値)
 $Script:WindowWidth    = $Script:CONST.WINDOW_WIDTH
