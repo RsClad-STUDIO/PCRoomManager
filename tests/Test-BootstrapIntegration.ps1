@@ -45,6 +45,7 @@ function Wait-ForFile {
     return (Test-Path -LiteralPath $Path -PathType Leaf)
 }
 
+[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSUseShouldProcessForStateChangingFunctions","","Justification="隔離テストが起動したPIDだけを終了します。")]
 function Stop-TestProcess {
     param([int]$ProcessId)
     if ($ProcessId -gt 0 -and $ProcessId -ne $PID) {
@@ -232,22 +233,33 @@ Start-Sleep -Seconds 120
     Write-TestResult -Name "bootstrap-process-handoff" -Success $true -Detail ("実Bootstrapが署名検証後に新Updaterを起動。PID=" + $updaterProcessId)
 
     $transactionPath = Join-Path $targetRoot "状態\更新状態.json"
-    $appStarted = Wait-ForFile -Path $appMarker -TimeoutSeconds 60
+    $appStarted = $false
     $transactionCommitted = $false
-    if (Test-Path -LiteralPath $transactionPath -PathType Leaf) {
-        try {
-            $transaction = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($transactionPath,[Text.Encoding]::UTF8))
-            $transactionCommitted = ([string]$transaction.status -ceq "Committed" -and [string]$transaction.version -ceq $version)
-        } catch { $transactionCommitted = $false }
+    $updaterExited = $false
+    $completionDeadline = (Get-Date).AddSeconds(75)
+    while ((Get-Date) -lt $completionDeadline) {
+        if (-not $appStarted) { $appStarted = Test-Path -LiteralPath $appMarker -PathType Leaf }
+        if (-not $transactionCommitted -and (Test-Path -LiteralPath $transactionPath -PathType Leaf)) {
+            try {
+                $transaction = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($transactionPath,[Text.Encoding]::UTF8))
+                $transactionCommitted = ([string]$transaction.status -ceq "Committed" -and [string]$transaction.version -ceq $version)
+            } catch { $transactionCommitted = $false }
+        }
+        $updaterExited = ($null -eq (Get-Process -Id $updaterProcessId -ErrorAction SilentlyContinue))
+        if ($appStarted -and $transactionCommitted -and $updaterExited) { break }
+        Start-Sleep -Milliseconds 250
     }
-    Write-TestResult -Name "real-updater-apply-and-restart" -Success ($appStarted -and $transactionCommitted) -Detail ("実Updaterの切替・Committed状態・更新後アプリ起動=" + $appStarted)
-    if (-not ($appStarted -and $transactionCommitted)) {
+    Write-TestResult -Name "real-updater-apply-and-restart" -Success ($appStarted -and $transactionCommitted -and $updaterExited) -Detail ("実Updaterの切替・Committed状態・更新後アプリ起動=" + $appStarted)
+    if (-not ($appStarted -and $transactionCommitted -and $updaterExited)) {
         $logPath = Join-Path $targetRoot "ログ\Updater.log"
         $details = if (Test-Path -LiteralPath $logPath) { [IO.File]::ReadAllText($logPath) } else { "Updater log unavailable" }
         throw ("Updaterによる更新完了を確認できません。{0}" -f $details)
     }
 
     $appRecord = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($appMarker,[Text.Encoding]::UTF8))
+    $appLaunchArgsValid = ([string]$appRecord.version -ceq $version -and [string]$appRecord.channel -ceq $channel)
+    Write-TestResult -Name "updated-app-start-arguments" -Success $appLaunchArgsValid -Detail "更新後アプリにVersion/Channelが渡されたことを確認"
+    if (-not $appLaunchArgsValid) { throw "更新後アプリの起動引数が一致しません。" }
     $appProcessId = [int]$appRecord.processId
     $expectedAppHash = (Get-FileHash -LiteralPath $dummyAppPath -Algorithm SHA256).Hash
     $managedFilesValid = (
@@ -271,7 +283,6 @@ Start-Sleep -Seconds 120
     $stagingCleaned = ($newStaging.Count -eq 0)
     Write-TestResult -Name "bootstrap-staging-cleanup" -Success $stagingCleaned -Detail ("今回生成したBootstrap staging残存数=" + $newStaging.Count)
 
-    $updaterExited = ($null -eq (Get-Process -Id $updaterProcessId -ErrorAction SilentlyContinue))
     Write-TestResult -Name "updater-process-exited" -Success $updaterExited -Detail "更新完了後の新Updaterプロセス終了"
 
 } catch {
