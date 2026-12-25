@@ -203,6 +203,13 @@ shell.Run commandLine, 0, False
     }
 
     # 既に展開済みのVBSランチャーから、プログラム配下のアプリを実際に起動する。
+    $deployedLayoutValid = (Test-Path -LiteralPath $installedLauncherPath -PathType Leaf) -and
+        (Test-Path -LiteralPath $installedAppPath -PathType Leaf) -and
+        (Test-Path -LiteralPath $installedUpdaterPath -PathType Leaf) -and
+        (Test-Path -LiteralPath $installedModulePath -PathType Leaf)
+    Write-TestResult -Name "deployed-portable-layout-present" -Success $deployedLayoutValid -Detail "ランチャー・アプリ・Updater・モジュールが所定の展開先に存在"
+    if (-not $deployedLayoutValid) { throw "展開済みポータブル配置の初期構成が不完全です。" }
+
     $launcherProcess = Start-Process -FilePath $wscriptExe -ArgumentList (ConvertTo-QuotedArgument $installedLauncherPath) -PassThru -WindowStyle Hidden
     if (-not (Wait-ForFile -Path $oldMarkerPath -TimeoutSeconds 15)) { throw "展開済みランチャーから旧アプリが起動しませんでした。" }
     $oldRecord = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($oldMarkerPath,[Text.Encoding]::UTF8))
@@ -323,11 +330,12 @@ exit [int]$childExitCode
 
     $backupRoot = Join-Path $appRoot "バックアップ\更新前"
     $backupDirectories = if (Test-Path -LiteralPath $backupRoot -PathType Container) { @(Get-ChildItem -LiteralPath $backupRoot -Directory) } else { @() }
-    $backupManifestPath = if ($backupDirectories.Count -gt 0) { Join-Path $backupDirectories[-1].FullName "backup-manifest.json" } else { $null }
+    $newBackupDirectory = @($backupDirectories | Where-Object { $_.Name.StartsWith(($newVersion + "_"),[StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1)
+    $backupManifestPath = if ($newBackupDirectory.Count -gt 0) { Join-Path $newBackupDirectory[0].FullName "backup-manifest.json" } else { $null }
     $backupManifestValid = $false
     if ($backupManifestPath -and (Test-Path -LiteralPath $backupManifestPath -PathType Leaf)) {
         $backupManifest = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($backupManifestPath,[Text.Encoding]::UTF8))
-        $oldAppBackup = Join-Path $backupDirectories[-1].FullName "プログラム\PCRoomManager.ps1"
+        $oldAppBackup = Join-Path $newBackupDirectory[0].FullName "プログラム\PCRoomManager.ps1"
         $backupManifestValid = (Test-Path -LiteralPath $oldAppBackup -PathType Leaf) -and
             ((Get-FileHash -LiteralPath $oldAppBackup -Algorithm SHA256).Hash -ceq $oldAppHash)
     }
@@ -362,10 +370,23 @@ exit [int]$childExitCode
     Write-TestResult -Name "portable-runtime-harness" -Success $false -Detail $_.Exception.Message
     if ($_.ScriptStackTrace) { Write-Information -MessageData ("[HARNESS-STACK] " + $_.ScriptStackTrace) }
 } finally {
+    if ($newAppProcessId -eq 0 -and (Test-Path -LiteralPath $newMarkerPath -PathType Leaf)) {
+        try { $newAppProcessId = [int](ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($newMarkerPath,[Text.Encoding]::UTF8))).processId } catch { $newAppProcessId = 0 }
+    }
     if ($oldAppProcessId -gt 0) { Stop-TestProcess -ProcessId $oldAppProcessId -ExpectedCommandLine (Join-Path $testRoot "deployed-app\プログラム\PCRoomManager.ps1") }
     if ($newAppProcessId -gt 0) { Stop-TestProcess -ProcessId $newAppProcessId -ExpectedCommandLine (Join-Path $testRoot "deployed-app\プログラム\PCRoomManager.ps1") }
     if ($runnerProcess -and -not $runnerProcess.HasExited) { Stop-Process -Id $runnerProcess.Id -Force -ErrorAction SilentlyContinue }
     if ($launcherProcess -and -not $launcherProcess.HasExited) { Stop-TestProcess -ProcessId $launcherProcess.Id -ExpectedCommandLine (Join-Path $testRoot "deployed-app\PCRoomManager.vbs") }
+    try {
+        $ownedProcesses = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.ProcessId -ne $PID -and $_.CommandLine -and
+            ($_.CommandLine.Contains((Join-Path $testRoot "deployed-app\プログラム\PCRoomManager.ps1")) -or
+             $_.CommandLine.Contains((Join-Path $testRoot "deployed-app\プログラム\Update-Application.ps1")))
+        })
+        foreach ($ownedProcess in $ownedProcesses) {
+            Stop-TestProcess -ProcessId ([int]$ownedProcess.ProcessId) -ExpectedCommandLine (Join-Path $testRoot "deployed-app\プログラム")
+        }
+    } catch { $null = $_ }
     if ($testRsa) { $testRsa.Dispose() }
     if (Test-Path -LiteralPath $archiveRoot -PathType Container) { Remove-Item -LiteralPath $archiveRoot -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $testRoot -PathType Container) { Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue }
