@@ -218,7 +218,6 @@ shell.Run commandLine, 0, False
         throw "旧アプリの起動パスまたはPIDが一致しません。"
     }
     $oldAppHash = (Get-FileHash -LiteralPath $installedAppPath -Algorithm SHA256).Hash
-    $oldLauncherHash = (Get-FileHash -LiteralPath $installedLauncherPath -Algorithm SHA256).Hash
 
     $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
     $updateStagingRoot = Join-Path (Join-Path $localAppData "PCRoomManager") "UpdateStaging"
@@ -336,8 +335,17 @@ exit [int]$childExitCode
     if ($backupManifestPath -and (Test-Path -LiteralPath $backupManifestPath -PathType Leaf)) {
         $backupManifest = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($backupManifestPath,[Text.Encoding]::UTF8))
         $oldAppBackup = Join-Path $newBackupDirectory[0].FullName "プログラム\PCRoomManager.ps1"
-        $backupManifestValid = (Test-Path -LiteralPath $oldAppBackup -PathType Leaf) -and
-            ((Get-FileHash -LiteralPath $oldAppBackup -Algorithm SHA256).Hash -ceq $oldAppHash)
+        $oldLauncherBackup = Join-Path $newBackupDirectory[0].FullName "PCRoomManager.vbs"
+        $backupRecords = @($backupManifest.files)
+        $appBackupRecord = @($backupRecords | Where-Object { $_.RelativePath -ceq "プログラム/PCRoomManager.ps1" })
+        $launcherBackupRecord = @($backupRecords | Where-Object { $_.RelativePath -ceq "PCRoomManager.vbs" })
+        $backupManifestValid = ([string]$backupManifest.version -ceq $newVersion) -and
+            $appBackupRecord.Count -eq 1 -and $appBackupRecord[0].Existed -and
+            $launcherBackupRecord.Count -eq 1 -and $launcherBackupRecord[0].Existed -and
+            (Test-Path -LiteralPath $oldAppBackup -PathType Leaf) -and
+            ((Get-FileHash -LiteralPath $oldAppBackup -Algorithm SHA256).Hash -ceq $oldAppHash) -and
+            (Test-Path -LiteralPath $oldLauncherBackup -PathType Leaf) -and
+            ((Get-FileHash -LiteralPath $oldLauncherBackup -Algorithm SHA256).Hash -ceq [string]$launcherBackupRecord[0].Sha256)
     }
 
     $preservedDataValid = $true
