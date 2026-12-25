@@ -9,7 +9,6 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $ps51 = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $apiUrl = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases?per_page=20'
-$versions = @('0.0.7','0.0.8')
 $workspace = Join-Path $env:LOCALAPPDATA ('PCRoomManager-GuiAcceptance-' + [guid]::NewGuid().ToString('N'))
 $mockData = Join-Path $workspace 'mock-data'
 $runtimeRoot = Join-Path $workspace 'runtime'
@@ -29,13 +28,16 @@ function Get-ManifestEntry([object]$Manifest,[string]$RelativePath) {
     if ($found.Count -ne 1) { throw "Manifest entry is not unique: $RelativePath" }
     return $found[0]
 }
-function Get-AppProcesses([string]$AppPath) {
+function Get-AppProcessInfo([string]$AppPath) {
     $full = [IO.Path]::GetFullPath($AppPath)
     $appCommand = '-File "' + $full + '"'
     @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
         Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($appCommand,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
 }
-function New-IsolatedBuild([string]$Version,[string]$BuildRoot) {
+function New-IsolatedBuild {
+    [CmdletBinding(SupportsShouldProcess=$true)]
+    param([string]$Version,[string]$BuildRoot)
+    if (-not $PSCmdlet.ShouldProcess($BuildRoot, "Create isolated signed build $Version")) { throw "Isolated build was not approved: $Version" }
     [void](New-Item -ItemType Directory -Path (Join-Path $BuildRoot 'プログラム\モジュール') -Force)
     foreach ($file in @('PCRoomManager.ps1','Update-Application.ps1','Build-Release.ps1')) {
         Copy-Item -LiteralPath (Join-Path $repoRoot $file) -Destination (Join-Path $BuildRoot $file)
@@ -66,7 +68,7 @@ function New-IsolatedBuild([string]$Version,[string]$BuildRoot) {
         Assert-That (Test-Path -LiteralPath $filePath -PathType Leaf) "Package entry missing: $relative"
         Assert-That ((Get-Sha256 $filePath) -ceq ([string]$entry.sha256).ToLowerInvariant()) "Manifest SHA-256 mismatch: $relative"
     }
-    Write-Host "[PASS] Signed Manifest v2 package $Version" -ForegroundColor Green
+    Write-Information -MessageData ("[PASS] Signed Manifest v2 package $Version") -InformationAction Continue
     return [PSCustomObject]@{ Zip=$zip; Manifest=$manifest }
 }
 
@@ -95,10 +97,10 @@ try {
     Assert-That ($pyVersion -match '^Python 3\.') "Python 3 required; found: $pyVersion"
 
     $probe = [System.Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,8080)
-    try { $probe.Start() } catch { throw '127.0.0.1:8080 is already occupied; no existing process will be stopped.' } finally { try { $probe.Stop() } catch { } }
+    try { $probe.Start() } catch { throw '127.0.0.1:8080 is already occupied; no existing process will be stopped.' } finally { try { $probe.Stop() } catch { Write-Verbose ("Port probe cleanup failed: " + $_.Exception.Message) } }
 
     [void](New-Item -ItemType Directory -Path $workspace,$mockData,$runtimeRoot -Force)
-    Write-Host "[INFO] Isolated workspace: $workspace" -ForegroundColor Cyan
+    Write-Information -MessageData ("[INFO] Isolated workspace: $workspace") -InformationAction Continue
     $base = New-IsolatedBuild '0.0.7' (Join-Path $workspace 'build-0.0.7')
     $update = New-IsolatedBuild '0.0.8' (Join-Path $workspace 'build-0.0.8')
     $updateZipName = Split-Path -Leaf $update.Zip
@@ -135,7 +137,7 @@ try {
         try {
             $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8080/healthz' -TimeoutSec 2
             if ($health.status -eq 'ok' -and $health.scenario -eq 'normal' -and @($health.release_versions) -contains '0.0.8') { $healthy = $true; break }
-        } catch { }
+        } catch { Write-Verbose ("Transient check failed: " + $_.Exception.Message) }
         $serverProcess.Refresh()
         if ($serverProcess.HasExited) { break }
     }
@@ -148,14 +150,14 @@ try {
     $initialEntry = Get-ManifestEntry $initialManifest 'プログラム/PCRoomManager.ps1'
     Assert-That ((Get-Sha256 $appPath) -ceq ([string]$initialEntry.sha256).ToLowerInvariant()) 'Initial app hash does not match its signed manifest.'
 
-    Write-Host '更新確認ダイアログで「はい」を選択してください。更新後アプリの完了通知を閉じ、アプリを通常終了してください。' -ForegroundColor Yellow
-    Write-Host 'PC一覧は空のテストデータです。リモートPC操作は実行されません。' -ForegroundColor Yellow
+    Write-Information -MessageData ('更新確認ダイアログで「はい」を選択してください。更新後アプリの完了通知を閉じ、アプリを通常終了してください。') -InformationAction Continue
+    Write-Information -MessageData ('PC一覧は空のテストデータです。リモートPC操作は実行されません。') -InformationAction Continue
     $appProcess = Start-Process -FilePath $ps51 -ArgumentList @('-NoLogo','-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"' + $appPath + '"')) -WorkingDirectory $runtimeRoot -PassThru
     $initialId = [int]$appProcess.Id
     $started = $false
     $startupLimit = (Get-Date).AddSeconds(45)
     while ((Get-Date) -lt $startupLimit) {
-        if (@(Get-AppProcesses $appPath | Where-Object { [int]$_.ProcessId -eq $initialId }).Count -gt 0) { $started = $true; break }
+        if (@(Get-AppProcessInfo $appPath | Where-Object { [int]$_.ProcessId -eq $initialId }).Count -gt 0) { $started = $true; break }
         $appProcess.Refresh()
         if ($appProcess.HasExited) { break }
         Start-Sleep -Milliseconds 500
@@ -174,7 +176,7 @@ try {
     $restartLimit = (Get-Date).AddSeconds(90)
     $newProcess = $null
     while ((Get-Date) -lt $restartLimit) {
-        $newProcess = Get-AppProcesses $appPath | Where-Object { [int]$_.ProcessId -ne $initialId } | Select-Object -First 1
+        $newProcess = Get-AppProcessInfo $appPath | Where-Object { [int]$_.ProcessId -ne $initialId } | Select-Object -First 1
         if ($newProcess) { break }
         Start-Sleep -Milliseconds 500
     }
@@ -188,10 +190,10 @@ try {
         Assert-That ($installedHash -ceq ([string]$entry.sha256).ToLowerInvariant()) "Installed file hash mismatch: $relative"
         if ($relative -ceq 'プログラム/PCRoomManager.ps1') { $updatedHash = $installedHash }
     }
-    Write-Host '[PASS] All managed files replaced from signed package; app restarted.' -ForegroundColor Green
+    Write-Information -MessageData ('[PASS] All managed files replaced from signed package; app restarted.') -InformationAction Continue
 
     [void](Read-Host '更新完了通知を閉じ、更新後アプリを通常終了したらEnter')
-    Assert-That (@(Get-AppProcesses $appPath).Count -eq 0) 'The isolated test app is still running.'
+    Assert-That (@(Get-AppProcessInfo $appPath).Count -eq 0) 'The isolated test app is still running.'
     Assert-That ((Get-Sha256 (Join-Path $userData '受け入れ試験センチネル.txt')) -ceq $userHash) 'User-data sentinel changed.'
     Assert-That ((Get-Sha256 (Join-Path $logs '受け入れ試験センチネル.txt')) -ceq $logHash) 'Log sentinel changed.'
     $appLog = Join-Path $logs 'PCRoomManager.log'
@@ -222,8 +224,8 @@ try {
     $passed = $true
 }
 catch {
-    Write-Host ("[FAIL] " + $_.Exception.Message) -ForegroundColor Red
-    Write-Host ("Workspace retained: " + $workspace) -ForegroundColor Yellow
+    Write-Information -MessageData (("[FAIL] " + $_.Exception.Message)) -InformationAction Continue
+    Write-Information -MessageData (("Workspace retained: " + $workspace)) -InformationAction Continue
     throw
 }
 finally {
