@@ -4,7 +4,7 @@ param()
 
 $ErrorActionPreference = "Stop"
 $fixturePath = Join-Path $PSScriptRoot "fixtures\v0.0.9\Update-Application.ps1"
-$expectedSha256 = "B265C7FD0F65967D9C8D8A73F914B5AFECFEEA1A"
+$expectedBlobSha = "b265c7fd0f65967d9c8d8a73f914b5afecfeea1a"
 $passed = 0
 $failed = 0
 
@@ -19,7 +19,7 @@ $gitObjectBytes = New-Object byte[] ($gitHeader.Length + $fixtureBytes.Length)
 [Buffer]::BlockCopy($fixtureBytes,0,$gitObjectBytes,$gitHeader.Length,$fixtureBytes.Length)
 $gitSha1 = New-Object System.Security.Cryptography.SHA1CryptoServiceProvider
 try { $actualBlobSha = [BitConverter]::ToString($gitSha1.ComputeHash($gitObjectBytes)).Replace("-","").ToLowerInvariant() } finally { $gitSha1.Dispose() }
-if ($actualBlobSha -cne $expectedSha256.ToLowerInvariant()) {
+if ($actualBlobSha -cne $expectedBlobSha) {
     throw "v0.0.9 Updater fixtureのGit Blob SHAが公開版と一致しません: $actualBlobSha"
 }
 $passed++
@@ -27,7 +27,7 @@ Write-Output "[PASS] v0.0.9 updater fixture SHA-256"
 
 $tokens = $null
 $parseErrors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile($fixturePath,[ref]$tokens,[ref]$parseErrors)
+[void][System.Management.Automation.Language.Parser]::ParseFile($fixturePath,[ref]$tokens,[ref]$parseErrors)
 if ($parseErrors.Count -gt 0) {
     foreach ($parseError in $parseErrors) {
         Write-Output ("[FAIL] Parser: line {0}: {1}" -f $parseError.Extent.StartLineNumber,$parseError.Message)
