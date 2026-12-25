@@ -45,12 +45,16 @@ function Wait-ForFile {
     return (Test-Path -LiteralPath $Path -PathType Leaf)
 }
 
-[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSUseShouldProcessForStateChangingFunctions","","Justification="隔離テストが起動したPIDだけを終了します。")]
 function Stop-TestProcess {
-    param([int]$ProcessId)
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSUseShouldProcessForStateChangingFunctions","","Justification="隔離テストが起動したプロセスだけを終了します。")]
+    param([int]$ProcessId,[string]$ExpectedCommandLine)
     if ($ProcessId -gt 0 -and $ProcessId -ne $PID) {
-        try { Stop-Process -Id $ProcessId -Force -ErrorAction Stop }
-        catch { $null = $_ }
+        try {
+            $processInfo = Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $ProcessId) -ErrorAction Stop
+            if ($processInfo -and $processInfo.CommandLine -and $processInfo.CommandLine.Contains($ExpectedCommandLine)) {
+                Stop-Process -Id $ProcessId -Force -ErrorAction Stop
+            }
+        } catch { $null = $_ }
     }
 }
 
@@ -220,7 +224,7 @@ Start-Sleep -Seconds 120
     $bootstrapArguments = '-NoProfile -ExecutionPolicy Bypass -File {0} -UpdateCompletedVersion {1} -NonInteractive' -f (ConvertTo-QuotedArgument $targetBootstrapPath),$version
     $bootstrapProcess = Start-Process -FilePath $powerShellExe -ArgumentList $bootstrapArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $bootstrapStdout -RedirectStandardError $bootstrapStderr
     if (-not $bootstrapProcess.WaitForExit(30000)) {
-        Stop-TestProcess -ProcessId $bootstrapProcess.Id
+        Stop-TestProcess -ProcessId $bootstrapProcess.Id -ExpectedCommandLine $targetBootstrapPath
         throw "Bootstrapプロセスが30秒以内に終了しませんでした。"
     }
     $bootstrapOutput = if (Test-Path -LiteralPath $bootstrapStdout) { [IO.File]::ReadAllText($bootstrapStdout) } else { "" }
@@ -261,13 +265,14 @@ Start-Sleep -Seconds 120
     Write-TestResult -Name "updated-app-start-arguments" -Success $appLaunchArgsValid -Detail "更新後アプリにVersion/Channelが渡されたことを確認"
     if (-not $appLaunchArgsValid) { throw "更新後アプリの起動引数が一致しません。" }
     $appProcessId = [int]$appRecord.processId
-    $expectedAppHash = (Get-FileHash -LiteralPath $dummyAppPath -Algorithm SHA256).Hash
-    $managedFilesValid = (
-        (Get-FileHash -LiteralPath (Join-Path $targetRoot "プログラム\PCRoomManager.ps1") -Algorithm SHA256).Hash -ieq $expectedAppHash -and
-        (Test-Path -LiteralPath (Join-Path $targetRoot "プログラム\Update-Application.ps1") -PathType Leaf) -and
-        (Test-Path -LiteralPath (Join-Path $targetRoot "プログラム\モジュール\PortableLayout.psm1") -PathType Leaf) -and
-        (Test-Path -LiteralPath (Join-Path $targetRoot "PCRoomManager.vbs") -PathType Leaf)
-    )
+    $managedFilesValid = $true
+    foreach ($file in $releaseFiles) {
+        $installedPath = Join-Path $targetRoot ($file.path.Replace("/",[IO.Path]::DirectorySeparatorChar))
+        if (-not (Test-Path -LiteralPath $installedPath -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $installedPath -Algorithm SHA256).Hash -ine (Get-FileHash -LiteralPath $file.fullPath -Algorithm SHA256).Hash) {
+            $managedFilesValid = $false
+        }
+    }
     Write-TestResult -Name "managed-files-installed" -Success $managedFilesValid -Detail "署名済み4管理ファイルの配置"
 
     $dataPreserved = (Get-FileHash -LiteralPath $preservedDataPath -Algorithm SHA256).Hash -ieq $preservedDataHash
@@ -289,8 +294,8 @@ Start-Sleep -Seconds 120
     Write-Output ("[FAIL] bootstrap-integration-harness: " + $_.Exception.Message)
     $script:failed++
 } finally {
-    if ($appProcessId -gt 0) { Stop-TestProcess -ProcessId $appProcessId }
-    if ($updaterProcessId -gt 0) { Stop-TestProcess -ProcessId $updaterProcessId }
+    if ($appProcessId -gt 0) { Stop-TestProcess -ProcessId $appProcessId -ExpectedCommandLine (Join-Path $targetRoot "プログラム\PCRoomManager.ps1") }
+    if ($updaterProcessId -gt 0) { Stop-TestProcess -ProcessId $updaterProcessId -ExpectedCommandLine "BootstrapStaging" }
     if ($bootstrapProcess -and -not $bootstrapProcess.HasExited) { Stop-TestProcess -ProcessId $bootstrapProcess.Id }
     if ($serverJob) {
         Stop-Job -Job $serverJob -ErrorAction SilentlyContinue
