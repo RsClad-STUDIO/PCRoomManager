@@ -294,6 +294,7 @@ function Test-BootstrapPortableArchive {
 }
 
 $stagingPath = $null
+$handoffStarted = $false
 try {
     if ($bootstrapVersion -notmatch '^\d+\.\d+\.\d+$' -or $bootstrapChannel -notin @("beta","stable") -or
         $portableAsset -cne ("PCRoomManager-v" + $bootstrapVersion + "-portable.zip")) {
@@ -315,13 +316,13 @@ try {
     $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -TargetScriptPath "{1}" -ArchivePath "{2}" -ExpectedVersion "{3}" -ParentProcessId {4} -NonInteractive' -f $updaterPath,$targetScriptPath,$zipPath,$bootstrapVersion,$PID
     $process = Start-Process -FilePath $powerShellExe -ArgumentList $argumentLine -WindowStyle Hidden -PassThru -ErrorAction Stop
     if (-not $process -or $process.Id -le 0) { throw "新Updaterを起動できませんでした。" }
+    $handoffStarted = $true
     Write-Output ("BOOTSTRAP_HANDOFF: Version={0}; UpdaterPID={1}" -f $bootstrapVersion,$process.Id)
 } catch {
     Show-BootstrapFailure -Message ("新Updaterへの移行を開始できませんでした。現在のファイル構成は変更していません。" + [Environment]::NewLine + $_.Exception.Message) -NonInteractive:$NonInteractive
 } finally {
     # ZIPは新Updaterが読み終わるまで必要なため、Updater側のfinallyで専用領域ごと削除する。
-    if ($stagingPath -and -not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
-        # 起動失敗時のみ削除する。起動後の処理中ファイルには触れない。
-        if (-not $process) { try { Remove-Item -LiteralPath $stagingPath -Recurse -Force -ErrorAction SilentlyContinue } catch { $null = $_ } }
+    if ($stagingPath -and -not $handoffStarted) {
+        try { Remove-Item -LiteralPath $stagingPath -Recurse -Force -ErrorAction SilentlyContinue } catch { $null = $_ }
     }
 }
