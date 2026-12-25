@@ -118,6 +118,69 @@ try {
         (Test-Path -LiteralPath $releaseModulePath -PathType Leaf)
     Write-TestResult -Name "manifest-version-hashes" -Success $versionMatch -Detail "Manifest v2・4ファイルのサイズ/SHA-256・APP_VERSION・UPDATE_CHANNEL・VBS起動先を照合"
     if (-not $versionMatch) { throw "manifestとアプリ/Updaterのバージョンまたはハッシュが一致しません。" }
+    # アプリ側のダウンロード検証関数を実ソースから取り出し、Windows区切り文字を含むZIPを検証する。
+    $downloadScriptMatch = [regex]::Match($appText, '(?s)\$downloadScript\s*=\s*@''(?<Script>.*?)''@')
+    if (-not $downloadScriptMatch.Success) { throw "アプリ側の更新ダウンロードスクリプトを取得できません。" }
+    $embeddedTokens = $null
+    $embeddedErrors = $null
+    $embeddedAst = [System.Management.Automation.Language.Parser]::ParseInput(
+        $downloadScriptMatch.Groups["Script"].Value,
+        [ref]$embeddedTokens,
+        [ref]$embeddedErrors
+    )
+    if ($embeddedErrors.Count -gt 0) { throw "アプリ側更新スクリプトのParser検証に失敗しました。" }
+    foreach ($functionName in @("Get-ReleaseZipEntryBytes","Test-ExtractSignedReleaseArchive")) {
+        $functionAst = $embeddedAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
+        }, $true)
+        if (-not $functionAst) { throw "アプリ側更新検証関数が見つかりません: $functionName" }
+        Invoke-Expression $functionAst.Extent.Text
+    }
+
+    $windowsSeparatorZip = Join-Path $testRoot "windows-separator-release.zip"
+    $windowsSeparatorDestination = Join-Path $testRoot "windows-separator-expanded"
+    $fixtureStream = $null
+    $fixtureArchive = $null
+    try {
+        $fixtureStream = [IO.File]::Open($windowsSeparatorZip,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $fixtureArchive = New-Object System.IO.Compression.ZipArchive($fixtureStream,[System.IO.Compression.ZipArchiveMode]::Create,$true)
+        $fixtureEntries = @(
+            @{ ZipPath = "PCRoomManager.vbs"; SourcePath = $releaseLauncherPath },
+            @{ ZipPath = "プログラム\PCRoomManager.ps1"; SourcePath = $releaseAppPath },
+            @{ ZipPath = "プログラム\Update-Application.ps1"; SourcePath = $releaseUpdaterPath },
+            @{ ZipPath = "プログラム\モジュール\PortableLayout.psm1"; SourcePath = $releaseModulePath },
+            @{ ZipPath = "release-manifest.json"; SourcePath = $manifestPath },
+            @{ ZipPath = "release-manifest.sig"; SourcePath = (Join-Path $expandedPath "release-manifest.sig") }
+        )
+        foreach ($fixture in $fixtureEntries) {
+            $entry = $fixtureArchive.CreateEntry($fixture.ZipPath,[System.IO.Compression.CompressionLevel]::Optimal)
+            $entryStream = $entry.Open()
+            try {
+                $bytes = [IO.File]::ReadAllBytes($fixture.SourcePath)
+                $entryStream.Write($bytes,0,$bytes.Length)
+            } finally {
+                $entryStream.Dispose()
+            }
+        }
+    } finally {
+        if ($fixtureArchive) { $fixtureArchive.Dispose() }
+        if ($fixtureStream) { $fixtureStream.Dispose() }
+    }
+
+    $null = Test-ExtractSignedReleaseArchive -ArchivePath $windowsSeparatorZip -DestinationPath $windowsSeparatorDestination -ExpectedVersion $version -PublicKeyXml $publicKeyXml
+    $windowsSeparatorFilesValid = $true
+    foreach ($path in @("PCRoomManager.vbs",$appPathInPackage,$updaterPathInPackage,$modulePathInPackage)) {
+        $extractedPath = Join-Path $windowsSeparatorDestination ($path.Replace("/",[IO.Path]::DirectorySeparatorChar))
+        $sourcePath = Join-Path $expandedPath ($path.Replace("/",[IO.Path]::DirectorySeparatorChar))
+        if (-not (Test-Path -LiteralPath $extractedPath -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $extractedPath -Algorithm SHA256).Hash -ine (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash) {
+            $windowsSeparatorFilesValid = $false
+        }
+    }
+    Write-TestResult -Name "application-windows-zip-separators" -Success $windowsSeparatorFilesValid -Detail "アプリ側の署名・Manifest・SHA-256検証でWindows区切り文字を正規化して展開"
+    if (-not $windowsSeparatorFilesValid) { throw "Windows区切り文字を含む配布ZIPをアプリ側で正しく検証・展開できませんでした。" }
+
 
     $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $checksumText = [IO.File]::ReadAllText($checksumPath).Trim()
