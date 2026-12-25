@@ -48,13 +48,15 @@ $testPaths = @(
     (Join-Path $PSScriptRoot "Test-Phase3Regression.ps1"),
     (Join-Path $PSScriptRoot "Test-SafeUpdateStaging.ps1"),
     (Join-Path $PSScriptRoot "Test-PortableLayoutMigration.ps1"),
-    (Join-Path $PSScriptRoot "Test-BootstrapSecurity.ps1")
+    (Join-Path $PSScriptRoot "Test-BootstrapSecurity.ps1"),
+    (Join-Path $PSScriptRoot "Test-BootstrapIntegration.ps1")
 )
 $scriptPaths = @(
     (Join-Path $repoRoot "PCRoomManager.ps1"),
     (Join-Path $repoRoot "Update-Application.ps1"),
     (Join-Path $repoRoot "Bootstrap-Update.ps1"),
     (Join-Path $PSScriptRoot "Test-BootstrapSecurity.ps1"),
+    (Join-Path $PSScriptRoot "Test-BootstrapIntegration.ps1"),
     (Join-Path $repoRoot "Build-Release.ps1"),
     (Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"),
     (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
@@ -177,4 +179,4 @@ if ($failed.Count -gt 0) {
     throw ("更新機能の隔離テストに失敗しました: {0}/{1}" -f $failed.Count,$results.Count)
 }
 Write-Output ("[PASS] Parser / Analyzer / 更新機能テスト {0} 項目が完了しました。" -f $results.Count)
-Write-Output "[INFO] 実Updaterによる置換・実アプリ終了・再起動・リモートPC操作は行っていません。"
+Write-Output "[INFO] 実Updaterの置換・終了・再起動は隔離Runtime内のテストアプリで検証しました。製品GUI・実端末・リモートPC操作は行っていません。"
