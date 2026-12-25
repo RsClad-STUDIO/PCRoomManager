@@ -4,10 +4,15 @@ param()
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appPath = Join-Path $repoRoot "PCRoomManager.ps1"
+$updaterPath = Join-Path $repoRoot "Update-Application.ps1"
 $tokens = $null
 $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($appPath,[ref]$tokens,[ref]$parseErrors)
 if ($parseErrors.Count -gt 0) { throw "PCRoomManager.ps1 のParserエラー: $($parseErrors[0].Message)" }
+$updaterTokens = $null
+$updaterParseErrors = $null
+$updaterAst = [System.Management.Automation.Language.Parser]::ParseFile($updaterPath,[ref]$updaterTokens,[ref]$updaterParseErrors)
+if ($updaterParseErrors.Count -gt 0) { throw "Update-Application.ps1 のParserエラー: $($updaterParseErrors[0].Message)" }
 foreach ($functionName in @("Select-UpdateRelease","Format-UpdateVersionLabel")) {
     $nodes = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName },$true))
     if ($nodes.Count -ne 1) { throw "$functionName を一意に取得できません: $($nodes.Count) 件" }
@@ -42,6 +47,28 @@ try {
         $versionLabelAssignments[0].Right.Extent.Text.Contains("APP_VERSION") -and
         $versionLabelAssignments[0].Right.Extent.Text.Contains("UPDATE_CHANNEL"))
     Write-TestResult -Name "status-bar-version-channel-wiring" -Success $versionLabelWired -Detail "右下のバージョン表示は共通Formatterとアプリの更新チャンネルを使用"
+    $completionFunction = @($ast.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq "Show-UpdateCompletionNotification"
+    },$true))
+    $completionFunctionWired = ($completionFunction.Count -eq 1 -and
+        $completionFunction[0].Extent.Text.Contains("Format-UpdateVersionLabel") -and
+        $completionFunction[0].Extent.Text.Contains('$Channel -eq "beta"'))
+    $completionCallWired = $ast.Extent.Text.Contains('Show-UpdateCompletionNotification -Version $Script:UpdateCompletedVersion -Channel $Script:UpdateCompletedChannel')
+    Write-TestResult -Name "completion-dialog-channel-label" -Success ($completionFunctionWired -and $completionCallWired) -Detail "更新完了ダイアログはUpdaterから受け取ったチャンネルでBeta表記を決定"
+    $confirmBlock = @($ast.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and
+        $node.Extent.Text.Contains('$currentLabel')
+    },$true))
+    $noticeChannelCaptured = ($confirmBlock.Count -eq 1 -and
+        $confirmBlock[0].Extent.Text.Contains('-IsBeta $isBetaChannel') -and
+        $ast.Extent.Text.Contains('$isBetaChannel = ([string]$Script:CONST.UPDATE_CHANNEL -eq "beta")'))
+    Write-TestResult -Name "update-notice-channel-capture" -Success $noticeChannelCaptured -Detail "更新確認クロージャはBeta判定をローカル変数として捕捉"
+    $updaterChannelWired = ($updaterAst.Extent.Text.Contains('-UpdateCompletedChannel "{2}"') -and
+        $updaterAst.Extent.Text.Contains('[string]$manifest.channel'))
+    Write-TestResult -Name "updater-propagates-signed-channel" -Success $updaterChannelWired -Detail "Updaterは署名検証済みManifest v2のchannelを更新後アプリへ渡す"
     $releases=@((Get-ReleaseFixture -Version "1.2.0" -Prerelease $false),(Get-ReleaseFixture -Version "1.3.0" -Prerelease $true),(Get-ReleaseFixture -Version "1.1.0" -Prerelease $false),(Get-ReleaseFixture -Version "1.5.0" -Prerelease $true -Draft $true),(Get-ReleaseFixture -Version "1.6.0" -Prerelease $true -Draft $false -AssetsValid $false),(Get-ReleaseFixture -Version "1.4.0" -Prerelease $false))
     $betaPrerelease=Select-UpdateRelease -Releases @($releases[0],$releases[1]) -Channel beta -CurrentVersion "1.0.0"
     Write-TestResult -Name "beta-selects-prerelease" -Success ($betaPrerelease.Available -and $betaPrerelease.Version -eq "1.3.0" -and $betaPrerelease.Prerelease) -Detail "Betaは公開Prereleaseを候補に含める"
