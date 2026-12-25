@@ -90,7 +90,6 @@ try {
     $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
     try { $legacySignatureValid = $rsa.VerifyData($legacyManifestBytes,$sha256,$legacySignature) } finally { $sha256.Dispose() }
     $legacyManifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($legacyManifestBytes))
-    $legacyUpdaterPath = Join-Path $legacyExpandedPath "Update-Application.ps1"
     $fixtureUpdaterHash = (Get-FileHash -LiteralPath $legacyUpdaterFixture -Algorithm SHA256).Hash
     $legacyContractValid = $legacySignatureValid -and $legacyManifest.version -eq $version -and
         $legacyManifest.appFile -ceq "PCRoomManager.ps1" -and
