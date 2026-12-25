@@ -15,6 +15,9 @@
 )
 
 $ErrorActionPreference = "Stop"
+
+# Get-FileHashを含む標準コマンドを、NoProfile環境でも確実に利用できるようにする。
+Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
