@@ -57,14 +57,28 @@ try {
         $completionFunction[0].Extent.Text.Contains('$Channel -eq "beta"'))
     $completionCallWired = $ast.Extent.Text.Contains('Show-UpdateCompletionNotification -Version $Script:UpdateCompletedVersion -Channel $Script:UpdateCompletedChannel')
     Write-TestResult -Name "completion-dialog-channel-label" -Success ($completionFunctionWired -and $completionCallWired) -Detail "更新完了ダイアログはUpdaterから受け取ったチャンネルでBeta表記を決定"
-    $confirmBlock = @($ast.FindAll({
+    $confirmAssignments = @($ast.FindAll({
         param($node)
-        $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and
-        $node.Extent.Text.Contains('$currentLabel')
+        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $node.Left.Extent.Text -eq '$confirmUpdate'
     },$true))
-    $noticeChannelCaptured = ($confirmBlock.Count -eq 1 -and
-        $confirmBlock[0].Extent.Text.Contains('-IsBeta $isBetaChannel') -and
-        $ast.Extent.Text.Contains('$isBetaChannel = ([string]$Script:CONST.UPDATE_CHANNEL -eq "beta")'))
+    $channelAssignments = @($ast.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $node.Left.Extent.Text -eq '$isBetaChannel'
+    },$true))
+    $confirmBlocks = @()
+    if ($confirmAssignments.Count -eq 1) {
+        $confirmBlocks = @($confirmAssignments[0].Right.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst]
+        },$true))
+    }
+    $noticeChannelCaptured = ($confirmAssignments.Count -eq 1 -and
+        $channelAssignments.Count -eq 1 -and
+        $confirmBlocks.Count -eq 1 -and
+        $channelAssignments[0].Extent.StartOffset -lt $confirmAssignments[0].Extent.StartOffset -and
+        $confirmBlocks[0].Extent.Text.Contains('-IsBeta $isBetaChannel'))
     Write-TestResult -Name "update-notice-channel-capture" -Success $noticeChannelCaptured -Detail "更新確認クロージャはBeta判定をローカル変数として捕捉"
     $updaterChannelWired = ($updaterAst.Extent.Text.Contains('-UpdateCompletedChannel "{2}"') -and
         $updaterAst.Extent.Text.Contains('[string]$manifest.channel'))
