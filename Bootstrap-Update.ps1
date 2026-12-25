@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
     [string]$UpdateCompletedVersion,
@@ -191,7 +191,7 @@ function Save-BootstrapDownload {
     throw "ダウンロードに失敗しました。"
 }
 
-function Get-BootstrapZipEntryBytes {
+function Read-BootstrapZipEntry {
     param([object]$Entry,[long]$MaximumBytes)
     if ($Entry.Length -lt 0 -or $Entry.Length -gt $MaximumBytes) {
         throw ("ZIP内ファイルのサイズ上限を超えています: " + $Entry.FullName)
@@ -271,8 +271,8 @@ function Test-BootstrapPortableArchive {
         if ($entries.Count -ne $expectedEntries.Count) { throw "portable ZIPのファイル数が一致しません。" }
         foreach ($name in $expectedEntries) { if (-not $entries.ContainsKey($name)) { throw ("必要なファイルがありません: " + $name) } }
 
-        $manifestBytes = Get-BootstrapZipEntryBytes $entries["release-manifest.json"] 64KB
-        $signatureText = [Text.Encoding]::UTF8.GetString((Get-BootstrapZipEntryBytes $entries["release-manifest.sig"] 4KB)).Trim()
+        $manifestBytes = Read-BootstrapZipEntry $entries["release-manifest.json"] 64KB
+        $signatureText = [Text.Encoding]::UTF8.GetString((Read-BootstrapZipEntry $entries["release-manifest.sig"] 4KB)).Trim()
         try { $signature = [Convert]::FromBase64String($signatureText) } catch { throw "署名ファイルのBase64形式が不正です。" }
         $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
         $sha = New-Object Security.Cryptography.SHA256CryptoServiceProvider
@@ -302,7 +302,7 @@ function Test-BootstrapPortableArchive {
             if (-not $manifestFiles.ContainsKey($path)) { throw ("マニフェストに必要なファイルがありません: " + $path) }
             $entry = $entries[$path]
             if ([long]$entry.Length -ne [long]$manifestFiles[$path].size) { throw ("ファイルサイズが一致しません: " + $path) }
-            $bytes = Get-BootstrapZipEntryBytes $entry $limits[$path]
+            $bytes = Read-BootstrapZipEntry $entry $limits[$path]
             $hasher = [Security.Cryptography.SHA256]::Create()
             try { $actualHash = [BitConverter]::ToString($hasher.ComputeHash($bytes)).Replace("-","") } finally { $hasher.Dispose() }
             if ($actualHash -ine [string]$manifestFiles[$path].sha256) { throw ("SHA-256が一致しません: " + $path) }
