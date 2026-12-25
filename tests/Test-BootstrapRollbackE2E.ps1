@@ -137,8 +137,9 @@ $global:LegacyApplicationRestored = $true
         throw "Bootstrapプロセスが45秒以内に終了しませんでした。"
     }
 
-    $stdout = if (Test-Path -LiteralPath $stdoutPath) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
-    $stderr = if (Test-Path -LiteralPath $stderrPath) { [IO.File]::ReadAllText($stderrPath) } else { "" }
+    $stdoutEncoding = [Console]::OutputEncoding
+    $stdout = if (Test-Path -LiteralPath $stdoutPath) { [IO.File]::ReadAllText($stdoutPath,$stdoutEncoding) } else { "" }
+    $stderr = if (Test-Path -LiteralPath $stderrPath) { [IO.File]::ReadAllText($stderrPath,$stdoutEncoding) } else { "" }
     $requestValid = (Test-Path -LiteralPath $requestMarker -PathType Leaf) -and
         ([IO.File]::ReadAllText($requestMarker).StartsWith("GET $expectedAssetPath "))
     Write-TestResult -Name "bootstrap-loopback-download-attempt" -Success $requestValid -Detail "許可したループバックURLへportable ZIPを要求"
