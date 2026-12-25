@@ -347,6 +347,9 @@ try {
     if ($process.HasExited) { throw "新Updaterが起動直後に終了しました。" }
     $handoffStarted = $true
     Write-Output ("BOOTSTRAP_HANDOFF: Version={0}; UpdaterPID={1}" -f $bootstrapVersion,$process.Id)
+    # v0.0.9旧Updaterは、置換後アプリが3秒後も動作中か確認する。
+    # 新UpdaterはBootstrapの終了を待つため、旧Updaterの確認完了後にBootstrapを終了する。
+    if ($UpdateCompletedVersion) { Start-Sleep -Seconds 4 }
 } catch {
     $failureMessage = $_.Exception.Message
     try {
