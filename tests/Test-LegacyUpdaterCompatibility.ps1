@@ -12,9 +12,15 @@ if (-not (Test-Path -LiteralPath $fixturePath -PathType Leaf)) {
     throw "v0.0.9互換fixtureが見つかりません: $fixturePath"
 }
 
-$actualSha256 = (Get-FileHash -LiteralPath $fixturePath -Algorithm SHA256).Hash
-if ($actualSha256 -cne $expectedSha256) {
-    throw "v0.0.9 Updater fixtureのSHA-256が公開版のBlob固定値と一致しません: $actualSha256"
+$fixtureBytes = [IO.File]::ReadAllBytes($fixturePath)
+$gitHeader = [Text.Encoding]::ASCII.GetBytes(("blob {0}`0" -f $fixtureBytes.Length))
+$gitObjectBytes = New-Object byte[] ($gitHeader.Length + $fixtureBytes.Length)
+[Buffer]::BlockCopy($gitHeader,0,$gitObjectBytes,0,$gitHeader.Length)
+[Buffer]::BlockCopy($fixtureBytes,0,$gitObjectBytes,$gitHeader.Length,$fixtureBytes.Length)
+$gitSha1 = New-Object System.Security.Cryptography.SHA1CryptoServiceProvider
+try { $actualBlobSha = [BitConverter]::ToString($gitSha1.ComputeHash($gitObjectBytes)).Replace("-","").ToLowerInvariant() } finally { $gitSha1.Dispose() }
+if ($actualBlobSha -cne $expectedSha256.ToLowerInvariant()) {
+    throw "v0.0.9 Updater fixtureのGit Blob SHAが公開版と一致しません: $actualBlobSha"
 }
 $passed++
 Write-Output "[PASS] v0.0.9 updater fixture SHA-256"
