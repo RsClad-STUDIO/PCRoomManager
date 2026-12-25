@@ -220,7 +220,7 @@ Windows PowerShell 5.1の対話デスクトップ環境で実行してくださ�
 - FiddlerのHTTPS復号・AutoResponderはテスト対象の通信に限定して使用し、テスト後は無効化してください。
 - GUIテストはWindows PowerShell 5.1の対話デスクトップ上で実行してください。ロック画面・リモートセッション切断中など、UI Automationが操作できない状態では実行できません。
 
-## 6. 現行ポータブル版のGUI更新受け入れ試験（Manifest v2）
+## 9. 現行ポータブル版のGUI更新受け入れ試験（Manifest v2）
 
 現在の「プログラム」配下の配置とManifest v2を対象に、ローカル疑似Releaseサーバーを使って実際のGUI更新・Updater引き継ぎ・ファイル置換・アプリ再起動を確認します。旧配置を前提とする従来のGUI/Channel acceptanceスクリプトの代わりに使用してください。
 
