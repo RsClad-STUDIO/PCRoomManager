@@ -56,7 +56,8 @@ try {
 
     $version = "9.8.7"
     $buildScript = Join-Path $testRoot "Build-Release.ps1"
-    $powerShellExe = Join-Path $PSHOME "powershell.exe"
+    $powerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    if (-not (Test-Path -LiteralPath $powerShellExe -PathType Leaf)) { throw "Windows PowerShell 5.1 が見つかりません: $powerShellExe" }
     $stdoutPath = Join-Path $testRoot "build.stdout.txt"
     $stderrPath = Join-Path $testRoot "build.stderr.txt"
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -Version {1} -SigningKeyPath {2} -Channel Beta -BootstrapSourcePath {3} -LegacyUpdaterSourcePath {4}' -f (ConvertTo-QuotedArgument $buildScript),$version,(ConvertTo-QuotedArgument $privateKeyPath),(ConvertTo-QuotedArgument $bootstrapSourcePath),(ConvertTo-QuotedArgument $legacyUpdaterFixture)
