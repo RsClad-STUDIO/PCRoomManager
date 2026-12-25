@@ -85,8 +85,10 @@ $global:LegacyApplicationRestored = $true
     [IO.File]::WriteAllText($targetScriptPath,$bootstrapText,(New-Object Text.UTF8Encoding($true)))
 
     # ループバックだけで404を返し、portable ZIP取得失敗後の旧アプリ復元経路へ進める。
-    $serverJob = Start-Job -ArgumentList $port,$requestMarker,$serverReadyMarker -ScriptBlock {
-        param($listenPort,$markerPath,$readyPath)
+    $serverJob = Start-Job -ScriptBlock {
+        $listenPort = $using:port
+        $markerPath = $using:requestMarker
+        $readyPath = $using:serverReadyMarker
         $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,[int]$listenPort)
         $listener.Start()
         [IO.File]::WriteAllText($readyPath,"ready")
