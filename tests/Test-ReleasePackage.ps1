@@ -30,13 +30,13 @@ try {
     $privateKeyPath = Join-Path $testRoot "test-private-key.xml"
     $publicKeyXml = $rsa.ToXmlString($false)
     [IO.File]::WriteAllText($privateKeyPath,$rsa.ToXmlString($true),(New-Object Text.UTF8Encoding($false)))
-    foreach ($name in @("Build-Release.ps1","PCRoomManager.ps1","Update-Application.ps1")) {
+    foreach ($name in @("Build-Release.ps1","PCRoomManager.ps1","Update-Application.ps1","Bootstrap-Update.ps1")) {
         Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination (Join-Path $testRoot $name)
     }
     $testModuleDirectory = Join-Path $testRoot "プログラム\モジュール"
     [void](New-Item -ItemType Directory -Path $testModuleDirectory -Force)
     Copy-Item -LiteralPath (Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1") -Destination (Join-Path $testModuleDirectory "PortableLayout.psm1")
-    foreach ($name in @("PCRoomManager.ps1","Update-Application.ps1")) {
+    foreach ($name in @("PCRoomManager.ps1","Update-Application.ps1","Bootstrap-Update.ps1")) {
         $keyFile = Join-Path $testRoot $name
         $keyText = [IO.File]::ReadAllText($keyFile,[Text.Encoding]::UTF8)
         $keyPattern = '(?m)^(\$publicKeyXml\s*=\s*")[^"\r\n]+(")\r?$'
@@ -47,12 +47,7 @@ try {
     }
 
     $legacyUpdaterFixture = Join-Path $repoRoot "tests\fixtures\v0.0.9\Update-Application.ps1"
-    $bootstrapSourcePath = Join-Path $testRoot "Bootstrap.ps1"
-    $bootstrapSource = '$publicKeyXml = "' + $publicKeyXml + '"' + [Environment]::NewLine +
-        '$bootstrapVersion = "__PCR_VERSION__"' + [Environment]::NewLine +
-        '$bootstrapChannel = "__PCR_CHANNEL__"' + [Environment]::NewLine +
-        '$portableAsset = "__PCR_PORTABLE_ASSET__"' + [Environment]::NewLine
-    [IO.File]::WriteAllText($bootstrapSourcePath,$bootstrapSource,(New-Object Text.UTF8Encoding($true)))
+    $bootstrapSourcePath = Join-Path $testRoot "Bootstrap-Update.ps1"
 
     $version = "9.8.7"
     $buildScript = Join-Path $testRoot "Build-Release.ps1"
