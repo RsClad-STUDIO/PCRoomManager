@@ -16,6 +16,9 @@ $serverJob = $null
 $bootstrapProcess = $null
 $updaterProcessId = 0
 $appProcessId = 0
+$appMarker = $null
+$targetRoot = $null
+$targetBootstrapPath = $null
 $testRsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider(2048)
 
 function Write-TestResult {
@@ -284,7 +287,13 @@ Start-Sleep -Seconds 120
     Write-Output ("[FAIL] bootstrap-integration-harness: " + $_.Exception.Message)
     $script:failed++
 } finally {
-    if ($appProcessId -gt 0) { Stop-TestProcess -ProcessId $appProcessId -ExpectedCommandLine (Join-Path $targetRoot "プログラム\PCRoomManager.ps1") }
+    if ($appProcessId -eq 0 -and $appMarker -and (Test-Path -LiteralPath $appMarker -PathType Leaf)) {
+        try {
+            $failedAppRecord = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($appMarker,[Text.Encoding]::UTF8))
+            $appProcessId = [int]$failedAppRecord.processId
+        } catch { $appProcessId = 0 }
+    }
+    if ($appProcessId -gt 0 -and $targetRoot) { Stop-TestProcess -ProcessId $appProcessId -ExpectedCommandLine (Join-Path $targetRoot "プログラム\PCRoomManager.ps1") }
     if ($updaterProcessId -gt 0) { Stop-TestProcess -ProcessId $updaterProcessId -ExpectedCommandLine "BootstrapStaging" }
     if ($bootstrapProcess -and -not $bootstrapProcess.HasExited) { Stop-TestProcess -ProcessId $bootstrapProcess.Id -ExpectedCommandLine $targetBootstrapPath }
     if ($serverJob) {
