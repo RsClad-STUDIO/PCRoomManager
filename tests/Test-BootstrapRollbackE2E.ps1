@@ -83,11 +83,10 @@ $global:LegacyApplicationRestored = $true
     if (-not $bootstrapText.Contains($productionUrl)) { throw "Bootstrapの固定Release URLを特定できません。" }
     $bootstrapText = $bootstrapText.Replace($productionUrl,$testUrl)
     [IO.File]::WriteAllText($targetScriptPath,$bootstrapText,(New-Object Text.UTF8Encoding($true)))
-    $bootstrapHash = (Get-FileHash -LiteralPath $targetScriptPath -Algorithm SHA256).Hash
 
     # ループバックだけで404を返し、portable ZIP取得失敗後の旧アプリ復元経路へ進める。
-    $serverJob = Start-Job -ArgumentList $port,$expectedAssetPath,$requestMarker,$serverReadyMarker -ScriptBlock {
-        param($listenPort,$expectedPath,$markerPath,$readyPath)
+    $serverJob = Start-Job -ArgumentList $port,$requestMarker,$serverReadyMarker -ScriptBlock {
+        param($listenPort,$markerPath,$readyPath)
         $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,[int]$listenPort)
         $listener.Start()
         [IO.File]::WriteAllText($readyPath,"ready")
