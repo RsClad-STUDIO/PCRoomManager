@@ -40,7 +40,7 @@ if ($actualBlobSha -cne $expectedBlobSha) {
     throw "v0.0.9 Updater fixtureのGit Blob SHAが公開版と一致しません: $actualBlobSha"
 }
 $passed++
-Write-Output "[PASS] v0.0.9 updater fixture SHA-256"
+Write-Output "[PASS] v0.0.9 updater fixture Git Blob SHA"
 
 $tokens = $null
 $parseErrors = $null
