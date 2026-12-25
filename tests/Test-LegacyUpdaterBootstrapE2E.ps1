@@ -155,13 +155,17 @@ Start-Sleep -Seconds 120
     $legacyUpdaterText = $legacyUpdaterText.Replace($legacyKeyMatch.Groups["Key"].Value,$testPublicKeyXml)
     $legacyUpdaterPath = Join-Path $testRoot "Update-Application-v0.0.9-test.ps1"
     [IO.File]::WriteAllText($legacyUpdaterPath,$legacyUpdaterText,(New-Object Text.UTF8Encoding($true)))
+    # 旧v0.0.9 UpdaterはZIP内のUpdater本体と実行中自身のSHA-256一致を要求する。
+    # テスト用公開鍵へ差し替えたfixtureコピーを、旧Manifest v1の4ファイル目として同梱する。
+    $legacyPayloadUpdaterPath = Join-Path $legacyPayloadRoot "Update-Application.ps1"
+    Copy-Item -LiteralPath $legacyUpdaterPath -Destination $legacyPayloadUpdaterPath -ErrorAction Stop
 
     $legacyManifest = [ordered]@{
         version = $version
         appFile = "PCRoomManager.ps1"
         updaterFile = "Update-Application.ps1"
         appSha256 = (Get-FileHash -LiteralPath $legacyBootstrapPayloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        updaterSha256 = (Get-FileHash -LiteralPath $legacyUpdaterPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        updaterSha256 = (Get-FileHash -LiteralPath $legacyPayloadUpdaterPath -Algorithm SHA256).Hash.ToLowerInvariant()
     }
     $legacyManifestBytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $legacyManifest -Depth 4))
     [IO.File]::WriteAllBytes((Join-Path $legacyPayloadRoot "release-manifest.json"),$legacyManifestBytes)
