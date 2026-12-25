@@ -79,8 +79,15 @@ try {
     if ($LASTEXITCODE -ne 0 -or $branch -cne 'fix/initial-issue-remediation') { throw 'Wrong Git branch.' }
     & git -C $repoRoot merge-base --is-ancestor $ExpectedBaseCommit HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Expected base commit is not an ancestor of HEAD.' }
-    $status = @(& git -C $repoRoot status --porcelain --untracked-files=all)
-    if ($LASTEXITCODE -ne 0 -or $status.Count -gt 0) { throw 'Working tree is not clean.' }
+    $trackedStatus = @(& git -C $repoRoot status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0 -or $trackedStatus.Count -gt 0) { throw 'Tracked working-tree changes exist; commit or safely preserve them before acceptance.' }
+    $allowedUntrackedDirectories = @('バックアップ/','ログ/','利用者データ/','状態/')
+    $untracked = @(& git -C $repoRoot ls-files --others --exclude-standard --directory)
+    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect untracked files.' }
+    $unexpectedUntracked = @($untracked | Where-Object { $_ -notin $allowedUntrackedDirectories })
+    if ($unexpectedUntracked.Count -gt 0) {
+        throw ('Unexpected untracked files exist: ' + ($unexpectedUntracked -join ', '))
+    }
 
     $python = Get-Command python.exe -ErrorAction SilentlyContinue
     Assert-That ($null -ne $python) 'Python 3 python.exe must be available on PATH.'
