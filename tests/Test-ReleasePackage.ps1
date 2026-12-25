@@ -146,6 +146,8 @@ try {
         $fixtureStream = [IO.File]::Open($windowsSeparatorZip,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
         $fixtureArchive = [System.IO.Compression.ZipArchive]::new($fixtureStream,[System.IO.Compression.ZipArchiveMode]::Create,$true)
         $fixtureEntries = @(
+            @{ ZipPath = "プログラム\"; SourcePath = $null },
+            @{ ZipPath = "プログラム\モジュール\"; SourcePath = $null },
             @{ ZipPath = "PCRoomManager.vbs"; SourcePath = $releaseLauncherPath },
             @{ ZipPath = "プログラム\PCRoomManager.ps1"; SourcePath = $releaseAppPath },
             @{ ZipPath = "プログラム\Update-Application.ps1"; SourcePath = $releaseUpdaterPath },
@@ -155,6 +157,7 @@ try {
         )
         foreach ($fixture in $fixtureEntries) {
             $entry = $fixtureArchive.CreateEntry($fixture.ZipPath,[System.IO.Compression.CompressionLevel]::Optimal)
+            if ($null -eq $fixture.SourcePath) { continue }
             $entryStream = $entry.Open()
             try {
                 $bytes = [IO.File]::ReadAllBytes($fixture.SourcePath)
