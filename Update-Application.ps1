@@ -781,7 +781,7 @@ try {
 
     $powerShellExecutableName = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
     $powerShellExe = Join-Path $PSHOME $powerShellExecutableName
-    $arguments = '-NoProfile -STA -File "{0}" -UpdateCompletedVersion "{1}"' -f $installedAppPath,$ExpectedVersion
+    $arguments = '-NoProfile -STA -File "{0}" -UpdateCompletedVersion "{1}" -UpdateCompletedChannel "{2}"' -f $installedAppPath,$ExpectedVersion,[string]$manifest.channel
     $newProcess = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -PassThru -ErrorAction Stop
     Start-Sleep -Seconds 3
     $newProcess.Refresh()
