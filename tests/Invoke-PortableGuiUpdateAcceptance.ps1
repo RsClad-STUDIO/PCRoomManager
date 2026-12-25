@@ -31,8 +31,9 @@ function Get-ManifestEntry([object]$Manifest,[string]$RelativePath) {
 }
 function Get-AppProcesses([string]$AppPath) {
     $full = [IO.Path]::GetFullPath($AppPath)
+    $appCommand = '-File "' + $full + '"'
     @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($full,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+        Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($appCommand,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
 }
 function New-IsolatedBuild([string]$Version,[string]$BuildRoot) {
     [void](New-Item -ItemType Directory -Path (Join-Path $BuildRoot 'プログラム\モジュール') -Force)
@@ -93,6 +94,9 @@ try {
     Write-Host "[INFO] Isolated workspace: $workspace" -ForegroundColor Cyan
     $base = New-IsolatedBuild '0.0.7' (Join-Path $workspace 'build-0.0.7')
     $update = New-IsolatedBuild '0.0.8' (Join-Path $workspace 'build-0.0.8')
+    $updateZipName = Split-Path -Leaf $update.Zip
+    Copy-Item -LiteralPath $update.Zip -Destination (Join-Path $mockData $updateZipName)
+    Copy-Item -LiteralPath ($update.Zip + '.sha256') -Destination (Join-Path $mockData ($updateZipName + '.sha256'))
     Copy-Item -LiteralPath $base.Zip -Destination (Join-Path $runtimeRoot 'initial-package.zip')
     Expand-Archive -LiteralPath (Join-Path $runtimeRoot 'initial-package.zip') -DestinationPath $runtimeRoot
 
@@ -168,10 +172,16 @@ try {
         Start-Sleep -Milliseconds 500
     }
     Assert-That ($null -ne $newProcess) 'Updated app restart was not detected.'
-    $updatedEntry = Get-ManifestEntry $update.Manifest 'プログラム/PCRoomManager.ps1'
-    $updatedHash = Get-Sha256 $appPath
-    Assert-That ($updatedHash -ceq ([string]$updatedEntry.sha256).ToLowerInvariant()) 'Installed app hash does not match signed 0.0.8 package.'
-    Write-Host '[PASS] Signed app replacement and process restart.' -ForegroundColor Green
+    $updatedHash = $null
+    foreach ($relative in @('PCRoomManager.vbs','プログラム/PCRoomManager.ps1','プログラム/Update-Application.ps1','プログラム/モジュール/PortableLayout.psm1')) {
+        $entry = Get-ManifestEntry $update.Manifest $relative
+        $installedPath = Join-Path $runtimeRoot ($relative.Replace('/','\\'))
+        Assert-That (Test-Path -LiteralPath $installedPath -PathType Leaf) "Updated managed file missing: $relative"
+        $installedHash = Get-Sha256 $installedPath
+        Assert-That ($installedHash -ceq ([string]$entry.sha256).ToLowerInvariant()) "Installed file hash mismatch: $relative"
+        if ($relative -ceq 'プログラム/PCRoomManager.ps1') { $updatedHash = $installedHash }
+    }
+    Write-Host '[PASS] All managed files replaced from signed package; app restarted.' -ForegroundColor Green
 
     [void](Read-Host '更新完了通知を閉じ、更新後アプリを通常終了したらEnter')
     Assert-That (@(Get-AppProcesses $appPath).Count -eq 0) 'The isolated test app is still running.'
