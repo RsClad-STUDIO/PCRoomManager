@@ -142,7 +142,7 @@ if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
 
 Write-Output ""
 Write-Output "===== 更新機能の隔離テスト ====="
-$windowsPowerShellExe = Join-Path $env:SystemRoot "System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+$windowsPowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
 if (-not (Test-Path -LiteralPath $windowsPowerShellExe -PathType Leaf)) {
     throw "Windows PowerShell 5.1実行ファイルが見つかりません: $windowsPowerShellExe"
 }
