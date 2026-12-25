@@ -79,7 +79,6 @@ $tokens = $null
 $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($appPath, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count -gt 0) { throw "Application AST parse failed: $($parseErrors[0].Message)" }
-
 $appSource = Get-Content -LiteralPath $appPath -Raw -Encoding UTF8
 $seatButtonsInitialization = [regex]::Matches($appSource, '(?m)^\$Script:SeatButtons\s*=\s*@\(\)\s*(?:#.*)?
 
@@ -371,6 +370,7 @@ Assert-SeatEdit "SeatButtons is initialized exactly once before Form.Shown" (
     $shownRegistration.Success -and
     $seatButtonsInitialization[0].Index -lt $shownRegistration.Index
 )
+
 
 # Extract the actual event handlers and Undo function from the application source.
 $dragStartText = Get-AstAssignmentScriptBlock -Ast $ast -VariableName "SeatDragStart"
