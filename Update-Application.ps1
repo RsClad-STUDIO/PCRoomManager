@@ -779,7 +779,8 @@ try {
         Write-UpdaterLog -Message ("Updated managed file: {0}" -f $relative)
     }
 
-    $powerShellExe = Join-Path $PSHOME "powershell.exe"
+    $powerShellExecutableName = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
+    $powerShellExe = Join-Path $PSHOME $powerShellExecutableName
     $arguments = '-NoProfile -STA -File "{0}" -UpdateCompletedVersion "{1}"' -f $installedAppPath,$ExpectedVersion
     $newProcess = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -PassThru -ErrorAction Stop
     Start-Sleep -Seconds 3
@@ -808,7 +809,8 @@ try {
             Write-UpdateTransactionState -Status "RolledBack" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $failure
             Write-UpdaterLog -Level WARN -Message "Update snapshot restored."
             if (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf) {
-                $powerShellExe = Join-Path $PSHOME "powershell.exe"
+                $powerShellExecutableName = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
+                $powerShellExe = Join-Path $PSHOME $powerShellExecutableName
                 $arguments = '-NoProfile -STA -File "{0}"' -f $TargetScriptPath
                 Start-Process -FilePath $powerShellExe -ArgumentList $arguments -ErrorAction Stop
                 $failure += [Environment]::NewLine + "旧アプリケーションを再起動しました。"
