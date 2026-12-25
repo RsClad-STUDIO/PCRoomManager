@@ -151,6 +151,13 @@ $Script:SelectedSeats = New-Object 'System.Collections.Generic.List[System.Windo
 $Script:UnknownActionTargets = New-Object 'System.Collections.Generic.List[object]'
 $Script:AppClosingState = [PSCustomObject]@{ Allowed = $false }
 $Script:ActionRunning = $false  # アクション実行中フラグ。StrictMode有効化後に参照されるため先に初期化する。
+$Script:EditMode = $false  # 座席レイアウト編集モード。
+$Script:AppClosing = $false  # 終了処理開始フラグ。
+$Script:PingRunning = $false  # Ping非同期処理の実行状態。
+$Script:PingHasCompleted = $false  # 初回Ping完了状態。
+$Script:ActiveActionContext = $null  # 現在のリモート操作コンテキスト。
+$Script:ToolTip = $null  # 座席ボタンのツールチップ。
+$Script:CloseWaitTimer = $null  # 終了時の操作完了待機タイマー。
 
 # ウィンドウサイズ(config.json から上書きされる。デフォルトは定数値)
 $Script:WindowWidth    = $Script:CONST.WINDOW_WIDTH
