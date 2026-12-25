@@ -16,8 +16,9 @@ if ($AnalyzerWorker) {
         if ([string]::IsNullOrWhiteSpace($AnalyzerPath)) {
             throw "AnalyzerPathが指定されていません。"
         }
+        Import-Module PSScriptAnalyzer -ErrorAction Stop
         if (-not (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue)) {
-            throw "PSScriptAnalyzerが見つかりません。"
+            throw "PSScriptAnalyzerを読み込めませんでした。"
         }
         if ($ExcludeTestEventRule) {
             $workerFindings = @(Invoke-ScriptAnalyzer -Path $AnalyzerPath -ExcludeRule "PSUseShouldProcessForStateChangingFunctions")
@@ -90,12 +91,11 @@ if ($parseFailed) { throw "PowerShell Parser検証に失敗しました。" }
 
 Write-Output ""
 Write-Output "===== PSScriptAnalyzer検証 ====="
-if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
-    $analyzerResults = New-Object System.Collections.Generic.List[object]
-    $powerShell7Exe = Join-Path $PSHOME "pwsh.exe"
-    if (-not (Test-Path -LiteralPath $powerShell7Exe -PathType Leaf)) {
-        throw "PowerShell 7実行ファイルが見つかりません: $powerShell7Exe"
-    }
+$windowsPowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+if (-not (Test-Path -LiteralPath $windowsPowerShellExe -PathType Leaf)) {
+    throw "Windows PowerShell 5.1実行ファイルが見つかりません: $windowsPowerShellExe"
+}
+$analyzerResults = New-Object System.Collections.Generic.List[object]
     foreach ($path in ($scriptPaths | Select-Object -Unique)) {
         # ファイルごとに独立プロセスで実行し、Analyzerの静的状態や
         # 呼び出し元Runspaceのスレッド状態が相互干渉しないようにする。
@@ -113,7 +113,7 @@ if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
             $workerArguments += "-ExcludeTestEventRule"
         }
 
-        $workerOutput = @(& $powerShell7Exe @workerArguments 2>&1)
+        $workerOutput = @(& $windowsPowerShellExe @workerArguments 2>&1)
         $workerExitCode = $LASTEXITCODE
         if ($workerExitCode -ne 0) {
             $details = ($workerOutput | Out-String).Trim()
@@ -135,14 +135,10 @@ if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
         $analyzerResults | Format-Table -AutoSize
         throw ("PSScriptAnalyzerで {0} 件の指摘が見つかりました。" -f $analyzerResults.Count)
     }
-    Write-Output "[PASS] PSScriptAnalyzer: 指摘なし（ファイル別プロセス実行）"
-} else {
-    Write-Warning "PSScriptAnalyzerが見つからないため、この検証のみスキップしました。"
-}
+Write-Output "[PASS] PSScriptAnalyzer: 指摘なし（Windows PowerShell 5.1のファイル別プロセス実行）"
 
 Write-Output ""
 Write-Output "===== 更新機能の隔離テスト ====="
-$windowsPowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
 if (-not (Test-Path -LiteralPath $windowsPowerShellExe -PathType Leaf)) {
     throw "Windows PowerShell 5.1実行ファイルが見つかりません: $windowsPowerShellExe"
 }
