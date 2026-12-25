@@ -36,6 +36,7 @@ $checks = [ordered]@{
     "localappdata-acl-staging" = $source.Contains('BootstrapStaging') -and $source.Contains('$security.SetAccessRuleProtection($true,$false)') -and $source.Contains('$security.SetOwner($sid)')
     "legacy-app-rollback-on-bootstrap-failure" = $source.Contains("Restore-LegacyApplicationAfterBootstrapFailure") -and $source.Contains('$TargetPath + ".previous"')
     "verified-updater-handoff" = $source.Contains(' -TargetScriptPath "{1}" -ArchivePath "{2}"') -and $source.Contains('$handoffStarted = $true')
+    "legacy-updater-health-check-grace" = $source.Contains('if ($UpdateCompletedVersion) { Start-Sleep -Seconds 4 }')
     "updater-cleans-bootstrap-stage" = $updater.Contains('"BootstrapStaging"') -and $updater.Contains('$archiveTempRoot = $candidateTempRoot')
     "no-implicit-webrequest-redirect" = -not $source.Contains('Invoke-WebRequest')
 }
