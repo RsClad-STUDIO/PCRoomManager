@@ -166,6 +166,7 @@ function Invoke-UpdaterScenario {
     $manifestVersion = if ($ManifestValid) { "9.9.9" } else { "9.9.8" }
     $manifest = [ordered]@{
         schemaVersion = 2
+        artifactId = "portable-app"
         version = $manifestVersion
         channel = "beta"
         files = $manifestFiles
