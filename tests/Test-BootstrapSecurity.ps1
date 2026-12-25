@@ -25,7 +25,7 @@ Write-TestResult -Name "bootstrap-powershell-5.1-parser" -Success ($errors.Count
 $source = [IO.File]::ReadAllText($bootstrapPath,[Text.Encoding]::UTF8)
 $updater = [IO.File]::ReadAllText($updaterPath,[Text.Encoding]::UTF8)
 $checks = [ordered]@{
-    "release-version-channel-asset-bound" = @("__PCR_VERSION__","__PCR_CHANNEL__","__PCR_PORTABLE_ASSET__").ForEach({ [regex]::Matches($source,[regex]::Escape($_)).Count -eq 1 }) -notcontains $false
+    "release-version-channel-asset-bound" = (@("__PCR_VERSION__","__PCR_CHANNEL__","__PCR_PORTABLE_ASSET__") | ForEach-Object { [regex]::Matches($source,[regex]::Escape($_)).Count -eq 1 }) -notcontains $false
     "fixed-same-tag-release-url" = $source.Contains('https://github.com/RsClad-STUDIO/PCRoomManager/releases/download/v$bootstrapVersion/$portableAsset')
     "manual-redirect-validation" = $source.Contains('$request.AllowAutoRedirect = $false') -and $source.Contains('$redirect -le 5')
     "github-cdn-host-allowlist" = $source.Contains('"release-assets.githubusercontent.com","objects.githubusercontent.com"')
@@ -34,7 +34,7 @@ $checks = [ordered]@{
     "version-and-channel-binding" = $source.Contains('[string]$manifest.version -cne $bootstrapVersion') -and $source.Contains('[string]$manifest.channel -cne $bootstrapChannel')
     "all-managed-file-hashes" = $source.Contains('$hasher.ComputeHash($bytes)') -and $source.Contains('[string]$manifestFiles[$path].sha256')
     "localappdata-acl-staging" = $source.Contains('BootstrapStaging') -and $source.Contains('$security.SetAccessRuleProtection($true,$false)') -and $source.Contains('$security.SetOwner($sid)')
-    "legacy-app-rollback-on-bootstrap-failure" = $source.Contains("Restore-LegacyApplicationAfterBootstrapFailure") -and $source.Contains("$TargetScriptPath.previous")
+    "legacy-app-rollback-on-bootstrap-failure" = $source.Contains("Restore-LegacyApplicationAfterBootstrapFailure") -and $source.Contains('$TargetPath + ".previous"')
     "verified-updater-handoff" = $source.Contains(' -TargetScriptPath "{1}" -ArchivePath "{2}"') -and $source.Contains('$handoffStarted = $true')
     "updater-cleans-bootstrap-stage" = $updater.Contains('"BootstrapStaging"') -and $updater.Contains('$archiveTempRoot = $candidateTempRoot')
     "no-implicit-webrequest-redirect" = -not $source.Contains('Invoke-WebRequest')
