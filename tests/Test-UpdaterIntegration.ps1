@@ -234,10 +234,23 @@ exit [int]$childExitCode
         $handoffState.RunnerProcess = Start-Process -FilePath $filePath -ArgumentList $runnerArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
         return $handoffState.RunnerProcess
     }.GetNewClosure()
+    # Processオブジェクト自身で終了を待機し、PID再検索やWait-Processの挙動差に依存しない。
+    $parentProcess = $parent
     $closeApplication = {
-        try { Stop-Process -Id $parent.Id -Force -ErrorAction SilentlyContinue } catch { $null = $_ }
-        try { Wait-Process -Id $parent.Id -Timeout 5 -ErrorAction SilentlyContinue } catch { $null = $_ }
-        return ($null -eq (Get-Process -Id $parent.Id -ErrorAction SilentlyContinue))
+        try {
+            $parentProcess.Refresh()
+            if (-not $parentProcess.HasExited) {
+                $parentProcess.Kill()
+            }
+            return [bool]$parentProcess.WaitForExit(5000)
+        } catch {
+            try {
+                $parentProcess.Refresh()
+                return [bool]$parentProcess.HasExited
+            } catch {
+                return $false
+            }
+        }
     }.GetNewClosure()
     $stopUpdater = {
         param($process)
