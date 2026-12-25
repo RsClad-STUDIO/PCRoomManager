@@ -35,16 +35,6 @@ function Get-FreeTcpPort {
     finally { $probe.Stop() }
 }
 
-function Wait-ForFile {
-    param([string]$Path,[int]$TimeoutSeconds = 45)
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    while ((Get-Date) -lt $deadline) {
-        if (Test-Path -LiteralPath $Path -PathType Leaf) { return $true }
-        Start-Sleep -Milliseconds 200
-    }
-    return (Test-Path -LiteralPath $Path -PathType Leaf)
-}
-
 function Stop-TestProcess {
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='隔離テストが起動したプロセスだけを終了します。')]
     param([int]$ProcessId,[string]$ExpectedCommandLine)
@@ -296,7 +286,7 @@ Start-Sleep -Seconds 120
 } finally {
     if ($appProcessId -gt 0) { Stop-TestProcess -ProcessId $appProcessId -ExpectedCommandLine (Join-Path $targetRoot "プログラム\PCRoomManager.ps1") }
     if ($updaterProcessId -gt 0) { Stop-TestProcess -ProcessId $updaterProcessId -ExpectedCommandLine "BootstrapStaging" }
-    if ($bootstrapProcess -and -not $bootstrapProcess.HasExited) { Stop-TestProcess -ProcessId $bootstrapProcess.Id }
+    if ($bootstrapProcess -and -not $bootstrapProcess.HasExited) { Stop-TestProcess -ProcessId $bootstrapProcess.Id -ExpectedCommandLine $targetBootstrapPath }
     if ($serverJob) {
         Stop-Job -Job $serverJob -ErrorAction SilentlyContinue
         Remove-Job -Job $serverJob -Force -ErrorAction SilentlyContinue
