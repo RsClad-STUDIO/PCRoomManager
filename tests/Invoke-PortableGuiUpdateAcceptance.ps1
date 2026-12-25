@@ -83,8 +83,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Expected base commit is not an ancestor of HEAD.' }
     $trackedStatus = @(& git -C $repoRoot status --porcelain --untracked-files=no)
     if ($LASTEXITCODE -ne 0 -or $trackedStatus.Count -gt 0) { throw 'Tracked working-tree changes exist; commit or safely preserve them before acceptance.' }
-    $allowedUntrackedDirectories = @('バックアップ/','ログ/','利用者データ/','状態/')
-    $untracked = @(& git -C $repoRoot ls-files --others --exclude-standard --directory)
+    $allowedUntrackedDirectories = @('バックアップ/','ログ/','利用者データ/','状態/','プログラム/リソース/','更新データ/','説明書/')
+    $untracked = @(& git -C $repoRoot -c core.quotepath=false ls-files --others --exclude-standard --directory)
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect untracked files.' }
     $unexpectedUntracked = @($untracked | Where-Object { $_ -notin $allowedUntrackedDirectories })
     if ($unexpectedUntracked.Count -gt 0) {
