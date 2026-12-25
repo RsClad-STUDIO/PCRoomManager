@@ -46,24 +46,66 @@ try {
         [IO.File]::WriteAllText($keyFile,$keyText,(New-Object Text.UTF8Encoding($true)))
     }
 
+    $legacyUpdaterFixture = Join-Path $repoRoot "tests\fixtures\v0.0.9\Update-Application.ps1"
+    $bootstrapSourcePath = Join-Path $testRoot "Bootstrap.ps1"
+    $bootstrapSource = '$publicKeyXml = "' + $publicKeyXml + '"' + [Environment]::NewLine +
+        '$bootstrapVersion = "__PCR_VERSION__"' + [Environment]::NewLine +
+        '$bootstrapChannel = "__PCR_CHANNEL__"' + [Environment]::NewLine +
+        '$portableAsset = "__PCR_PORTABLE_ASSET__"' + [Environment]::NewLine
+    [IO.File]::WriteAllText($bootstrapSourcePath,$bootstrapSource,(New-Object Text.UTF8Encoding($true)))
+
     $version = "9.8.7"
     $buildScript = Join-Path $testRoot "Build-Release.ps1"
     $powerShellExe = Join-Path $PSHOME "powershell.exe"
     $stdoutPath = Join-Path $testRoot "build.stdout.txt"
     $stderrPath = Join-Path $testRoot "build.stderr.txt"
-    $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -Version {1} -SigningKeyPath {2} -Channel Beta' -f (ConvertTo-QuotedArgument $buildScript),$version,(ConvertTo-QuotedArgument $privateKeyPath)
+    $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -Version {1} -SigningKeyPath {2} -Channel Beta -BootstrapSourcePath {3} -LegacyUpdaterSourcePath {4}' -f (ConvertTo-QuotedArgument $buildScript),$version,(ConvertTo-QuotedArgument $privateKeyPath),(ConvertTo-QuotedArgument $bootstrapSourcePath),(ConvertTo-QuotedArgument $legacyUpdaterFixture)
     $process = Start-Process -FilePath $powerShellExe -ArgumentList $arguments -PassThru -WindowStyle Hidden -Wait -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
     if ($process.ExitCode -ne 0) {
         $details = if (Test-Path -LiteralPath $stderrPath) { [IO.File]::ReadAllText($stderrPath).Trim() } else { "ExitCode=$($process.ExitCode)" }
         throw "リリースパッケージ生成に失敗しました: $details"
     }
 
-    $zipName = "PCRoomManager-v$version.zip"
+    $zipName = "PCRoomManager-v$version-portable.zip"
     $zipPath = Join-Path (Join-Path $testRoot "dist") $zipName
     $checksumPath = "$zipPath.sha256"
+    $legacyZipPath = Join-Path (Join-Path $testRoot "dist") "PCRoomManager-v$version.zip"
     if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf) -or -not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) {
         throw "ZIPまたはSHA-256ファイルが生成されていません。"
     }
+
+    if (-not (Test-Path -LiteralPath $legacyZipPath -PathType Leaf) -or -not (Test-Path -LiteralPath ($legacyZipPath + ".sha256") -PathType Leaf)) {
+        throw "旧互換ZIPまたはSHA-256ファイルが生成されていません。"
+    }
+    $legacyExpandedPath = Join-Path $testRoot "legacy-expanded"
+    Expand-Archive -LiteralPath $legacyZipPath -DestinationPath $legacyExpandedPath -Force
+    $legacyEntries = @(Get-ChildItem -LiteralPath $legacyExpandedPath -File -Recurse | ForEach-Object { $_.FullName.Substring($legacyExpandedPath.Length + 1).Replace('\','/') } | Sort-Object)
+    $legacyExpectedEntries = @("PCRoomManager.ps1","Update-Application.ps1","release-manifest.json","release-manifest.sig")
+    $legacyEntryMatch = (@($legacyEntries) -join "|") -ceq (@($legacyExpectedEntries | Sort-Object) -join "|")
+    Write-TestResult -Name "legacy-package-content" -Success $legacyEntryMatch -Detail ("Entries=" + ($legacyEntries -join ","))
+    if (-not $legacyEntryMatch) { throw "旧互換ZIPの固定4エントリが一致しません。" }
+
+    $legacyManifestBytes = [IO.File]::ReadAllBytes((Join-Path $legacyExpandedPath "release-manifest.json"))
+    $legacySignature = [Convert]::FromBase64String([IO.File]::ReadAllText((Join-Path $legacyExpandedPath "release-manifest.sig")).Trim())
+    $sha256 = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+    try { $legacySignatureValid = $rsa.VerifyData($legacyManifestBytes,$sha256,$legacySignature) } finally { $sha256.Dispose() }
+    $legacyManifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($legacyManifestBytes))
+    $legacyUpdaterPath = Join-Path $legacyExpandedPath "Update-Application.ps1"
+    $fixtureUpdaterHash = (Get-FileHash -LiteralPath $legacyUpdaterFixture -Algorithm SHA256).Hash
+    $legacyContractValid = $legacySignatureValid -and $legacyManifest.version -eq $version -and
+        $legacyManifest.appFile -ceq "PCRoomManager.ps1" -and
+        $legacyManifest.updaterFile -ceq "Update-Application.ps1" -and
+        $legacyManifest.updaterSha256 -ieq $fixtureUpdaterHash -and
+        (Test-Path -LiteralPath (Join-Path $legacyExpandedPath "PCRoomManager.ps1") -PathType Leaf)
+    Write-TestResult -Name "legacy-manifest-v1" -Success $legacyContractValid -Detail "Manifest v1署名・必須フィールド・公開v0.0.9 Updaterハッシュを照合"
+    if (-not $legacyContractValid) { throw "旧互換ArtifactのManifest v1契約が一致しません。" }
+
+    $bootstrapPackaged = [IO.File]::ReadAllText((Join-Path $legacyExpandedPath "PCRoomManager.ps1"))
+    $bootstrapTokensResolved = $bootstrapPackaged.Contains('$bootstrapVersion = "9.8.7"') -and
+        $bootstrapPackaged.Contains('$bootstrapChannel = "beta"') -and
+        $bootstrapPackaged.Contains('$portableAsset = "PCRoomManager-v9.8.7-portable.zip"')
+    Write-TestResult -Name "bootstrap-release-binding" -Success $bootstrapTokensResolved -Detail "Bootstrapのversion/channel/portable asset名を同一リリースへ固定"
+    if (-not $bootstrapTokensResolved) { throw "BootstrapのRelease情報が置換されていません。" }
 
     $expectedEntries = @("PCRoomManager.vbs","release-manifest.json","release-manifest.sig","プログラム/PCRoomManager.ps1","プログラム/Update-Application.ps1","プログラム/モジュール/PortableLayout.psm1")
     $expandedPath = Join-Path $testRoot "expanded"
@@ -109,14 +151,14 @@ try {
         }
     }
     $launcherText = [IO.File]::ReadAllText($releaseLauncherPath)
-    $versionMatch = ($manifest.schemaVersion -eq 2) -and ($manifest.version -eq $version) -and
+    $versionMatch = ($manifest.schemaVersion -eq 2) -and ($manifest.artifactId -ceq "portable-app") -and ($manifest.version -eq $version) -and
         ($manifest.channel -ceq "beta") -and (@($manifest.files).Count -eq 4) -and $fileHashesValid -and
         ($appText -match '(?m)^\s*APP_VERSION\s*=\s*"' + [regex]::Escape($version) + '"') -and
         ($appText -match '(?m)^\s*UPDATE_CHANNEL\s*=\s*"beta"') -and
         ($launcherText.Contains('プログラム\PCRoomManager.ps1')) -and
         (Test-Path -LiteralPath $releaseUpdaterPath -PathType Leaf) -and
         (Test-Path -LiteralPath $releaseModulePath -PathType Leaf)
-    Write-TestResult -Name "manifest-version-hashes" -Success $versionMatch -Detail "Manifest v2・4ファイルのサイズ/SHA-256・APP_VERSION・UPDATE_CHANNEL・VBS起動先を照合"
+    Write-TestResult -Name "manifest-version-hashes" -Success $versionMatch -Detail "Manifest v2 portable-app・4ファイルのサイズ/SHA-256・APP_VERSION・UPDATE_CHANNEL・VBS起動先を照合"
     if (-not $versionMatch) { throw "manifestとアプリ/Updaterのバージョンまたはハッシュが一致しません。" }
     # アプリ側のダウンロード検証関数を実ソースから取り出し、Windows区切り文字を含むZIPを検証する。
     $downloadScriptMatch = [regex]::Match($appText, '(?s)\$downloadScript\s*=\s*@''(?<Script>.*?)''@')
