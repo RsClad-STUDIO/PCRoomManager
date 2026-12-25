@@ -229,7 +229,7 @@ function Invoke-UpdaterScenario {
             $launcherInstalled -and $updaterInstalled -and $moduleInstalled -and $backupExists -and
             $logExists -and $logText.Contains("Portable update completed.") -and $stdout.Contains("UPDATER_SUCCESS: 9.9.9") -and
             $completionValid -and $legacyRootPreserved
-        $diagnostic = "Exit=$updaterExitCode; NewStarted=$newStarted; AppHash=$($installedHash -ceq $expectedHash); Launcher=$launcherInstalled; Updater=$updaterInstalled; Module=$moduleInstalled; Backup=$backupExists; Log=$logExists"
+        $diagnostic = "Exit=$updaterExitCode; ExitCodeNull=$($null -eq $updaterExitCode); ProcessExited=$($updaterProcess.HasExited); ProcessId=$($updaterProcess.Id); ProcessType=$($updaterProcess.GetType().FullName); NewStarted=$newStarted; AppHash=$($installedHash -ceq $expectedHash); Launcher=$launcherInstalled; Updater=$updaterInstalled; Module=$moduleInstalled; Backup=$backupExists; Log=$logExists"
         if (-not $success) {
             if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
             if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
