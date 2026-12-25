@@ -150,6 +150,7 @@ $Script:SelfTeacherPCs  = @()  # 自PC保護対象。Import-Configより前に�
 $Script:SelectedSeats = New-Object 'System.Collections.Generic.List[System.Windows.Forms.Button]'
 $Script:UnknownActionTargets = New-Object 'System.Collections.Generic.List[object]'
 $Script:AppClosingState = [PSCustomObject]@{ Allowed = $false }
+$Script:ActionRunning = $false  # アクション実行中フラグ。StrictMode有効化後に参照されるため先に初期化する。
 
 # ウィンドウサイズ(config.json から上書きされる。デフォルトは定数値)
 $Script:WindowWidth    = $Script:CONST.WINDOW_WIDTH
