@@ -274,6 +274,14 @@ exit [int]$childExitCode
     $logPath = Join-Path (Join-Path $targetRoot "ログ") "Updater.log"
     $logExists = Test-Path -LiteralPath $logPath -PathType Leaf
     $logText = if ($logExists) { [IO.File]::ReadAllText($logPath) } else { "" }
+    $preservedDataValid = $true
+    foreach ($preserved in $preservedFiles) {
+        $preservedPath = Join-Path $targetRoot $preserved.RelativePath
+        if (-not (Test-Path -LiteralPath $preservedPath -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $preservedPath -Algorithm SHA256).Hash -ine $preservedHashes[$preserved.RelativePath]) {
+            $preservedDataValid = $false
+        }
+    }
     if ($ExpectNewApp) {
         $newStarted = Wait-ForFile -Path $NewMarkerPath -TimeoutSeconds 8
         if ($newStarted) {
@@ -297,8 +305,8 @@ exit [int]$childExitCode
         $success = ($updaterExitCode -eq 0) -and $newStarted -and ($installedHash -ceq $expectedHash) -and
             $launcherInstalled -and $updaterInstalled -and $moduleInstalled -and $backupExists -and
             $logExists -and $logText.Contains("Portable update completed.") -and $stdout.Contains("UPDATER_SUCCESS: 9.9.9") -and
-            $completionValid -and $legacyRootPreserved
-        $diagnostic = "Exit=$updaterExitCode; ExitCodeNull=$($null -eq $updaterExitCode); RunnerExited=$($runnerProcess.HasExited); RunnerProcessId=$($runnerProcess.Id); RunnerProcessType=$($runnerProcess.GetType().FullName); ExitCodeMarker=$(Test-Path -LiteralPath $exitCodePath -PathType Leaf); NewStarted=$newStarted; AppHash=$($installedHash -ceq $expectedHash); Launcher=$launcherInstalled; Updater=$updaterInstalled; Module=$moduleInstalled; Backup=$backupExists; Log=$logExists"
+            $completionValid -and $legacyRootPreserved -and $preservedDataValid
+        $diagnostic = "Exit=$updaterExitCode; ExitCodeNull=$($null -eq $updaterExitCode); RunnerExited=$($runnerProcess.HasExited); RunnerProcessId=$($runnerProcess.Id); RunnerProcessType=$($runnerProcess.GetType().FullName); ExitCodeMarker=$(Test-Path -LiteralPath $exitCodePath -PathType Leaf); NewStarted=$newStarted; AppHash=$($installedHash -ceq $expectedHash); Launcher=$launcherInstalled; Updater=$updaterInstalled; Module=$moduleInstalled; Backup=$backupExists; Log=$logExists; UserDataAndLogPreserved=$preservedDataValid"
         if (-not $success) {
             if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
             if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
@@ -318,15 +326,15 @@ exit [int]$childExitCode
         $stdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
         $rollback = $oldUnchanged -and $oldStarted -and $newAppRemoved -and $launcherRemoved -and
             $logText.Contains("Update failed:") -and $logText.Contains("Update snapshot restored.") -and
-            -not $stdout.Contains("UPDATER_SUCCESS:")
-        Write-TestResult -Name $Name -Success $rollback -Detail "OldRootApp=$oldUnchanged; OldRestarted=$oldStarted; NewFilesRemoved=$newAppRemoved; LauncherRemoved=$launcherRemoved"
+            -not $stdout.Contains("UPDATER_SUCCESS:") -and $preservedDataValid
+        Write-TestResult -Name $Name -Success $rollback -Detail "OldRootApp=$oldUnchanged; OldRestarted=$oldStarted; NewFilesRemoved=$newAppRemoved; LauncherRemoved=$launcherRemoved; UserDataAndLogPreserved=$preservedDataValid"
     } else {
         $oldUnchanged = ([IO.File]::ReadAllText($targetScript) -ceq $oldAppText)
         $noUpdateBackup = -not (Test-Path -LiteralPath (Join-Path $targetRoot "バックアップ\更新前") -PathType Container)
         $stdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { [IO.File]::ReadAllText($stdoutPath) } else { "" }
         $prevalidation = $oldUnchanged -and $noUpdateBackup -and $logText.Contains("Update stopped before any managed file was replaced.") -and
-            -not $stdout.Contains("UPDATER_SUCCESS:")
-        Write-TestResult -Name $Name -Success $prevalidation -Detail "OldRootAppUnchanged=$oldUnchanged; NoUpdateBackup=$noUpdateBackup; NoSuccessNotification=$(-not $stdout.Contains('UPDATER_SUCCESS:'))"
+            -not $stdout.Contains("UPDATER_SUCCESS:") -and $preservedDataValid
+        Write-TestResult -Name $Name -Success $prevalidation -Detail "OldRootAppUnchanged=$oldUnchanged; NoUpdateBackup=$noUpdateBackup; NoSuccessNotification=$(-not $stdout.Contains('UPDATER_SUCCESS:')); UserDataAndLogPreserved=$preservedDataValid"
     }
 
     Stop-TestedApp -MarkerPath $oldMarker
