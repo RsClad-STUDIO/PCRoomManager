@@ -394,7 +394,7 @@ function Test-ExtractPortableReleaseArchive {
         }
 
         $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
-        if ($manifest.schemaVersion -ne 2 -or [string]$manifest.version -ne $ExpectedVersion -or
+        if ($manifest.schemaVersion -ne 2 -or [string]$manifest.artifactId -cne "portable-app" -or [string]$manifest.version -ne $ExpectedVersion -or
             [string]$manifest.channel -notin @("beta","stable") -or @($manifest.files).Count -ne $expectedPaths.Count) {
             throw "署名済みマニフェストのスキーマ・バージョン・ファイル一覧が不正です。"
         }
