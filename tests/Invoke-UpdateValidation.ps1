@@ -47,11 +47,14 @@ $testPaths = @(
     (Join-Path $PSScriptRoot "Test-ReleaseChannelSelection.ps1"),
     (Join-Path $PSScriptRoot "Test-Phase3Regression.ps1"),
     (Join-Path $PSScriptRoot "Test-SafeUpdateStaging.ps1"),
-    (Join-Path $PSScriptRoot "Test-PortableLayoutMigration.ps1")
+    (Join-Path $PSScriptRoot "Test-PortableLayoutMigration.ps1"),
+    (Join-Path $PSScriptRoot "Test-BootstrapSecurity.ps1"),
+    (Join-Path $PSScriptRoot "Test-BootstrapSecurity.ps1")
 )
 $scriptPaths = @(
     (Join-Path $repoRoot "PCRoomManager.ps1"),
     (Join-Path $repoRoot "Update-Application.ps1"),
+    (Join-Path $repoRoot "Bootstrap-Update.ps1"),
     (Join-Path $repoRoot "Build-Release.ps1"),
     (Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"),
     (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
