@@ -139,7 +139,7 @@ Start-Sleep -Seconds 120
     $handoffMarker = Join-Path $testRoot "bootstrap-handoff.json"
     $handoffOutputLine = 'Write-Output ("BOOTSTRAP_HANDOFF: Version={0}; UpdaterPID={1}" -f $bootstrapVersion,$process.Id)'
     $handoffInstrumentation = $handoffOutputLine + [Environment]::NewLine +
-        ('[IO.File]::WriteAllText(''' + $handoffMarker.Replace("'","''") + ''',(ConvertTo-Json -InputObject ([ordered]@{ version=$bootstrapVersion; updaterPid=$process.Id; bootstrapPid=$PID }) -Compress),(New-Object Text.UTF8Encoding($false)))')
+        ('[IO.File]::WriteAllText(' + [char]39 + $handoffMarker.Replace("'","''") + [char]39 + ',(ConvertTo-Json -InputObject ([ordered]@{ version=$bootstrapVersion; updaterPid=$process.Id; bootstrapPid=$PID }) -Compress),(New-Object Text.UTF8Encoding($false)))')
     if (-not $bootstrapText.Contains($handoffOutputLine)) { throw "Bootstrap handoff出力箇所を特定できません。" }
     $bootstrapText = $bootstrapText.Replace($handoffOutputLine,$handoffInstrumentation)
 
