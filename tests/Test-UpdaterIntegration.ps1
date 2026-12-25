@@ -171,35 +171,62 @@ function Invoke-UpdaterScenario {
     [void]$script:ParentIds.Add($parent.Id)
     Start-Sleep -Milliseconds 300
 
-    $arguments = @(
+    # Start-Processが返すProcess.ExitCodeに依存せず、子Updater自身の終了コードを
+    # PowerShellランナー経由でファイルへ記録する（Windows PowerShell 5.1対応）。
+    $exitCodePath = Join-Path $scenarioRoot "updater.exitcode"
+    $runnerPath = Join-Path $scenarioRoot "Invoke-UpdaterRunner.ps1"
+    $runnerScript = @'
+param(
+    [string]$PowerShellExe,
+    [string]$UpdaterPath,
+    [string]$TargetScriptPath,
+    [string]$ArchivePath,
+    [string]$ExpectedVersion,
+    [int]$ParentProcessId,
+    [string]$ExitCodePath
+)
+& $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $UpdaterPath -TargetScriptPath $TargetScriptPath -ArchivePath $ArchivePath -ExpectedVersion $ExpectedVersion -ParentProcessId $ParentProcessId -NonInteractive
+$childExitCode = $LASTEXITCODE
+if ($null -eq $childExitCode) { $childExitCode = 1 }
+[IO.File]::WriteAllText($ExitCodePath,[string]$childExitCode,[Text.Encoding]::ASCII)
+exit [int]$childExitCode
+'@
+    [IO.File]::WriteAllText($runnerPath,$runnerScript,(New-Object Text.UTF8Encoding($true)))
+    $runnerArguments = @(
         "-NoProfile",
-        "-ExecutionPolicy Bypass",
-        "-File $(ConvertTo-QuotedArgument $packageUpdater)",
+        "-File $(ConvertTo-QuotedArgument $runnerPath)",
+        "-PowerShellExe $(ConvertTo-QuotedArgument $powershellExe)",
+        "-UpdaterPath $(ConvertTo-QuotedArgument $packageUpdater)",
         "-TargetScriptPath $(ConvertTo-QuotedArgument $targetScript)",
         "-ArchivePath $(ConvertTo-QuotedArgument $archivePath)",
         "-ExpectedVersion 9.9.9",
         "-ParentProcessId $($parent.Id)",
-        "-NonInteractive"
+        "-ExitCodePath $(ConvertTo-QuotedArgument $exitCodePath)"
     ) -join " "
-    $updaterProcess = Start-Process -FilePath $powershellExe -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
-    [void]$script:UpdaterIds.Add($updaterProcess.Id)
+    $runnerProcess = Start-Process -FilePath $powershellExe -ArgumentList $runnerArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+    [void]$script:UpdaterIds.Add($runnerProcess.Id)
     Start-Sleep -Milliseconds 500
     Stop-Process -Id $parent.Id -Force -ErrorAction SilentlyContinue
 
     $deadline = (Get-Date).AddSeconds(60)
     do {
         Start-Sleep -Milliseconds 200
-        $updaterProcess.Refresh()
-    } while (-not $updaterProcess.HasExited -and (Get-Date) -lt $deadline)
-    if (-not $updaterProcess.HasExited) {
-        Stop-Process -Id $updaterProcess.Id -Force -ErrorAction SilentlyContinue
+        $runnerProcess.Refresh()
+    } while (-not $runnerProcess.HasExited -and (Get-Date) -lt $deadline)
+    if (-not $runnerProcess.HasExited) {
+        Stop-Process -Id $runnerProcess.Id -Force -ErrorAction SilentlyContinue
         throw "Updaterが60秒以内に終了しませんでした。"
     }
-    # HasExitedだけではリダイレクト出力の非同期処理が完了していない場合がある。
-    # WaitForExit()で出力ハンドルの解放と終了コードの確定を待つ。
-    $updaterProcess.WaitForExit()
-    $updaterProcess.Refresh()
-    $updaterExitCode = $updaterProcess.ExitCode
+    # ランナーの終了後に出力ハンドルを解放し、Updater子プロセスの終了コード記録を読む。
+    $runnerProcess.WaitForExit()
+    $runnerProcess.Refresh()
+    $updaterExitCode = $null
+    if (Wait-ForFile -Path $exitCodePath -TimeoutSeconds 2) {
+        $parsedExitCode = 0
+        if ([int]::TryParse([IO.File]::ReadAllText($exitCodePath).Trim(),[ref]$parsedExitCode)) {
+            $updaterExitCode = $parsedExitCode
+        }
+    }
 
     $installedApp = Join-Path $programDirectory "PCRoomManager.ps1"
     $logPath = Join-Path (Join-Path $targetRoot "ログ") "Updater.log"
@@ -229,7 +256,7 @@ function Invoke-UpdaterScenario {
             $launcherInstalled -and $updaterInstalled -and $moduleInstalled -and $backupExists -and
             $logExists -and $logText.Contains("Portable update completed.") -and $stdout.Contains("UPDATER_SUCCESS: 9.9.9") -and
             $completionValid -and $legacyRootPreserved
-        $diagnostic = "Exit=$updaterExitCode; ExitCodeNull=$($null -eq $updaterExitCode); ProcessExited=$($updaterProcess.HasExited); ProcessId=$($updaterProcess.Id); ProcessType=$($updaterProcess.GetType().FullName); NewStarted=$newStarted; AppHash=$($installedHash -ceq $expectedHash); Launcher=$launcherInstalled; Updater=$updaterInstalled; Module=$moduleInstalled; Backup=$backupExists; Log=$logExists"
+        $diagnostic = "Exit=$updaterExitCode; ExitCodeNull=$($null -eq $updaterExitCode); RunnerExited=$($runnerProcess.HasExited); RunnerProcessId=$($runnerProcess.Id); RunnerProcessType=$($runnerProcess.GetType().FullName); ExitCodeMarker=$(Test-Path -LiteralPath $exitCodePath -PathType Leaf); NewStarted=$newStarted; AppHash=$($installedHash -ceq $expectedHash); Launcher=$launcherInstalled; Updater=$updaterInstalled; Module=$moduleInstalled; Backup=$backupExists; Log=$logExists"
         if (-not $success) {
             if (Test-Path -LiteralPath $stdoutPath) { $diagnostic += "; stdout=" + ([IO.File]::ReadAllText($stdoutPath).Trim()) }
             if (Test-Path -LiteralPath $stderrPath) { $diagnostic += "; stderr=" + ([IO.File]::ReadAllText($stderrPath).Trim()) }
