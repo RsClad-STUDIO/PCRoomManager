@@ -23,6 +23,30 @@ function Show-BootstrapFailure {
     } catch { Write-Warning $Message }
 }
 
+function Restore-LegacyApplicationAfterBootstrapFailure {
+    param([string]$TargetPath)
+    $backupPath = $TargetPath + ".previous"
+    if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $TargetPath -PathType Leaf)) {
+        return $false
+    }
+    $runningHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+    $targetHash = (Get-FileHash -LiteralPath $TargetPath -Algorithm SHA256).Hash
+    if ($runningHash -ine $targetHash) {
+        throw "Bootstrap実行ファイルが更新後に変更されているため、旧アプリへ戻しません。"
+    }
+    $tempPath = $TargetPath + ".restore-" + [guid]::NewGuid().ToString("N")
+    try {
+        [IO.File]::Copy($backupPath,$tempPath,$false)
+        [IO.File]::Replace($tempPath,$TargetPath,$null,$true)
+        return $true
+    } finally {
+        if (Test-Path -LiteralPath $tempPath -PathType Leaf) {
+            [IO.File]::Delete($tempPath)
+        }
+    }
+}
+
 function Assert-BootstrapNoReparsePoint {
     param([Parameter(Mandatory=$true)][string]$Path)
     $full = [IO.Path]::GetFullPath($Path)
@@ -319,7 +343,15 @@ try {
     $handoffStarted = $true
     Write-Output ("BOOTSTRAP_HANDOFF: Version={0}; UpdaterPID={1}" -f $bootstrapVersion,$process.Id)
 } catch {
-    Show-BootstrapFailure -Message ("新Updaterへの移行を開始できませんでした。現在のファイル構成は変更していません。" + [Environment]::NewLine + $_.Exception.Message) -NonInteractive:$NonInteractive
+    $failureMessage = $_.Exception.Message
+    try {
+        if (Restore-LegacyApplicationAfterBootstrapFailure -TargetPath ([IO.Path]::GetFullPath($PSCommandPath))) {
+            $failureMessage += [Environment]::NewLine + "旧アプリケーションを復元しました。"
+        }
+    } catch {
+        $failureMessage += [Environment]::NewLine + ("旧アプリケーションの復元にも失敗しました: " + $_.Exception.Message)
+    }
+    Show-BootstrapFailure -Message ("新Updaterへの移行を開始できませんでした。" + [Environment]::NewLine + $failureMessage) -NonInteractive:$NonInteractive
 } finally {
     # ZIPは新Updaterが読み終わるまで必要なため、Updater側のfinallyで専用領域ごと削除する。
     if ($stagingPath -and -not $handoffStarted) {
