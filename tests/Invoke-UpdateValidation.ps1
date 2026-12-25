@@ -92,7 +92,10 @@ Write-Output ""
 Write-Output "===== PSScriptAnalyzer検証 ====="
 if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
     $analyzerResults = New-Object System.Collections.Generic.List[object]
-    $powerShellExe = Join-Path $PSHOME "powershell.exe"
+    $powerShell7Exe = Join-Path $PSHOME "pwsh.exe"
+    if (-not (Test-Path -LiteralPath $powerShell7Exe -PathType Leaf)) {
+        throw "PowerShell 7実行ファイルが見つかりません: $powerShell7Exe"
+    }
     foreach ($path in ($scriptPaths | Select-Object -Unique)) {
         # ファイルごとに独立プロセスで実行し、Analyzerの静的状態や
         # 呼び出し元Runspaceのスレッド状態が相互干渉しないようにする。
@@ -110,7 +113,7 @@ if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
             $workerArguments += "-ExcludeTestEventRule"
         }
 
-        $workerOutput = @(& $powerShellExe @workerArguments 2>&1)
+        $workerOutput = @(& $powerShell7Exe @workerArguments 2>&1)
         $workerExitCode = $LASTEXITCODE
         if ($workerExitCode -ne 0) {
             $details = ($workerOutput | Out-String).Trim()
@@ -139,9 +142,9 @@ if (Get-Command Invoke-ScriptAnalyzer -ErrorAction SilentlyContinue) {
 
 Write-Output ""
 Write-Output "===== 更新機能の隔離テスト ====="
-$powerShellExe = Join-Path $PSHOME "powershell.exe"
-if (-not (Test-Path -LiteralPath $powerShellExe -PathType Leaf)) {
-    throw "Windows PowerShell実行ファイルが見つかりません: $powerShellExe"
+$windowsPowerShellExe = Join-Path $env:SystemRoot "System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+if (-not (Test-Path -LiteralPath $windowsPowerShellExe -PathType Leaf)) {
+    throw "Windows PowerShell 5.1実行ファイルが見つかりません: $windowsPowerShellExe"
 }
 
 $results = New-Object System.Collections.Generic.List[object]
@@ -149,7 +152,7 @@ foreach ($testPath in $testPaths) {
     $testName = Split-Path -Leaf $testPath
     Write-Output ""
     Write-Output ("--- {0} ---" -f $testName)
-    & $powerShellExe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $testPath
+    & $windowsPowerShellExe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $testPath
     $exitCode = $LASTEXITCODE
     $passed = ($exitCode -eq 0)
     $resultLabel = if ($passed) { "PASS" } else { "FAIL" }
