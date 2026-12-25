@@ -205,10 +205,14 @@ Updaterはアプリ終了後に同一ボリューム上の一時ファイルで�
 
 ### リリースパッケージの作成
 
+旧v0.0.9向けManifest v1互換ZIPと、新ポータブル向けManifest v2 ZIPを同時に生成します。Bootstrapソースには、アプリ/Updaterと同じRSA公開鍵、および `__PCR_VERSION__`、`__PCR_CHANNEL__`、`__PCR_PORTABLE_ASSET__` の置換トークンをそれぞれ1回ずつ含めてください。Bootstrap未実装の状態ではリリースを生成できません。
+
+
+
 PowerShell 5.1以上でリポジトリのルートから実行します。署名用秘密鍵はローカルの安全な場所に保管し、リポジトリやZIPへ含めないでください。
 
 ~~~powershell
-.\Build-Release.ps1 -Version 0.1.0 -Channel Beta -SigningKeyPath "$env:USERPROFILE\Documents\PCRoomManagerSigning\private-key.xml"
+.\Build-Release.ps1 -Version 0.1.0 -Channel Beta -SigningKeyPath "$env:USERPROFILE\Documents\PCRoomManagerSigning\private-key.xml" -BootstrapSourcePath .\Bootstrap-Update.ps1
 ~~~
 
 `dist/` に `PCRoomManager-v0.1.0.zip` とSHA-256ファイルが生成されます。ZIPにはVBS起動口、`プログラム/` 配下のアプリ・Updater・モジュール、署名済みManifest v2が含まれます。同じバージョンの成果物が存在する場合は上書きせず停止します。GitHub Releaseへの添付・公開は手動で行い、GitHub Actionsは使用しません。
