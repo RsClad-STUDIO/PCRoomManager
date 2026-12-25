@@ -49,6 +49,7 @@ $testPaths = @(
     (Join-Path $PSScriptRoot "Test-SafeUpdateStaging.ps1"),
     (Join-Path $PSScriptRoot "Test-PortableLayoutMigration.ps1"),
     (Join-Path $PSScriptRoot "Test-BootstrapSecurity.ps1"),
+    (Join-Path $PSScriptRoot "Test-LegacyUpdaterBootstrapE2E.ps1"),
     (Join-Path $PSScriptRoot "Test-BootstrapIntegration.ps1")
 )
 $scriptPaths = @(
@@ -56,6 +57,7 @@ $scriptPaths = @(
     (Join-Path $repoRoot "Update-Application.ps1"),
     (Join-Path $repoRoot "Bootstrap-Update.ps1"),
     (Join-Path $PSScriptRoot "Test-BootstrapSecurity.ps1"),
+    (Join-Path $PSScriptRoot "Test-LegacyUpdaterBootstrapE2E.ps1"),
     (Join-Path $PSScriptRoot "Test-BootstrapIntegration.ps1"),
     (Join-Path $repoRoot "Build-Release.ps1"),
     (Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"),
