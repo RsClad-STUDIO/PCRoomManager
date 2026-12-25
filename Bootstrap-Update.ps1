@@ -65,7 +65,7 @@ function Assert-BootstrapNoReparsePoint {
     }
 }
 
-function New-BootstrapStagingDirectory {
+function Initialize-BootstrapStagingDirectory {
     $local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
     $envLocal = [Environment]::GetEnvironmentVariable("LOCALAPPDATA")
     if ([string]::IsNullOrWhiteSpace($local) -or [string]::IsNullOrWhiteSpace($envLocal)) {
@@ -331,7 +331,7 @@ try {
     }
     $targetScriptPath = [IO.Path]::GetFullPath($PSCommandPath)
     if (-not (Test-Path -LiteralPath $targetScriptPath -PathType Leaf)) { throw "Bootstrapの実行ファイルが見つかりません。" }
-    $stagingPath = New-BootstrapStagingDirectory
+    $stagingPath = Initialize-BootstrapStagingDirectory
     $expectedPath = "/RsClad-STUDIO/PCRoomManager/releases/download/v$bootstrapVersion/$portableAsset"
     $downloadUrl = "https://github.com/RsClad-STUDIO/PCRoomManager/releases/download/v$bootstrapVersion/$portableAsset"
     $zipPath = Join-Path $stagingPath $portableAsset
