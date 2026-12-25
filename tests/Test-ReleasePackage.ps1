@@ -135,7 +135,7 @@ try {
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
         }, $true)
         if (-not $functionAst) { throw "アプリ側更新検証関数が見つかりません: $functionName" }
-        Invoke-Expression $functionAst.Extent.Text
+        Set-Item -Path ("Function:\{0}" -f $functionName) -Value $functionAst.Body.GetScriptBlock()
     }
 
     $windowsSeparatorZip = Join-Path $testRoot "windows-separator-release.zip"
@@ -144,7 +144,7 @@ try {
     $fixtureArchive = $null
     try {
         $fixtureStream = [IO.File]::Open($windowsSeparatorZip,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-        $fixtureArchive = New-Object System.IO.Compression.ZipArchive($fixtureStream,[System.IO.Compression.ZipArchiveMode]::Create,$true)
+        $fixtureArchive = [System.IO.Compression.ZipArchive]::new($fixtureStream,[System.IO.Compression.ZipArchiveMode]::Create,$true)
         $fixtureEntries = @(
             @{ ZipPath = "PCRoomManager.vbs"; SourcePath = $releaseLauncherPath },
             @{ ZipPath = "プログラム\PCRoomManager.ps1"; SourcePath = $releaseAppPath },
