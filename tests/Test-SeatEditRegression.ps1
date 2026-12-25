@@ -98,6 +98,7 @@ $selectedSeatsInitialization = [regex]::Matches($appSource, '(?m)^\$Script:Selec
 $unknownTargetsInitialization = [regex]::Matches($appSource, '(?m)^\$Script:UnknownActionTargets\s*=')
 $appClosingInitialization = [regex]::Matches($appSource, '(?m)^\$Script:AppClosingState\s*=')
 $actionRunningInitialization = [regex]::Matches($appSource, '(?m)^\$Script:ActionRunning\s*=\s*\$false\s*(?:#.*)?
+Assert-SeatEdit "Selection, unknown-action, and close state are initialized exactly once" (
     $selectedSeatsInitialization.Count -eq 1 -and
     $unknownTargetsInitialization.Count -eq 1 -and
     $appClosingInitialization.Count -eq 1
