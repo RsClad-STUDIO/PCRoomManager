@@ -13,6 +13,23 @@ if (-not (Test-Path -LiteralPath $fixturePath -PathType Leaf)) {
 }
 
 $fixtureBytes = [IO.File]::ReadAllBytes($fixturePath)
+
+# Gitのtext checkoutでCRLFへ変換された場合も、Git Blobと同じLFへ正規化する。
+# UTF-8 BOMを含む先頭バイトや、それ以外のバイト列はそのまま保持する。
+$normalizedFixtureBytes = New-Object 'System.Collections.Generic.List[byte]'
+for ($index = 0; $index -lt $fixtureBytes.Length; $index++) {
+    if ($fixtureBytes[$index] -eq 13 -and
+        ($index + 1) -lt $fixtureBytes.Length -and
+        $fixtureBytes[$index + 1] -eq 10) {
+        $normalizedFixtureBytes.Add([byte]10)
+        $index++
+        continue
+    }
+
+    $normalizedFixtureBytes.Add($fixtureBytes[$index])
+}
+$fixtureBytes = $normalizedFixtureBytes.ToArray()
+
 $gitHeader = [Text.Encoding]::ASCII.GetBytes(("blob {0}`0" -f $fixtureBytes.Length))
 $gitObjectBytes = New-Object byte[] ($gitHeader.Length + $fixtureBytes.Length)
 [Buffer]::BlockCopy($gitHeader,0,$gitObjectBytes,0,$gitHeader.Length)
