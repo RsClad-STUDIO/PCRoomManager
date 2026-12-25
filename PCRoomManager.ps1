@@ -3273,7 +3273,9 @@ function Test-ExtractSignedReleaseArchive {
                 [System.Windows.Forms.MessageBox]::Show(
                     $message,$title,[System.Windows.Forms.MessageBoxButtons]::OK,$icon) | Out-Null
             }.GetNewClosure()
-            $null = Invoke-ReleaseUpdateDownloadCompletion -Result $result -AppClosing $Script:AppClosing -ActionRunning $Script:ActionRunning -EditMode $Script:EditMode -PowerShellPath (Join-Path $PSHOME "powershell.exe") -TargetScriptPath $Script:AppScriptPath -ParentProcessId $PID -StartProcess $startUpdater -CloseApplication $closeApplication -StopProcess $stopUpdater -WriteLog $writeUpdateLog -ShowMessage $showUpdateMessage
+            $powerShellExecutableName = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
+            $powerShellExecutable = Join-Path $PSHOME $powerShellExecutableName
+            $null = Invoke-ReleaseUpdateDownloadCompletion -Result $result -AppClosing $Script:AppClosing -ActionRunning $Script:ActionRunning -EditMode $Script:EditMode -PowerShellPath $powerShellExecutable -TargetScriptPath $Script:AppScriptPath -ParentProcessId $PID -StartProcess $startUpdater -CloseApplication $closeApplication -StopProcess $stopUpdater -WriteLog $writeUpdateLog -ShowMessage $showUpdateMessage
         })
         $timer.Start()
     } catch {
