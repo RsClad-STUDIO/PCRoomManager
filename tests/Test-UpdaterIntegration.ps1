@@ -376,9 +376,9 @@ try {
 } catch {
     $harnessError = $_
     Write-TestResult -Name "harness" -Success $false -Detail $harnessError.Exception.Message
-    Write-Host ("[HARNESS-DIAGNOSTIC] " + ($harnessError | Format-List * -Force | Out-String -Width 300).Trim())
+    Write-Information -MessageData ("[HARNESS-DIAGNOSTIC] " + ($harnessError | Format-List * -Force | Out-String -Width 300).Trim())
     if ($harnessError.ScriptStackTrace) {
-        Write-Host ("[HARNESS-STACK] " + $harnessError.ScriptStackTrace)
+        Write-Information -MessageData ("[HARNESS-STACK] " + $harnessError.ScriptStackTrace)
     }
 } finally {
     foreach ($processId in (@($script:StartedAppIds.ToArray()) + @($script:ParentIds.ToArray()) + @($script:UpdaterIds.ToArray()))) {
