@@ -356,7 +356,7 @@ exit [int]$childExitCode
             (Test-Path -LiteralPath $oldAppBackup -PathType Leaf) -and
             ((Get-FileHash -LiteralPath $oldAppBackup -Algorithm SHA256).Hash -ceq $oldAppHash) -and
             (Test-Path -LiteralPath $oldLauncherBackup -PathType Leaf) -and
-            ((Get-FileHash -LiteralPath $oldLauncherBackup -Algorithm SHA256).Hash -ceq [string]$launcherBackupRecord[0].oldSha256)
+            ((Get-FileHash -LiteralPath $oldLauncherBackup -Algorithm SHA256).Hash -ieq [string]$launcherBackupRecord[0].oldSha256)
     }
 
     $preservedDataValid = $true
