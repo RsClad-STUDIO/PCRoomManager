@@ -252,7 +252,6 @@ try {
             }
             [IO.File]::Delete($target)
         }
-        $entry.recovered = $true
         $state.updatedAt = [DateTime]::UtcNow.ToString('o')
         Write-StateAtomic -State $state
     }
