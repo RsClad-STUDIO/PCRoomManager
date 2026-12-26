@@ -220,9 +220,9 @@ Windows PowerShell 5.1の対話デスクトップ環境で実行してくださ�
 - FiddlerのHTTPS復号・AutoResponderはテスト対象の通信に限定して使用し、テスト後は無効化してください。
 - GUIテストはWindows PowerShell 5.1の対話デスクトップ上で実行してください。ロック画面・リモートセッション切断中など、UI Automationが操作できない状態では実行できません。
 
-## 9. 現行ポータブル版のGUI更新受け入れ試験（Manifest v2）
+## 9. 旧GUI更新受け入れハーネス（現行branchでは未対応）
 
-現在の「プログラム」配下の配置とManifest v2を対象に、ローカル疑似Releaseサーバーを使って実際のGUI更新・Updater引き継ぎ・ファイル置換・アプリ再起動を確認します。旧配置を前提とする従来のGUI/Channel acceptanceスクリプトの代わりに使用してください。
+この節の Invoke-PortableGuiUpdateAcceptance.ps1 は旧ブランチ・旧Build-Release引数を前提とする履歴上のハーネスです。現在の feature/updater-bootstrap-migration では実行しないでください。現行branchでの通常GUI起動確認には、次節の Invoke-PortableGuiStartupAcceptance.ps1 を使用します。
 
 ### 前提条件
 
@@ -258,3 +258,34 @@ git pull --ff-only
 - 試験用ワークスペースとログは成功・失敗にかかわらず自動削除しません。結果確認後、不要であることを確認してから手動で削除してください。
 
 失敗時は画面に表示されたWorkspaceのパスを保持し、`server.stdout.log`、`server.stderr.log`、アプリの `ログ\PCRoomManager.log` を確認してください。実機GUIの操作は利用者が行うため、このスクリプトの実行完了までは受け入れ試験PASSとは扱いません。
+
+## 10. 現行branchのGUI通常起動・メインウィンドウ単独表示
+
+現在のポータブル配置とBuild-Release.ps1が生成するVBSランチャーを使って通常起動を確認します。更新パッケージの作成や秘密鍵は不要です。
+
+### 前提条件
+
+- Windows PowerShell 5.1で実行します。
+- Python 3の python.exe がPATHに必要です。
+- 127.0.0.1:8080 が未使用である必要があります。既存プロセスは停止しません。
+- Gitブランチは feature/updater-bootstrap-migration、追跡対象の作業ツリーはクリーンである必要があります。
+
+### 実行
+
+リポジトリのルートで実行します。
+
+~~~powershell
+.\tests\Invoke-PortableGuiStartupAcceptance.ps1
+~~~
+
+### 試験内容と安全範囲
+
+- %LOCALAPPDATA%\PCRoomManager-GuiStartup-<GUID> に隔離Runtimeを作成します。
+- アプリ本体、Recoveryスクリプト、PortableLayoutモジュールを一時コピーします。アプリコピーのRelease API URLだけを127.0.0.1:8080のno-updateモックへ変更します。
+- Build-Release.ps1内のVBSランチャーテンプレートをそのまま抽出し、製品生成時と同じUTF-16 LE形式で配置します。
+- モックサーバーは127.0.0.1のみにバインドします。Docker/Fiddlerや実GitHub APIは使用しません。
+- 空のPC一覧を使用します。WOL、Ping対象PCへの操作、シャットダウン、再起動、サインアウトは実行しません。
+- VBSをwscript.exeから非表示起動し、アプリプロセスに属する可視トップレベルウィンドウを列挙します。タイトル「PC教室 リモート管理」のウィンドウが1つだけ存在することを確認します。
+- 目視確認後、表示されたGUIを通常の×で閉じてください。スクリプトがアプリ終了を確認して結果レポートを保存します。
+- 既存のソース、dist、実運用Runtime、利用者データ、USB配置、GitHub Release/tagは変更しません。Workspaceは結果確認用に保持します。
+- これはGUI通常起動の受け入れ試験であり、Updater置換・更新後再起動・実端末操作の試験ではありません。
