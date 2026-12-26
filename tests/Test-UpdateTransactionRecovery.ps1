@@ -12,13 +12,22 @@ $failed = 0
 function Write-TestResult {
     param([string]$Name,[bool]$Success,[string]$Detail='')
     if ($Success) { $script:passed++; Write-Output ('[PASS] ' + $Name) }
-    else { $script:failed++; Write-Output ('[FAIL] ' + $Name + ' ' + $Detail) }
+    else {
+        $script:failed++
+        if ([string]::IsNullOrWhiteSpace($Detail) -and -not [string]::IsNullOrWhiteSpace($script:lastRecoveryDiagnostics)) { $Detail = $script:lastRecoveryDiagnostics }
+        Write-Output ('[FAIL] ' + $Name + ' ' + $Detail)
+    }
 }
 function Get-Hash([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 function Invoke-Recovery([string]$Root) {
     $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $processArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -AppRoot "{1}" -NonInteractive' -f $recoveryPath,$Root
-    $p = Start-Process -FilePath $exe -ArgumentList $processArguments -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Root 'stdout.txt') -RedirectStandardError (Join-Path $Root 'stderr.txt')
+    $stdoutPath = Join-Path $Root 'stdout.txt'
+    $stderrPath = Join-Path $Root 'stderr.txt'
+    $p = Start-Process -FilePath $exe -ArgumentList $processArguments -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+    $stdout = if (Test-Path -LiteralPath $stdoutPath) { [IO.File]::ReadAllText($stdoutPath) } else { '' }
+    $stderr = if (Test-Path -LiteralPath $stderrPath) { [IO.File]::ReadAllText($stderrPath) } else { '' }
+    $script:lastRecoveryDiagnostics = ('ExitCode={0}; STDOUT={1}; STDERR={2}' -f $p.ExitCode,$stdout.Trim(),$stderr.Trim())
     return $p.ExitCode
 }
 function New-Scenario {
