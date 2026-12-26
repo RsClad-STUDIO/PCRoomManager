@@ -128,6 +128,9 @@ try {
     $apiPattern = '(?m)^(\s*RELEASE_API_URL\s*=\s*)"https://api\.github\.com/repos/RsClad-STUDIO/PCRoomManager/releases\?per_page=20"'
     Assert-That ([regex]::Matches($appText,$apiPattern).Count -eq 1) 'Production Release API URL was not found exactly once in the isolated app copy.'
     $appText = [regex]::Replace($appText,$apiPattern,('$1"' + $apiUrl + '"'))
+    $versionPattern = '(?m)^(\s*APP_VERSION\s*=\s*)"0\.0\.0-dev"'
+    Assert-That ([regex]::Matches($appText,$versionPattern).Count -eq 1) 'Development APP_VERSION was not found exactly once in the isolated app copy.'
+    $appText = [regex]::Replace($appText,$versionPattern,'$1"0.0.10"')
     [IO.File]::WriteAllText($appPath,$appText,[Text.UTF8Encoding]::new($true))
 
     # Use the exact VBS launcher template embedded in Build-Release.ps1.
