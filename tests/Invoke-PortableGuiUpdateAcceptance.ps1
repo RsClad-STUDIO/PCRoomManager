@@ -120,7 +120,7 @@ try {
 
     [void](New-Item -ItemType Directory -Path $workspace,$mockData,$runtimeRoot -Force)
     Write-Information -MessageData ("[INFO] Isolated workspace: $workspace") -InformationAction Continue
-    $base = New-IsolatedBuild '0.0.7' (Join-Path $workspace 'build-0.0.7')
+    $base = New-IsolatedBuild '0.0.10' (Join-Path $workspace 'build-0.0.10')
     $update = New-IsolatedBuild '0.0.11' (Join-Path $workspace 'build-0.0.11')
     $updateZipName = Split-Path -Leaf $update.Zip
     Copy-Item -LiteralPath $update.Zip -Destination (Join-Path $mockData $updateZipName)
@@ -154,7 +154,7 @@ try {
     for ($i=0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 500
         try {
-            $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8080/healthz' -TimeoutSec 2
+            $health = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $mockPort + '/healthz') -TimeoutSec 2
             if ($health.status -eq 'ok' -and $health.scenario -eq 'normal' -and @($health.release_versions) -contains '0.0.11') { $healthy = $true; break }
         } catch { Write-Verbose ("Transient check failed: " + $_.Exception.Message) }
         $serverProcess.Refresh()
