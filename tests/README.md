@@ -298,4 +298,4 @@ git pull --ff-only
 .\tests\Invoke-UpdateValidation.ps1
 ```
 
-この検証には、同一パスの排他、異なるパスの独立性、Mutex解放後の再取得を確認する `Test-InstanceMutexIsolation.ps1` が含まれます。
+この検証には、同一パスの排他、異なるパスの独立性、Mutex解放後の再取得を確認する `Test-InstanceMutexIsolation.ps1` が含まれます。Mutexの所有権はスレッド単位であるため、2つ目の取得試行と解放後の再取得は `Invoke-InstanceMutexProbe.ps1` を別PowerShellプロセスとして起動して検証します。同一プロセス・同一スレッドでの再取得を多重起動として誤判定しない構成です。
