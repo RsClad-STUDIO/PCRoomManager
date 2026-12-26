@@ -278,8 +278,9 @@ exit [int]$childExitCode
     }.GetNewClosure()
     $oldAppId = $oldAppProcessId
     $oldAppPathForClose = $installedAppPath
+    $stopTestProcess = ${function:Stop-TestProcess}
     $closeApplication = {
-        Stop-TestProcess -ProcessId $oldAppId -ExpectedCommandLine $oldAppPathForClose
+        & $stopTestProcess -ProcessId $oldAppId -ExpectedCommandLine $oldAppPathForClose
         $deadline = (Get-Date).AddSeconds(8)
         while ((Get-Process -Id $oldAppId -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
             Start-Sleep -Milliseconds 100
