@@ -24,8 +24,10 @@ foreach ($path in @($appSource,$updaterSource,$composePath)) {
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw "docker コマンドが見つかりません。" }
 
 # 既存アプリがある場合はテストを開始しない。
+. (Join-Path $PSScriptRoot 'InstanceMutex.TestHelpers.ps1')
+$existingMutexName = Get-PCRoomManagerInstanceMutexNameFromSource -AppScriptPath $appSource
 $existingInstanceMutex = $null
-try { $existingInstanceMutex = [System.Threading.Mutex]::OpenExisting("Local\PCRoomManager.Instance") } catch { }
+try { $existingInstanceMutex = [System.Threading.Mutex]::OpenExisting($existingMutexName) } catch { }
 if ($existingInstanceMutex) {
     $existingInstanceMutex.Dispose()
     throw "PCRoomManagerが起動しています。既存アプリを通常終了してから実行してください。"

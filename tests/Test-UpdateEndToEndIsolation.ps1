@@ -35,9 +35,11 @@ function Write-TestHost {
     }
 }
 
+. (Join-Path $PSScriptRoot 'InstanceMutex.TestHelpers.ps1')
+$existingMutexName = Get-PCRoomManagerInstanceMutexNameFromSource -AppScriptPath $appSource
 $existingMutex = $null
 try {
-    $existingMutex = [System.Threading.Mutex]::OpenExisting("Local\PCRoomManager.Instance")
+    $existingMutex = [System.Threading.Mutex]::OpenExisting($existingMutexName)
 } catch [System.Threading.WaitHandleCannotBeOpenedException] {
     # 既存Mutexがない状態は、アプリが起動していない正常な状態。
     Write-Verbose "既存のPCRoomManager Mutexはありません。テストを続行します。"

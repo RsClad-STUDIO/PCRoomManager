@@ -289,3 +289,13 @@ git pull --ff-only
 - 目視確認後、表示されたGUIを通常の×で閉じてください。スクリプトがアプリ終了を確認して結果レポートを保存します。
 - 既存のソース、dist、実運用Runtime、利用者データ、USB配置、GitHub Release/tagは変更しません。Workspaceは結果確認用に保持します。
 - これはGUI通常起動の受け入れ試験であり、Updater置換・更新後再起動・実端末操作の試験ではありません。
+
+## 5. Runtime別Mutex分離テスト
+
+アプリは `PCRoomManager.ps1` のフルパスからSHA-256を生成し、Runtimeごとに異なる名前付きMutexを使用します。同じRuntimeの多重起動は拒否し、別Runtimeは独立して起動できます。
+
+```powershell
+.\tests\Invoke-UpdateValidation.ps1
+```
+
+この検証には、同一パスの排他、異なるパスの独立性、Mutex解放後の再取得を確認する `Test-InstanceMutexIsolation.ps1` が含まれます。

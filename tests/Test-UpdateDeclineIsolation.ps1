@@ -13,9 +13,11 @@ foreach ($path in @($appSource,$updaterSource,(Join-Path $mockRoot "compose.yaml
 }
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw "docker コマンドが見つかりません。" }
 
+. (Join-Path $PSScriptRoot 'InstanceMutex.TestHelpers.ps1')
+$existingMutexName = Get-PCRoomManagerInstanceMutexNameFromSource -AppScriptPath $appSource
 $existingMutex = $null
 try {
-    $existingMutex = [System.Threading.Mutex]::OpenExisting("Local\PCRoomManager.Instance")
+    $existingMutex = [System.Threading.Mutex]::OpenExisting($existingMutexName)
 } catch [System.Threading.WaitHandleCannotBeOpenedException] {
     Write-Verbose "既存のPCRoomManager Mutexはありません。"
 }

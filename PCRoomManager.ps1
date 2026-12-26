@@ -2265,7 +2265,29 @@ $Script:SeatDragEnd = {
 # PC一覧読み込み
 # =====================================================================
 # 同一Windowsセッション内での多重起動・同時保存を防止する。
-$Script:InstanceMutex = [System.Threading.Mutex]::new($false, "Local\PCRoomManager.Instance")
+function Get-PCRoomManagerInstanceMutexName {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$ScriptPath
+    )
+
+    # Windowsのパス比較に合わせ、大文字小文字を正規化してからハッシュ化する。
+    $canonicalPath = [System.IO.Path]::GetFullPath($ScriptPath).ToUpperInvariant()
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $pathBytes = [System.Text.Encoding]::UTF8.GetBytes($canonicalPath)
+        $pathHash = ([System.BitConverter]::ToString($sha256.ComputeHash($pathBytes))).Replace('-', '')
+    } finally {
+        $sha256.Dispose()
+    }
+
+    return "Local\PCRoomManager.Instance.$pathHash"
+}
+# 同一インストール先の多重起動・同時保存を防止する。別Runtimeは独立して起動できる。
+$Script:InstanceMutexName = Get-PCRoomManagerInstanceMutexName -ScriptPath $Script:AppScriptPath
+$Script:InstanceMutex = [System.Threading.Mutex]::new($false, $Script:InstanceMutexName)
 $Script:InstanceMutexOwned = $false
 try { $Script:InstanceMutexOwned = $Script:InstanceMutex.WaitOne(0, $false) }
 catch [System.Threading.AbandonedMutexException] { $Script:InstanceMutexOwned = $true }
