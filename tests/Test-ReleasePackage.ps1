@@ -3,7 +3,13 @@
 param()
 
 $ErrorActionPreference = "Stop"
+# PowerShell's progress renderer can throw IndexOutOfRangeException in Out-LineOutput
+# in some hosts. This test expands ZIP archives, so disable progress rendering locally.
+$global:ProgressPreference = "SilentlyContinue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Release-Package-Test-" + [guid]::NewGuid().ToString("N"))
+$passed = 0
+$failed = 0
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Release-Package-Test-" + [guid]::NewGuid().ToString("N"))
 $passed = 0
 $failed = 0
