@@ -2266,6 +2266,7 @@ $Script:SeatDragEnd = {
 # =====================================================================
 # 同一Windowsセッション内での多重起動・同時保存を防止する。
 function Get-PCRoomManagerInstanceMutexName {
+    [OutputType([string])]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
