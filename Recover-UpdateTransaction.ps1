@@ -134,7 +134,10 @@ try {
     if ([string]$state.status -notin @('BackupReady','Applying','Recovering','RecoveryRequired')) {
         throw '未対応のtransaction状態です。'
     }
-    if ([string]$state.transactionId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}
+    $parsedTransactionId = [guid]::Empty
+    if (-not [guid]::TryParse([string]$state.transactionId,[ref]$parsedTransactionId)) {
+        throw 'transactionIdがGUID形式ではありません。'
+    }
     $backupRelative = [string]$state.backupPath
     if ($backupRelative -notmatch '^バックアップ/更新前/(?:[A-Za-z0-9._-]+_)?[0-9a-fA-F-]{36}$') {
         throw 'バックアップ相対パスが許可形式ではありません。'
