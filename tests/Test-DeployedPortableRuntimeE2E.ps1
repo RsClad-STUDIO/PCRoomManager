@@ -7,6 +7,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
 $moduleSource = Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"
+$recoverySource = Join-Path $repoRoot "Recover-UpdateTransaction.ps1"
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Portable-Runtime-E2E-" + [guid]::NewGuid().ToString("N"))
 $archiveRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Update-" + [guid]::NewGuid().ToString("N"))
 $newVersion = "9.9.9"
@@ -78,7 +79,7 @@ Start-Sleep -Seconds 120
 }
 
 try {
-    foreach ($required in @($appSource,$updaterSource,$moduleSource)) {
+    foreach ($required in @($appSource,$updaterSource,$moduleSource,$recoverySource)) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
             throw ("必要なソースファイルがありません: " + $required)
         }
@@ -131,6 +132,10 @@ try {
     Copy-Item -LiteralPath $installedUpdaterPath -Destination $packageUpdaterPath -ErrorAction Stop
     Copy-Item -LiteralPath $moduleSource -Destination $installedModulePath -ErrorAction Stop
     Copy-Item -LiteralPath $moduleSource -Destination $packageModulePath -ErrorAction Stop
+    $installedRecoveryPath = Join-Path $appRoot "Recover-UpdateTransaction.ps1"
+    $packageRecoveryPath = Join-Path $packageRoot "Recover-UpdateTransaction.ps1"
+    Copy-Item -LiteralPath $recoverySource -Destination $installedRecoveryPath -ErrorAction Stop
+    Copy-Item -LiteralPath $recoverySource -Destination $packageRecoveryPath -ErrorAction Stop
 
     $launcherText = @'
 Option Explicit
@@ -167,6 +172,7 @@ shell.Run commandLine, 0, False
     }
 
     $releaseFiles = @(
+        @{ Path = "Recover-UpdateTransaction.ps1"; FullPath = $packageRecoveryPath },
         @{ Path = "PCRoomManager.vbs"; FullPath = $packageLauncherPath },
         @{ Path = "プログラム/PCRoomManager.ps1"; FullPath = $packageAppPath },
         @{ Path = "プログラム/Update-Application.ps1"; FullPath = $packageUpdaterPath },
