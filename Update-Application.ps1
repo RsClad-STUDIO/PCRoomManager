@@ -29,6 +29,7 @@ $appliedRecords = New-Object 'System.Collections.Generic.List[object]'
 $backupRecords = New-Object 'System.Collections.Generic.List[object]'
 $newProcess = $null
 $transactionStatePath = Join-Path (Join-Path $appRoot '状態') '更新状態.json'
+$script:transactionId = [guid]::NewGuid().ToString('D')
 
 function Write-UpdaterLog {
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='内部Updaterログ関数です。ログ追記は確認なしで実施する必要があります。')]
@@ -315,6 +316,7 @@ function Test-ExtractPortableReleaseArchive {
     $rsa = $null
     $sha = $null
     $expectedPaths = @(
+        "Recover-UpdateTransaction.ps1",
         "PCRoomManager.vbs",
         "プログラム/PCRoomManager.ps1",
         "プログラム/Update-Application.ps1",
@@ -322,6 +324,7 @@ function Test-ExtractPortableReleaseArchive {
     )
     $expectedDirectories = @("プログラム/","プログラム/モジュール/")
     $limits = @{
+        "Recover-UpdateTransaction.ps1" = 256KB
         "PCRoomManager.vbs" = 32KB
         "プログラム/PCRoomManager.ps1" = 8MB
         "プログラム/Update-Application.ps1" = 2MB
@@ -487,34 +490,45 @@ function Write-UpdateTransactionState {
     }
     Assert-NoReparsePointInPath -Path $stateDirectory
     Assert-NoReparsePointInPath -Path $transactionStatePath
+    $backupRelativePath = $null
+    if (-not [string]::IsNullOrWhiteSpace($BackupDirectory)) {
+        $appRootPrefix = $appRoot.TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+        $fullBackupPath = [IO.Path]::GetFullPath($BackupDirectory)
+        if (-not $fullBackupPath.StartsWith($appRootPrefix,[StringComparison]::OrdinalIgnoreCase)) {
+            throw "バックアップ先がappRoot外です。"
+        }
+        $backupRelativePath = $fullBackupPath.Substring($appRootPrefix.Length).Replace('\','/')
+    }
+    $journalFiles = @(
+        foreach ($record in $Files) {
+            [ordered]@{
+                path = [string]$record.RelativePath
+                existed = [bool]$record.Existed
+                oldSha256 = if ($record.Existed) { ([string]$record.Sha256).ToLowerInvariant() } else { $null }
+                newSha256 = ([string]$record.NewSha256).ToLowerInvariant()
+                backupRelativePath = if ($record.Existed) { [string]$record.RelativePath } else { $null }
+                intent = [bool]$record.Intent
+                applied = [bool]$record.Applied
+            }
+        }
+    )
     $state = [ordered]@{
-        schemaVersion = 1
+        schemaVersion = 2
+        transactionId = $script:transactionId
         version = $ExpectedVersion
         status = $Status
         updatedAt = [DateTime]::UtcNow.ToString("o")
-        backupPath = $BackupDirectory
-        files = @($Files)
+        backupPath = $backupRelativePath
+        files = $journalFiles
         error = $ErrorMessage
     }
     $temp = $transactionStatePath + "." + [guid]::NewGuid().ToString("N") + ".tmp"
     try {
-        [IO.File]::WriteAllText($temp,(ConvertTo-Json -InputObject $state -Depth 8),(New-Object Text.UTF8Encoding($false)))
+        [IO.File]::WriteAllText($temp,(ConvertTo-Json -InputObject $state -Depth 10),(New-Object Text.UTF8Encoding($false)))
         if (Test-Path -LiteralPath $transactionStatePath -PathType Leaf) {
-            try {
-                [IO.File]::Replace($temp,$transactionStatePath,$null,$true)
-            } catch {
-                $stateSwap = $transactionStatePath + ".replace-" + [guid]::NewGuid().ToString("N")
-                [IO.File]::Move($transactionStatePath,$stateSwap)
-                try {
-                    [IO.File]::Move($temp,$transactionStatePath)
-                    try { [IO.File]::Delete($stateSwap) } catch { Write-UpdaterLog -Level WARN -Message ("古い更新状態ファイルを削除できませんでした: " + $stateSwap) }
-                } catch {
-                    if ((Test-Path -LiteralPath $stateSwap -PathType Leaf) -and -not (Test-Path -LiteralPath $transactionStatePath -PathType Leaf)) {
-                        [IO.File]::Move($stateSwap,$transactionStatePath)
-                    }
-                    throw
-                }
-            }
+            $stateSwap = $transactionStatePath + ".replace-" + [guid]::NewGuid().ToString("N")
+            [IO.File]::Replace($temp,$transactionStatePath,$stateSwap,$true)
+            if (Test-Path -LiteralPath $stateSwap -PathType Leaf) { [IO.File]::Delete($stateSwap) }
         } else {
             [IO.File]::Move($temp,$transactionStatePath)
         }
@@ -524,7 +538,6 @@ function Write-UpdateTransactionState {
         }
     }
 }
-
 function Restore-UpdateSnapshot {
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='更新トランザクション失敗時の内部ロールバック処理です。')]
     param([object[]]$Records)
@@ -539,7 +552,10 @@ function Restore-UpdateSnapshot {
                 }
                 if (Test-Path -LiteralPath $target -PathType Leaf) {
                     $currentHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
-                    if ($currentHash -ine [string]$record.NewSha256) {
+                    if ($currentHash -ceq [string]$record.Sha256) {
+                        continue
+                    }
+                    if ($currentHash -cne [string]$record.NewSha256) {
                         throw ("更新後ファイルが想定外の内容に変更されているため上書きしません: {0}" -f $target)
                     }
                 }
@@ -635,6 +651,22 @@ try {
     }
     Write-UpdaterLog -Message "Parent application exited; continuing portable update."
 
+    # 旧ランチャー経由の再実行でも、更新開始前に未完了transactionを復旧する。
+    $recoveryScriptPath = Join-Path $appRoot 'Recover-UpdateTransaction.ps1'
+    if (Test-Path -LiteralPath $recoveryScriptPath -PathType Leaf) {
+        $recoveryExeName = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+        $recoveryExe = Join-Path $PSHOME $recoveryExeName
+        $recoveryArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -AppRoot "{1}" -NonInteractive' -f $recoveryScriptPath,$appRoot
+        $recoveryProcess = Start-Process -FilePath $recoveryExe -ArgumentList $recoveryArguments -PassThru -Wait -WindowStyle Hidden -ErrorAction Stop
+        if ($recoveryProcess.ExitCode -ne 0) { throw ("前回の更新transactionを復旧できませんでした。終了コード=" + $recoveryProcess.ExitCode) }
+    } elseif (Test-Path -LiteralPath $transactionStatePath -PathType Leaf) {
+        $priorState = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($transactionStatePath,[Text.Encoding]::UTF8))
+        if ([string]$priorState.status -in @('Applying','Recovering','RecoveryRequired')) {
+            throw '未完了transactionがありますが、復旧コンポーネントがありません。更新を中止しました。'
+        }
+    }
+
+
     Assert-NoReparsePointInPath -Path $appRoot
     Write-UpdaterLog -Message ("Updater started. Version={0}" -f $ExpectedVersion)
     if (-not (Test-Path -LiteralPath $programDirectory -PathType Container)) {
@@ -660,7 +692,7 @@ try {
         [void](New-Item -ItemType Directory -Path $backupBase -ErrorAction Stop)
     }
     Assert-NoReparsePointInPath -Path $backupBase
-    $backupName = "{0}_{1}" -f $ExpectedVersion,(Get-Date -Format "yyyyMMdd-HHmmss-fff")
+    $backupName = "{0}_{1}" -f $ExpectedVersion,$script:transactionId
     $backupPath = Join-Path $backupBase $backupName
     if (Test-Path -LiteralPath $backupPath) {
         throw ("更新前バックアップ先が既に存在します。上書きしません: {0}" -f $backupPath)
@@ -705,6 +737,8 @@ try {
             BackupPath = $backupFile
             Sha256 = $hash
             NewSha256 = [string]$file.sha256
+            Intent = $false
+            Applied = $false
         })
     }
 
@@ -715,11 +749,23 @@ try {
         Copy-UpdateVerifiedFile -SourcePath $TargetScriptPath -DestinationPath $legacyAppBackup -ExpectedHash $legacyHash
     }
 
+    $backupManifestFiles = @(
+        foreach ($record in $backupRecords) {
+            [ordered]@{
+                path = [string]$record.RelativePath
+                existed = [bool]$record.Existed
+                oldSha256 = if ($record.Existed) { ([string]$record.Sha256).ToLowerInvariant() } else { $null }
+                newSha256 = ([string]$record.NewSha256).ToLowerInvariant()
+                backupRelativePath = if ($record.Existed) { [string]$record.RelativePath } else { $null }
+            }
+        }
+    )
     $backupManifest = [ordered]@{
-        schemaVersion = 1
+        schemaVersion = 2
+        transactionId = $script:transactionId
         version = $ExpectedVersion
         createdUtc = [DateTime]::UtcNow.ToString("o")
-        files = @($backupRecords.ToArray())
+        files = $backupManifestFiles
         legacyAppBackup = $legacyAppBackup
     }
     [IO.File]::WriteAllText((Join-Path $backupPath "backup-manifest.json"),(ConvertTo-Json -InputObject $backupManifest -Depth 8),(New-Object Text.UTF8Encoding($false)))
@@ -736,6 +782,10 @@ try {
 
     foreach ($file in @($manifest.files)) {
         $relative = ([string]$file.path).Replace("/",[IO.Path]::DirectorySeparatorChar)
+        $record = $backupRecords | Where-Object { $_.RelativePath -ceq [string]$file.path } | Select-Object -First 1
+        if (-not $record) { throw ("更新journalの対象ファイルが見つかりません: " + $relative) }
+        $record.Intent = $true
+        Write-UpdateTransactionState -Status "Applying" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $null
         $staged = Join-Path $packageStagePath $relative
         $target = Join-Path $appRoot $relative
         $parentDirectory = Split-Path -Parent $target
@@ -785,7 +835,9 @@ try {
             [IO.File]::Move($temp,$target)
         }
 
-        $appliedRecords.Add(($backupRecords | Where-Object { $_.TargetPath -ieq $target } | Select-Object -First 1))
+        $record.Applied = $true
+        Write-UpdateTransactionState -Status "Applying" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $null
+        $appliedRecords.Add($record)
         Write-UpdaterLog -Message ("Updated managed file: {0}" -f $relative)
     }
 
@@ -806,7 +858,7 @@ try {
 } catch {
     $failure = $_.Exception.Message
     Write-UpdaterLog -Level ERROR -Message ("Update failed: {0}" -f $failure)
-    if ($appliedRecords.Count -gt 0) {
+    if (@($backupRecords | Where-Object { $_.Intent }).Count -gt 0) {
         try {
             if ($newProcess) {
                 $newProcess.Refresh()
@@ -815,7 +867,7 @@ try {
                     try { Wait-Process -Id $newProcess.Id -Timeout 5 -ErrorAction SilentlyContinue } catch { $null = $_ }
                 }
             }
-            Restore-UpdateSnapshot -Records @($appliedRecords.ToArray())
+            Restore-UpdateSnapshot -Records @($backupRecords.ToArray())
             Write-UpdateTransactionState -Status "RolledBack" -BackupDirectory $backupPath -Files @($backupRecords.ToArray()) -ErrorMessage $failure
             Write-UpdaterLog -Level WARN -Message "Update snapshot restored."
             if (Test-Path -LiteralPath $TargetScriptPath -PathType Leaf) {

@@ -6,7 +6,8 @@ $InformationPreference = "Continue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
 $moduleSource = Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"
-if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf) -or -not (Test-Path -LiteralPath $moduleSource -PathType Leaf)) {
+$recoverySource = Join-Path $repoRoot "Recover-UpdateTransaction.ps1"
+if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf) -or -not (Test-Path -LiteralPath $moduleSource -PathType Leaf) -or -not (Test-Path -LiteralPath $recoverySource -PathType Leaf)) {
     throw "Updaterまたはポータブルモジュールが見つかりません。"
 }
 $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
@@ -133,6 +134,7 @@ function Invoke-UpdaterScenario {
     $newScript = Join-Path $packageProgram "PCRoomManager.ps1"
     $packageUpdater = Join-Path $packageProgram "Update-Application.ps1"
     $packageModule = Join-Path $packageModules "PortableLayout.psm1"
+    $packageRecovery = Join-Path $packageRoot "Recover-UpdateTransaction.ps1"
     $packageLauncher = Join-Path $packageRoot "PCRoomManager.vbs"
     $manifestPath = Join-Path $packageRoot "release-manifest.json"
     $archivePath = Join-Path $archiveRoot "package.zip"
@@ -145,10 +147,12 @@ function Invoke-UpdaterScenario {
     $updaterText = [IO.File]::ReadAllText($updaterSource,[Text.Encoding]::UTF8).Replace($script:ProductionPublicKeyXml,$script:TestPublicKeyXml)
     [IO.File]::WriteAllText($packageUpdater,$updaterText,(New-Object Text.UTF8Encoding($true)))
     Copy-Item -LiteralPath $moduleSource -Destination $packageModule
+    Copy-Item -LiteralPath $recoverySource -Destination $packageRecovery
     $launcherText = 'Set shell = CreateObject("WScript.Shell")' + [Environment]::NewLine + 'shell.Run "powershell.exe -NoProfile -File ""プログラム\PCRoomManager.ps1""", 0, False'
     [IO.File]::WriteAllText($packageLauncher,$launcherText,(New-Object Text.UTF8Encoding($false)))
 
     $releaseFiles = @(
+        @{ Path = "Recover-UpdateTransaction.ps1"; FullPath = $packageRecovery },
         @{ Path = "PCRoomManager.vbs"; FullPath = $packageLauncher },
         @{ Path = "プログラム/PCRoomManager.ps1"; FullPath = $newScript },
         @{ Path = "プログラム/Update-Application.ps1"; FullPath = $packageUpdater },
@@ -314,6 +318,7 @@ exit [int]$childExitCode
         $launcherInstalled = Test-Path -LiteralPath (Join-Path $targetRoot "PCRoomManager.vbs") -PathType Leaf
         $updaterInstalled = Test-Path -LiteralPath (Join-Path $programDirectory "Update-Application.ps1") -PathType Leaf
         $moduleInstalled = Test-Path -LiteralPath (Join-Path (Join-Path $programDirectory "モジュール") "PortableLayout.psm1") -PathType Leaf
+        $recoveryInstalled = Test-Path -LiteralPath (Join-Path $targetRoot "Recover-UpdateTransaction.ps1") -PathType Leaf
         $backupRoot = Join-Path $targetRoot "バックアップ\更新前"
         $backupExists = (Test-Path -LiteralPath $backupRoot -PathType Container) -and
             (@(Get-ChildItem -LiteralPath $backupRoot -Directory).Count -eq 1)
@@ -321,7 +326,7 @@ exit [int]$childExitCode
             ([IO.File]::ReadAllText($CompletionMarkerPath) -ceq "9.9.9|STA")
         $legacyRootPreserved = ([IO.File]::ReadAllText($targetScript) -ceq $oldAppText)
         $success = ($updaterExitCode -eq 0) -and $newStarted -and ($installedHash -ceq $expectedHash) -and
-            $launcherInstalled -and $updaterInstalled -and $moduleInstalled -and $backupExists -and
+            $launcherInstalled -and $updaterInstalled -and $moduleInstalled -and $recoveryInstalled -and $backupExists -and
             $logExists -and $logText.Contains("Portable update completed.") -and $stdout.Contains("UPDATER_SUCCESS: 9.9.9") -and
             $completionValid -and $legacyRootPreserved -and $preservedDataValid
         $diagnostic = "Exit=$updaterExitCode; ExitCodeNull=$($null -eq $updaterExitCode); RunnerExited=$($runnerProcess.HasExited); RunnerProcessId=$($runnerProcess.Id); RunnerProcessType=$($runnerProcess.GetType().FullName); ExitCodeMarker=$(Test-Path -LiteralPath $exitCodePath -PathType Leaf); NewStarted=$newStarted; AppHash=$($installedHash -ceq $expectedHash); Launcher=$launcherInstalled; Updater=$updaterInstalled; Module=$moduleInstalled; Backup=$backupExists; Log=$logExists; UserDataAndLogPreserved=$preservedDataValid"

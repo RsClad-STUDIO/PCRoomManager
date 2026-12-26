@@ -30,7 +30,7 @@ try {
     $privateKeyPath = Join-Path $testRoot "test-private-key.xml"
     $publicKeyXml = $rsa.ToXmlString($false)
     [IO.File]::WriteAllText($privateKeyPath,$rsa.ToXmlString($true),(New-Object Text.UTF8Encoding($false)))
-    foreach ($name in @("Build-Release.ps1","PCRoomManager.ps1","Update-Application.ps1","Bootstrap-Update.ps1")) {
+    foreach ($name in @("Build-Release.ps1","PCRoomManager.ps1","Update-Application.ps1","Bootstrap-Update.ps1","Recover-UpdateTransaction.ps1")) {
         Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination (Join-Path $testRoot $name)
     }
     $testModuleDirectory = Join-Path $testRoot "プログラム\モジュール"
@@ -102,7 +102,7 @@ try {
     Write-TestResult -Name "bootstrap-release-binding" -Success $bootstrapTokensResolved -Detail "Bootstrapのversion/channel/portable asset名を同一リリースへ固定"
     if (-not $bootstrapTokensResolved) { throw "BootstrapのRelease情報が置換されていません。" }
 
-    $expectedEntries = @("PCRoomManager.vbs","release-manifest.json","release-manifest.sig","プログラム/PCRoomManager.ps1","プログラム/Update-Application.ps1","プログラム/モジュール/PortableLayout.psm1")
+    $expectedEntries = @("Recover-UpdateTransaction.ps1","PCRoomManager.vbs","release-manifest.json","release-manifest.sig","プログラム/PCRoomManager.ps1","プログラム/Update-Application.ps1","プログラム/モジュール/PortableLayout.psm1")
     $expandedPath = Join-Path $testRoot "expanded"
     Expand-Archive -LiteralPath $zipPath -DestinationPath $expandedPath -Force
     $actualEntries = @(Get-ChildItem -LiteralPath $expandedPath -File -Recurse | ForEach-Object { $_.FullName.Substring($expandedPath.Length + 1).Replace('\','/') } | Sort-Object)
@@ -136,7 +136,7 @@ try {
     $manifestFiles = @{}
     foreach ($file in @($manifest.files)) { $manifestFiles[[string]$file.path] = $file }
     $fileHashesValid = $true
-    foreach ($path in @("PCRoomManager.vbs",$appPathInPackage,$updaterPathInPackage,$modulePathInPackage)) {
+    foreach ($path in @("Recover-UpdateTransaction.ps1","PCRoomManager.vbs",$appPathInPackage,$updaterPathInPackage,$modulePathInPackage)) {
         $fullPath = Join-Path $expandedPath ($path.Replace("/",[IO.Path]::DirectorySeparatorChar))
         $hash = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash
         if (-not $manifestFiles.ContainsKey($path) -or
@@ -147,10 +147,10 @@ try {
     }
     $launcherText = [IO.File]::ReadAllText($releaseLauncherPath)
     $versionMatch = ($manifest.schemaVersion -eq 2) -and ($manifest.artifactId -ceq "portable-app") -and ($manifest.version -eq $version) -and
-        ($manifest.channel -ceq "beta") -and (@($manifest.files).Count -eq 4) -and $fileHashesValid -and
+        ($manifest.channel -ceq "beta") -and (@($manifest.files).Count -eq 5) -and $fileHashesValid -and
         ($appText -match '(?m)^\s*APP_VERSION\s*=\s*"' + [regex]::Escape($version) + '"') -and
         ($appText -match '(?m)^\s*UPDATE_CHANNEL\s*=\s*"beta"') -and
-        ($launcherText.Contains('プログラム\PCRoomManager.ps1')) -and
+        ($launcherText.Contains('プログラム\PCRoomManager.ps1')) -and ($launcherText.Contains('Recover-UpdateTransaction.ps1')) -and
         (Test-Path -LiteralPath $releaseUpdaterPath -PathType Leaf) -and
         (Test-Path -LiteralPath $releaseModulePath -PathType Leaf)
     Write-TestResult -Name "manifest-version-hashes" -Success $versionMatch -Detail "Manifest v2 portable-app・4ファイルのサイズ/SHA-256・APP_VERSION・UPDATE_CHANNEL・VBS起動先を照合"
@@ -185,6 +185,7 @@ try {
         $fixtureEntries = @(
             @{ ZipPath = "プログラム\"; SourcePath = $null },
             @{ ZipPath = "プログラム\モジュール\"; SourcePath = $null },
+            @{ ZipPath = "Recover-UpdateTransaction.ps1"; SourcePath = (Join-Path $expandedPath "Recover-UpdateTransaction.ps1") },
             @{ ZipPath = "PCRoomManager.vbs"; SourcePath = $releaseLauncherPath },
             @{ ZipPath = "プログラム\PCRoomManager.ps1"; SourcePath = $releaseAppPath },
             @{ ZipPath = "プログラム\Update-Application.ps1"; SourcePath = $releaseUpdaterPath },
@@ -210,7 +211,7 @@ try {
 
     $null = Test-ExtractSignedReleaseArchive -ArchivePath $windowsSeparatorZip -DestinationPath $windowsSeparatorDestination -ExpectedVersion $version -PublicKeyXml $publicKeyXml
     $windowsSeparatorFilesValid = $true
-    foreach ($path in @("PCRoomManager.vbs",$appPathInPackage,$updaterPathInPackage,$modulePathInPackage)) {
+    foreach ($path in @("Recover-UpdateTransaction.ps1","PCRoomManager.vbs",$appPathInPackage,$updaterPathInPackage,$modulePathInPackage)) {
         $extractedPath = Join-Path $windowsSeparatorDestination ($path.Replace("/",[IO.Path]::DirectorySeparatorChar))
         $sourcePath = Join-Path $expandedPath ($path.Replace("/",[IO.Path]::DirectorySeparatorChar))
         if (-not (Test-Path -LiteralPath $extractedPath -PathType Leaf) -or

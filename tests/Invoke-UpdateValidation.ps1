@@ -52,7 +52,8 @@ $testPaths = @(
     (Join-Path $PSScriptRoot "Test-LegacyUpdaterBootstrapE2E.ps1"),
     (Join-Path $PSScriptRoot "Test-DeployedPortableRuntimeE2E.ps1"),
     (Join-Path $PSScriptRoot "Test-BootstrapIntegration.ps1"),
-    (Join-Path $PSScriptRoot "Test-BootstrapRollbackE2E.ps1")
+    (Join-Path $PSScriptRoot "Test-BootstrapRollbackE2E.ps1"),
+    (Join-Path $PSScriptRoot "Test-UpdateTransactionRecovery.ps1")
 )
 $scriptPaths = @(
     (Join-Path $repoRoot "PCRoomManager.ps1"),
@@ -63,7 +64,9 @@ $scriptPaths = @(
     (Join-Path $PSScriptRoot "Test-DeployedPortableRuntimeE2E.ps1"),
     (Join-Path $PSScriptRoot "Test-BootstrapIntegration.ps1"),
     (Join-Path $PSScriptRoot "Test-BootstrapRollbackE2E.ps1"),
+    (Join-Path $PSScriptRoot "Test-UpdateTransactionRecovery.ps1"),
     (Join-Path $repoRoot "Build-Release.ps1"),
+    (Join-Path $repoRoot "Recover-UpdateTransaction.ps1"),
     (Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"),
     (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdateHandoff.ps1"),

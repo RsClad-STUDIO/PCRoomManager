@@ -134,12 +134,16 @@ try {
 
     $launcherText = @'
 Option Explicit
-Dim shell, fso, rootPath, appPath, powershellPath, commandLine
+Dim shell, fso, rootPath, appPath, recoveryPath, powershellPath, commandLine, recoveryExitCode
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 rootPath = fso.GetParentFolderName(WScript.ScriptFullName)
 appPath = fso.BuildPath(rootPath, "プログラム\PCRoomManager.ps1")
+recoveryPath = fso.BuildPath(rootPath, "Recover-UpdateTransaction.ps1")
 powershellPath = shell.ExpandEnvironmentStrings("%SystemRoot%") & "\System32\WindowsPowerShell\v1.0\powershell.exe"
+commandLine = """" & powershellPath & """ -NoProfile -NonInteractive -ExecutionPolicy Bypass -File """ & recoveryPath & """ -AppRoot """ & rootPath & """ -NonInteractive"
+recoveryExitCode = shell.Run(commandLine, 0, True)
+If recoveryExitCode <> 0 Then WScript.Quit recoveryExitCode
 commandLine = """" & powershellPath & """ -NoProfile -STA -File """ & appPath & """"
 shell.Run commandLine, 0, False
 '@

@@ -3129,9 +3129,10 @@ function Test-ExtractSignedReleaseArchive {
  if((Get-Item -LiteralPath $ArchivePath).Length -gt 64MB){throw "更新ZIPが最大サイズ64 MiBを超えています。"}
  Add-Type -AssemblyName System.IO.Compression
  $fs=$null;$z=$null;$rsa=$null;$sha=$null
- $expectedPaths=@("PCRoomManager.vbs","プログラム/PCRoomManager.ps1","プログラム/Update-Application.ps1","プログラム/モジュール/PortableLayout.psm1")
+ $expectedPaths=@("Recover-UpdateTransaction.ps1","PCRoomManager.vbs","プログラム/PCRoomManager.ps1","プログラム/Update-Application.ps1","プログラム/モジュール/PortableLayout.psm1")
  $expectedDirectories=@("プログラム/","プログラム/モジュール/")
  $limits=@{
+  "Recover-UpdateTransaction.ps1"=256KB
   "PCRoomManager.vbs"=32KB
   "プログラム/PCRoomManager.ps1"=8MB
   "プログラム/Update-Application.ps1"=2MB

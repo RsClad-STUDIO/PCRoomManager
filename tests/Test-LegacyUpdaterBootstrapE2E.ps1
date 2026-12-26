@@ -7,6 +7,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $bootstrapSource = Join-Path $repoRoot "Bootstrap-Update.ps1"
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
 $moduleSource = Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"
+$recoverySource = Join-Path $repoRoot "Recover-UpdateTransaction.ps1"
 $legacyUpdaterFixture = Join-Path $PSScriptRoot "fixtures\v0.0.9\Update-Application.ps1"
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Bootstrap-E2E-" + [guid]::NewGuid().ToString("N"))
 $version = "9.8.7"
@@ -94,8 +95,10 @@ Start-Sleep -Seconds 120
     $packageUpdaterPath = Join-Path $programDirectory "Update-Application.ps1"
     [IO.File]::WriteAllText($packageUpdaterPath,$updaterText,(New-Object Text.UTF8Encoding($true)))
     Copy-Item -LiteralPath $moduleSource -Destination (Join-Path $moduleDirectory "PortableLayout.psm1")
+    Copy-Item -LiteralPath $recoverySource -Destination (Join-Path $packageRoot "Recover-UpdateTransaction.ps1")
 
     $releaseFiles = @(
+        @{ path="Recover-UpdateTransaction.ps1"; fullPath=(Join-Path $packageRoot "Recover-UpdateTransaction.ps1") },
         @{ path="PCRoomManager.vbs"; fullPath=$launcherPath },
         @{ path="プログラム/PCRoomManager.ps1"; fullPath=$dummyAppPath },
         @{ path="プログラム/Update-Application.ps1"; fullPath=$packageUpdaterPath },

@@ -22,6 +22,7 @@ $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $appSource = Join-Path $repoRoot "PCRoomManager.ps1"
 $updaterSource = Join-Path $repoRoot "Update-Application.ps1"
 $moduleSource = Join-Path $repoRoot "プログラム\モジュール\PortableLayout.psm1"
+$recoverySource = Join-Path $repoRoot "Recover-UpdateTransaction.ps1"
 $distPath = Join-Path $repoRoot "dist"
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("PCRoomManager-Release-" + [guid]::NewGuid().ToString("N"))
 $legacyZipName = "PCRoomManager-v$Version.zip"
@@ -32,7 +33,7 @@ $stagedLegacyZipPath = Join-Path $tempRoot $legacyZipName
 $stagedPortableZipPath = Join-Path $tempRoot $portableZipName
 $publishedPaths = New-Object 'System.Collections.Generic.List[string]'
 
-foreach ($source in @($appSource,$updaterSource,$moduleSource,$BootstrapSourcePath,$LegacyUpdaterSourcePath)) {
+foreach ($source in @($appSource,$updaterSource,$moduleSource,$recoverySource,$BootstrapSourcePath,$LegacyUpdaterSourcePath)) {
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
         throw ("リリースに必要なファイルが見つかりません: {0}" -f $source)
     }
@@ -105,7 +106,7 @@ $appText = [regex]::Replace($appText,$channelPattern,('$1"' + $Channel.ToLowerIn
 
 $launcherText = @'
 Option Explicit
-Dim shell, fso, rootPath, appPath, windowsRoot, architecture, powershellPath, commandLine
+Dim shell, fso, rootPath, appPath, windowsRoot, architecture, powershellPath, commandLine, recoveryPath, recoveryExitCode
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 rootPath = fso.GetParentFolderName(WScript.ScriptFullName)
@@ -124,6 +125,17 @@ End If
 If Not fso.FileExists(powershellPath) Then
     MsgBox "Windows PowerShell 5.1 が見つかりません。" & vbCrLf & powershellPath, vbCritical, "PCRoomManager"
     WScript.Quit 1
+End If
+recoveryPath = fso.BuildPath(rootPath, "Recover-UpdateTransaction.ps1")
+If Not fso.FileExists(recoveryPath) Then
+    MsgBox "更新復旧コンポーネントが見つかりません。" & vbCrLf & recoveryPath, vbCritical, "PCRoomManager"
+    WScript.Quit 20
+End If
+commandLine = """" & powershellPath & """ -NoProfile -NonInteractive -ExecutionPolicy Bypass -File """ & recoveryPath & """ -AppRoot """ & rootPath & """ -NonInteractive"
+recoveryExitCode = shell.Run(commandLine, 0, True)
+If recoveryExitCode <> 0 Then
+    MsgBox "前回の更新を安全に復旧できませんでした。状態ファイルとバックアップを確認してください。" & vbCrLf & "終了コード: " & recoveryExitCode, vbCritical, "PCRoomManager 更新復旧"
+    WScript.Quit recoveryExitCode
 End If
 commandLine = """" & powershellPath & """ -NoProfile -STA -File """ & appPath & """"
 shell.Run commandLine, 0, False
@@ -187,13 +199,16 @@ try {
     $releaseAppPath = Join-Path $programDirectory "PCRoomManager.ps1"
     $releaseUpdaterPath = Join-Path $programDirectory "Update-Application.ps1"
     $releaseModulePath = Join-Path $moduleDirectory "PortableLayout.psm1"
+    $releaseRecoveryPath = Join-Path $portableStage "Recover-UpdateTransaction.ps1"
     $releaseLauncherPath = Join-Path $portableStage "PCRoomManager.vbs"
     [IO.File]::WriteAllText($releaseAppPath,$appText,(New-Object Text.UTF8Encoding($true)))
     Copy-Item -LiteralPath $updaterSource -Destination $releaseUpdaterPath
     Copy-Item -LiteralPath $moduleSource -Destination $releaseModulePath
+    Copy-Item -LiteralPath $recoverySource -Destination $releaseRecoveryPath
     [IO.File]::WriteAllText($releaseLauncherPath,$launcherText,(New-Object Text.UnicodeEncoding($false,$true)))
 
     $releaseFiles = @(
+        @{ Path = "Recover-UpdateTransaction.ps1"; FullPath = $releaseRecoveryPath },
         @{ Path = "PCRoomManager.vbs"; FullPath = $releaseLauncherPath },
         @{ Path = "プログラム/PCRoomManager.ps1"; FullPath = $releaseAppPath },
         @{ Path = "プログラム/Update-Application.ps1"; FullPath = $releaseUpdaterPath },
