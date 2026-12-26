@@ -348,15 +348,15 @@ exit [int]$childExitCode
         $oldAppBackup = Join-Path $newBackupDirectory[0].FullName "プログラム\PCRoomManager.ps1"
         $oldLauncherBackup = Join-Path $newBackupDirectory[0].FullName "PCRoomManager.vbs"
         $backupRecords = @($backupManifest.files)
-        $appBackupRecord = @($backupRecords | Where-Object { $_.RelativePath -ceq "プログラム/PCRoomManager.ps1" })
-        $launcherBackupRecord = @($backupRecords | Where-Object { $_.RelativePath -ceq "PCRoomManager.vbs" })
+        $appBackupRecord = @($backupRecords | Where-Object { $_.path -ceq "プログラム/PCRoomManager.ps1" })
+        $launcherBackupRecord = @($backupRecords | Where-Object { $_.path -ceq "PCRoomManager.vbs" })
         $backupManifestValid = ([string]$backupManifest.version -ceq $newVersion) -and
-            $appBackupRecord.Count -eq 1 -and $appBackupRecord[0].Existed -and
-            $launcherBackupRecord.Count -eq 1 -and $launcherBackupRecord[0].Existed -and
+            $appBackupRecord.Count -eq 1 -and [bool]$appBackupRecord[0].existed -and
+            $launcherBackupRecord.Count -eq 1 -and [bool]$launcherBackupRecord[0].existed -and
             (Test-Path -LiteralPath $oldAppBackup -PathType Leaf) -and
             ((Get-FileHash -LiteralPath $oldAppBackup -Algorithm SHA256).Hash -ceq $oldAppHash) -and
             (Test-Path -LiteralPath $oldLauncherBackup -PathType Leaf) -and
-            ((Get-FileHash -LiteralPath $oldLauncherBackup -Algorithm SHA256).Hash -ceq [string]$launcherBackupRecord[0].Sha256)
+            ((Get-FileHash -LiteralPath $oldLauncherBackup -Algorithm SHA256).Hash -ceq [string]$launcherBackupRecord[0].oldSha256)
     }
 
     $preservedDataValid = $true
