@@ -170,7 +170,7 @@ try {
     $exit = Invoke-Recovery $s.Root
     Write-TestResult 'schema-one-terminal-is-ignored' ($exit -eq 0)
 } catch {
-    Write-TestResult 'recovery-harness' $false $_.Exception.Message
+    Write-TestResult -Name 'recovery-harness' -Success $false -Detail $_.Exception.Message
 } finally {
     if (Test-Path -LiteralPath $testRoot -PathType Container) { Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }
