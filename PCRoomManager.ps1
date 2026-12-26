@@ -77,6 +77,18 @@ $Script:CONST = @{
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
+# VBSから非表示指定で起動された場合でも、Shown後にメインフォームを明示的に復元する。
+if (-not ('PCRoomManagerWindowVisibility' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class PCRoomManagerWindowVisibility {
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+}
+"@
+}
+
 # =====================================================================
 # 色定数(System.Drawing.Color オブジェクト直接定義)
 # PS5.1 では [Color]::$変数名 の動的参照が非対応のため
@@ -3586,6 +3598,7 @@ $form.Add_Resize({
 })
 
 $form.Add_Shown({
+    [void][PCRoomManagerWindowVisibility]::ShowWindowAsync($eventSource.Handle, 9)
     Update-RightButtonLayout
     Show-UpdateCompletionNotification -Version $Script:UpdateCompletedVersion -Channel $Script:UpdateCompletedChannel
     if ($Script:SeatButtons.Count -eq 0) {
