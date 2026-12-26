@@ -153,6 +153,50 @@ try {
         $launcherText.Contains('shell.Run commandLine, 0, False')
     Write-TestResult -Name "main-window-visible-with-hidden-console" -Success $guiVisibilityContract -Detail "非表示起動のVBSと、Shown後にメインフォームを復元するWin32呼び出しを照合"
     if (-not $guiVisibilityContract) { throw "通常起動時のGUI表示／コンソール非表示契約が一致しません。" }
+
+    # Windows PowerShell 5.1 + .NET WinFormsでShownイベントを実際に発火させ、
+    # PowerShellスクリプトブロックがsender/event argsを受け取れることをSTAプロセスで検証する。
+    $eventRuntimeScriptPath = Join-Path $testRoot "Test-WinFormsShownEvent.ps1"
+    $eventRuntimeStdout = Join-Path $testRoot "winforms-event.stdout.txt"
+    $eventRuntimeStderr = Join-Path $testRoot "winforms-event.stderr.txt"
+    $eventRuntimeScript = @'
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Windows.Forms
+$form = New-Object System.Windows.Forms.Form
+$form.ShowInTaskbar = $false
+$form.Opacity = 0
+$form.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
+$script:receivedSender = $null
+$script:receivedArgs = $null
+$form.Add_Shown({
+    param($eventSource, $e)
+    $script:receivedSender = $eventSource
+    $script:receivedArgs = $e
+})
+try {
+    $form.Show()
+    [System.Windows.Forms.Application]::DoEvents()
+    if (-not [object]::ReferenceEquals($script:receivedSender, $form)) {
+        throw "Shownイベントのsenderがフォーム自身ではありません。"
+    }
+    if ($script:receivedArgs -isnot [System.EventArgs]) {
+        throw "ShownイベントのEventArgsを受け取れていません。"
+    }
+    Write-Output "[PASS] WinForms Shown event sender/EventArgs binding"
+} finally {
+    $form.Close()
+    $form.Dispose()
+}
+'@
+    [IO.File]::WriteAllText($eventRuntimeScriptPath,$eventRuntimeScript,(New-Object Text.UTF8Encoding($true)))
+    $eventRuntimeArguments = '-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File {0}' -f (ConvertTo-QuotedArgument $eventRuntimeScriptPath)
+    $eventRuntimeProcess = Start-Process -FilePath $powerShellExe -ArgumentList $eventRuntimeArguments -PassThru -WindowStyle Hidden -Wait -RedirectStandardOutput $eventRuntimeStdout -RedirectStandardError $eventRuntimeStderr
+    $eventRuntimeOutput = if (Test-Path -LiteralPath $eventRuntimeStdout) { [IO.File]::ReadAllText($eventRuntimeStdout).Trim() } else { "" }
+    if ($eventRuntimeProcess.ExitCode -ne 0 -or -not $eventRuntimeOutput.Contains("[PASS] WinForms Shown event sender/EventArgs binding")) {
+        $eventRuntimeError = if (Test-Path -LiteralPath $eventRuntimeStderr) { [IO.File]::ReadAllText($eventRuntimeStderr).Trim() } else { "" }
+        throw "WinForms Shownイベント実行テストに失敗しました: $eventRuntimeOutput $eventRuntimeError"
+    }
+    Write-TestResult -Name "winforms-shown-event-runtime" -Success $true -Detail "Windows PowerShell 5.1 / .NET WinForms / STAでShownを発火しsenderとEventArgsを実取得"
     $versionMatch = ($manifest.schemaVersion -eq 2) -and ($manifest.artifactId -ceq "portable-app") -and ($manifest.version -eq $version) -and
         ($manifest.channel -ceq "beta") -and (@($manifest.files).Count -eq 5) -and $fileHashesValid -and
         ($appText -match '(?m)^\s*APP_VERSION\s*=\s*"' + [regex]::Escape($version) + '"') -and
