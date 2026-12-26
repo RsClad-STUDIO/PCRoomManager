@@ -146,6 +146,11 @@ try {
         }
     }
     $launcherText = [IO.File]::ReadAllText($releaseLauncherPath)
+    $guiVisibilityContract = $appText.Contains('public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);') -and
+        $appText.Contains('[void][PCRoomManagerWindowVisibility]::ShowWindowAsync($eventSource.Handle, 9)') -and
+        $launcherText.Contains('shell.Run commandLine, 0, False')
+    Write-TestResult -Name "main-window-visible-with-hidden-console" -Success $guiVisibilityContract -Detail "非表示起動のVBSと、Shown後にメインフォームを復元するWin32呼び出しを照合"
+    if (-not $guiVisibilityContract) { throw "通常起動時のGUI表示／コンソール非表示契約が一致しません。" }
     $versionMatch = ($manifest.schemaVersion -eq 2) -and ($manifest.artifactId -ceq "portable-app") -and ($manifest.version -eq $version) -and
         ($manifest.channel -ceq "beta") -and (@($manifest.files).Count -eq 5) -and $fileHashesValid -and
         ($appText -match '(?m)^\s*APP_VERSION\s*=\s*"' + [regex]::Escape($version) + '"') -and
