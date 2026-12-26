@@ -146,7 +146,9 @@ try {
         }
     }
     $launcherText = [IO.File]::ReadAllText($releaseLauncherPath)
+    $shownHandlerHasEventParameters = $appText -match '(?s)\$form\.Add_Shown\(\{\s*param\(\$eventSource,\s*\$e\)'
     $guiVisibilityContract = $appText.Contains('public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);') -and
+        $shownHandlerHasEventParameters -and
         $appText.Contains('[void][PCRoomManagerWindowVisibility]::ShowWindowAsync($eventSource.Handle, 9)') -and
         $launcherText.Contains('shell.Run commandLine, 0, False')
     Write-TestResult -Name "main-window-visible-with-hidden-console" -Success $guiVisibilityContract -Detail "非表示起動のVBSと、Shown後にメインフォームを復元するWin32呼び出しを照合"
