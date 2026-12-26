@@ -56,6 +56,7 @@ function Resolve-SafeRelativePath {
 }
 
 function Write-StateAtomic {
+    [CmdletBinding()]
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='復旧journalを原子的に記録する内部処理です。')]
     param([Parameter(Mandatory=$true)][object]$State)
     $temp = $script:StatePath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
@@ -74,6 +75,7 @@ function Write-StateAtomic {
 }
 
 function Set-RecoveryRequired {
+    [CmdletBinding()]
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='安全停止状態をjournalへ記録する内部処理です。')]
     param([object]$State,[string]$Reason)
     $State.status = 'RecoveryRequired'
@@ -84,6 +86,7 @@ function Set-RecoveryRequired {
 }
 
 function Restore-VerifiedBackup {
+    [CmdletBinding()]
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='検証済みスナップショットからの内部復旧処理です。')]
     param(
         [Parameter(Mandatory=$true)][string]$BackupFile,
