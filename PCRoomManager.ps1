@@ -3598,6 +3598,8 @@ $form.Add_Resize({
 })
 
 $form.Add_Shown({
+    param($eventSource, $e)
+    $null = $e
     [void][PCRoomManagerWindowVisibility]::ShowWindowAsync($eventSource.Handle, 9)
     Update-RightButtonLayout
     Show-UpdateCompletionNotification -Version $Script:UpdateCompletedVersion -Channel $Script:UpdateCompletedChannel
