@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 [CmdletBinding()]
 param()
 
@@ -22,6 +22,7 @@ function Invoke-Recovery([string]$Root) {
     return $p.ExitCode
 }
 function New-Scenario {
+    [CmdletBinding()]
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='隔離Runtimeのfixtureを生成するテスト専用関数です。')]
     param([string]$Name,[bool]$Existed=$true,[string]$TargetState='new')
     $root = Join-Path $testRoot $Name
