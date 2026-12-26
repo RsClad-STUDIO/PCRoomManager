@@ -121,13 +121,13 @@ def rewrite_zip(source, mode):
         for name in original.namelist():
             if mode == "missing-manifest" and name == "release-manifest.json":
                 continue
-            if mode == "missing-app" and name == "PCRoomManager.ps1":
+            if mode == "missing-app" and name == "プログラム/PCRoomManager.ps1":
                 continue
-            if mode == "duplicate-entry" and name == "Update-Application.ps1":
+            if mode == "duplicate-entry" and name == "プログラム/Update-Application.ps1":
                 continue
             payload = original.read(name)
-            target_name = "../PCRoomManager.ps1" if mode == "zip-traversal" and name == "PCRoomManager.ps1" else name
-            if mode == "oversized-app" and name == "PCRoomManager.ps1":
+            target_name = "../PCRoomManager.ps1" if mode == "zip-traversal" and name == "プログラム/PCRoomManager.ps1" else name
+            if mode == "oversized-app" and name == "プログラム/PCRoomManager.ps1":
                 payload = b"X" * (8 * 1024 * 1024 + 1)
             if name == "release-manifest.sig" and mode == "signature-mismatch":
                 payload = (b"A" if not payload.startswith(b"A") else b"B") + payload[1:]
@@ -136,11 +136,11 @@ def rewrite_zip(source, mode):
                 if mode == "manifest-version-mismatch":
                     manifest["version"] = "9.9.9"
                 else:
-                    manifest["appSha256"] = "0" * 64
+                    next(item for item in manifest["files"] if item["path"] == "プログラム/PCRoomManager.ps1")["sha256"] = "0" * 64
                 payload = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
             changed.writestr(target_name, payload)
         if mode == "duplicate-entry":
-            changed.writestr("PCRoomManager.ps1", original.read("PCRoomManager.ps1"))
+            changed.writestr("プログラム/PCRoomManager.ps1", original.read("プログラム/PCRoomManager.ps1"))
         elif mode == "extra-entry":
             changed.writestr("unexpected.txt", b"unexpected")
     return output_stream.getvalue()
