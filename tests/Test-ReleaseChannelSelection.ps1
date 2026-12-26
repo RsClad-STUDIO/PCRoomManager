@@ -87,6 +87,14 @@ try {
     $betaPrerelease=Select-UpdateRelease -Releases @($releases[0],$releases[1]) -Channel beta -CurrentVersion "1.0.0"
     Write-TestResult -Name "beta-selects-prerelease" -Success ($betaPrerelease.Available -and $betaPrerelease.Version -eq "1.3.0" -and $betaPrerelease.Prerelease) -Detail "Betaは公開Prereleaseを候補に含める"
     $beta=Select-UpdateRelease -Releases $releases -Channel beta -CurrentVersion "1.0.0"
+    Write-TestResult -Name "portable-asset-selected" -Success ($beta.Available -and $beta.ZipName -ceq "PCRoomManager-v1.4.0-portable.zip") -Detail "現行Updater向けManifest v2 portable ZIPを選択"
+    $legacyOnly = Get-ReleaseFixture -Version "2.0.0" -Prerelease $false
+    $legacyOnly.assets = @(
+        @{name="PCRoomManager-v2.0.0.zip";browser_download_url="https://github.com/RsClad-STUDIO/PCRoomManager/releases/download/v2.0.0/PCRoomManager-v2.0.0.zip"},
+        @{name="PCRoomManager-v2.0.0.zip.sha256";browser_download_url="https://github.com/RsClad-STUDIO/PCRoomManager/releases/download/v2.0.0/PCRoomManager-v2.0.0.zip.sha256"}
+    )
+    $legacyRejected = Select-UpdateRelease -Releases @($legacyOnly) -Channel beta -CurrentVersion "1.0.0"
+    Write-TestResult -Name "legacy-bootstrap-asset-not-selected" -Success (-not $legacyRejected.Available) -Detail "旧互換Manifest v1 ZIPを現行ポータブルUpdaterで選択しない"
     Write-TestResult -Name "beta-selects-newest-overall" -Success ($beta.Available -and $beta.Version -eq "1.4.0" -and -not $beta.Prerelease) -Detail "BetaはPrereleaseとStableのうち最も新しい版を選択"
     $stable=Select-UpdateRelease -Releases $releases -Channel stable -CurrentVersion "1.0.0"
     Write-TestResult -Name "stable-excludes-prerelease" -Success ($stable.Available -and $stable.Version -eq "1.4.0" -and -not $stable.Prerelease) -Detail "StableはPrereleaseを除外"

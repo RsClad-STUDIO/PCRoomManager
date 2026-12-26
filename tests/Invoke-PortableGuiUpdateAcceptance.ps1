@@ -2,13 +2,14 @@
 [CmdletBinding()]
 param(
     [string]$SigningKeyPath = (Join-Path $HOME 'Documents\PCRoomManagerSigning\private-key.xml'),
-    [string]$ExpectedBaseCommit = '7c6a0515f9aeac207240d069e332d0346ef84c77',
+    [string]$ExpectedBaseCommit = '25e94f1b875e678eb25806884ebd6e854ccd0124',
     [ValidateRange(60,600)][int]$UpdateTimeoutSeconds = 240
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $ps51 = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$apiUrl = 'http://127.0.0.1:8080/api/repos/RsClad-STUDIO/PCRoomManager/releases?per_page=20'
+$mockPort = 18080
+$apiUrl = 'http://127.0.0.1:' + $mockPort + '/api/repos/RsClad-STUDIO/PCRoomManager/releases?per_page=20'
 $workspace = Join-Path $env:LOCALAPPDATA ('PCRoomManager-GuiAcceptance-' + [guid]::NewGuid().ToString('N'))
 $mockData = Join-Path $workspace 'mock-data'
 $runtimeRoot = Join-Path $workspace 'runtime'
@@ -39,7 +40,7 @@ function New-IsolatedBuild {
     param([string]$Version,[string]$BuildRoot)
     if (-not $PSCmdlet.ShouldProcess($BuildRoot, "Create isolated signed build $Version")) { throw "Isolated build was not approved: $Version" }
     [void](New-Item -ItemType Directory -Path (Join-Path $BuildRoot 'プログラム\モジュール') -Force)
-    foreach ($file in @('PCRoomManager.ps1','Update-Application.ps1','Build-Release.ps1')) {
+    foreach ($file in @('PCRoomManager.ps1','Update-Application.ps1','Build-Release.ps1','Bootstrap-Update.ps1','Recover-UpdateTransaction.ps1')) {
         Copy-Item -LiteralPath (Join-Path $repoRoot $file) -Destination (Join-Path $BuildRoot $file)
     }
     Copy-Item -LiteralPath (Join-Path $repoRoot 'プログラム\モジュール\PortableLayout.psm1') -Destination (Join-Path $BuildRoot 'プログラム\モジュール\PortableLayout.psm1')
@@ -48,12 +49,17 @@ function New-IsolatedBuild {
     $pattern = '(?m)^(\s*RELEASE_API_URL\s*=\s*)"https://api\.github\.com/repos/RsClad-STUDIO/PCRoomManager/releases\?per_page=20"'
     if ([regex]::Matches($text,$pattern).Count -ne 1) { throw 'Production update URL was not found exactly once in isolated source.' }
     $text = [regex]::Replace($text,$pattern,('$1"' + $apiUrl + '"'))
+    $portPattern = '(?m)(\$apiUri\.Port\s+-eq\s+)8080(\s+-and)'
+    if ([regex]::Matches($text,$portPattern).Count -ne 1) { throw 'Loopback API port guard was not found exactly once.' }
+    $text = [regex]::Replace($text,$portPattern,('$1' + $mockPort + '$2'))
     [IO.File]::WriteAllText($app,$text,[Text.UTF8Encoding]::new($true))
 
     $builder = Join-Path $BuildRoot 'Build-Release.ps1'
-    & $ps51 -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $builder -Version $Version -SigningKeyPath $SigningKeyPath -Channel Beta | Out-Host
+    $bootstrapSource = Join-Path $BuildRoot 'Bootstrap-Update.ps1'
+    $legacyUpdater = Join-Path $repoRoot 'tests\fixtures\v0.0.9\Update-Application.ps1'
+    & $ps51 -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $builder -Version $Version -SigningKeyPath $SigningKeyPath -Channel Beta -BootstrapSourcePath $bootstrapSource -LegacyUpdaterSourcePath $legacyUpdater | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Build-Release failed for $Version (exit $LASTEXITCODE)." }
-    $zip = Join-Path $BuildRoot ("dist\PCRoomManager-v{0}.zip" -f $Version)
+    $zip = Join-Path $BuildRoot ("dist\PCRoomManager-v{0}-portable.zip" -f $Version)
     $sum = "$zip.sha256"
     Assert-That (Test-Path -LiteralPath $zip -PathType Leaf) "ZIP missing: $zip"
     $expected = [regex]::Match([IO.File]::ReadAllText($sum).Trim(),'^[A-Fa-f0-9]{64}').Value
@@ -62,7 +68,7 @@ function New-IsolatedBuild {
     Expand-Archive -LiteralPath $zip -DestinationPath $inspect
     $manifest = Get-Content -LiteralPath (Join-Path $inspect 'release-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-That ([int]$manifest.schemaVersion -eq 2 -and [string]$manifest.version -ceq $Version -and [string]$manifest.channel -ceq 'beta') "Manifest metadata mismatch: $Version"
-    foreach ($relative in @('PCRoomManager.vbs','プログラム/PCRoomManager.ps1','プログラム/Update-Application.ps1','プログラム/モジュール/PortableLayout.psm1')) {
+    foreach ($relative in @('Recover-UpdateTransaction.ps1','PCRoomManager.vbs','プログラム/PCRoomManager.ps1','プログラム/Update-Application.ps1','プログラム/モジュール/PortableLayout.psm1')) {
         $entry = Get-ManifestEntry $manifest $relative
         $filePath = Join-Path $inspect ($relative.Replace('/','\'))
         Assert-That (Test-Path -LiteralPath $filePath -PathType Leaf) "Package entry missing: $relative"
@@ -78,11 +84,12 @@ try {
     Assert-That (Test-Path -LiteralPath $ps51 -PathType Leaf) 'Windows PowerShell 5.1 executable missing.'
     Assert-That (Test-Path -LiteralPath $SigningKeyPath -PathType Leaf) "Signing key missing: $SigningKeyPath"
     $branch = (& git -C $repoRoot branch --show-current).Trim()
-    if ($LASTEXITCODE -ne 0 -or $branch -cne 'fix/initial-issue-remediation') { throw 'Wrong Git branch.' }
+    if ($LASTEXITCODE -ne 0 -or $branch -cne 'feature/updater-bootstrap-migration') { throw 'Wrong Git branch.' }
     & git -C $repoRoot merge-base --is-ancestor $ExpectedBaseCommit HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Expected base commit is not an ancestor of HEAD.' }
     $trackedStatus = @(& git -C $repoRoot status --porcelain --untracked-files=no)
-    if ($LASTEXITCODE -ne 0 -or $trackedStatus.Count -gt 0) { throw 'Tracked working-tree changes exist; commit or safely preserve them before acceptance.' }
+    $unexpectedTracked = @($trackedStatus | Where-Object { $_ -ne ' M tests/Invoke-PortableGuiStartupAcceptance.ps1' })
+    if ($LASTEXITCODE -ne 0 -or $unexpectedTracked.Count -gt 0) { throw ('Unexpected tracked working-tree changes exist: ' + ($unexpectedTracked -join ', ')) }
     $allowedUntrackedDirectories = @('バックアップ/','ログ/','利用者データ/','状態/','プログラム/リソース/','更新データ/','説明書/')
     $gitInfo = [System.Diagnostics.ProcessStartInfo]::new()
     $gitInfo.FileName = (Get-Command git.exe -ErrorAction Stop).Source
@@ -108,7 +115,7 @@ try {
     $pyVersion = (& $python.Source --version 2>&1 | Out-String).Trim()
     Assert-That ($pyVersion -match '^Python 3\.') "Python 3 required; found: $pyVersion"
 
-    $probe = [System.Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,8080)
+    $probe = [System.Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$mockPort)
     try { $probe.Start() } catch { throw '127.0.0.1:8080 is already occupied; no existing process will be stopped.' } finally { try { $probe.Stop() } catch { Write-Verbose ("Port probe cleanup failed: " + $_.Exception.Message) } }
 
     [void](New-Item -ItemType Directory -Path $workspace,$mockData,$runtimeRoot -Force)
@@ -141,7 +148,7 @@ try {
     $env:MOCK_VERSION = '0.0.8'
     $env:MOCK_RELEASE_VERSIONS = '0.0.8'
     $env:MOCK_SCENARIO = 'normal'
-    $env:MOCK_PORT = '8080'
+    $env:MOCK_PORT = [string]$mockPort
     $serverProcess = Start-Process -FilePath $python.Source -ArgumentList ('"' + $serverPath + '"') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $workspace 'server.stdout.log') -RedirectStandardError (Join-Path $workspace 'server.stderr.log')
     $healthy = $false
     for ($i=0; $i -lt 30; $i++) {
@@ -194,7 +201,7 @@ try {
     }
     Assert-That ($null -ne $newProcess) 'Updated app restart was not detected.'
     $updatedHash = $null
-    foreach ($relative in @('PCRoomManager.vbs','プログラム/PCRoomManager.ps1','プログラム/Update-Application.ps1','プログラム/モジュール/PortableLayout.psm1')) {
+    foreach ($relative in @('Recover-UpdateTransaction.ps1','PCRoomManager.vbs','プログラム/PCRoomManager.ps1','プログラム/Update-Application.ps1','プログラム/モジュール/PortableLayout.psm1')) {
         $entry = Get-ManifestEntry $update.Manifest $relative
         $installedPath = Join-Path $runtimeRoot ($relative.Replace('/','\'))
         Assert-That (Test-Path -LiteralPath $installedPath -PathType Leaf) "Updated managed file missing: $relative"
@@ -221,8 +228,8 @@ try {
         'PCRoomManager portable GUI update acceptance: PASS',
         ('Workspace: ' + $workspace),
         ('Base commit: ' + $ExpectedBaseCommit),
-        'Initial version: 0.0.7',
-        'Updated version: 0.0.8',
+        'Initial version: 0.0.10',
+        'Updated version: 0.0.11',
         ('Updated app SHA-256: ' + $updatedHash),
         'Signed Manifest v2 replacement: verified',
         'New app process after updater handoff: detected',

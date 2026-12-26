@@ -2915,7 +2915,7 @@ function Select-UpdateRelease {
         $versionText = $Matches.Version
         $version = [version]$versionText
         if ($version -le $current) { continue }
-        $zipName = "PCRoomManager-$tag.zip"
+        $zipName = "PCRoomManager-$tag-portable.zip"
         $assets = @($release.assets)
         $zipAssets = @($assets | Where-Object { $_.name -ceq $zipName })
         $hashAssets = @($assets | Where-Object { $_.name -ceq "$zipName.sha256" })

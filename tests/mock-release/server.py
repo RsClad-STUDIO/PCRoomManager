@@ -21,11 +21,11 @@ HOST = "0.0.0.0"
 PORT = int(os.environ.get("MOCK_PORT") or "8080")
 API_PATH = "/api/repos/RsClad-STUDIO/PCRoomManager/releases"
 LEGACY_API_PATH = API_PATH + "/latest"
-ZIP_PATTERN = re.compile(r"^PCRoomManager-v(?P<version>\d+\.\d+\.\d+)\.zip$")
+ZIP_PATTERN = re.compile(r"^PCRoomManager-v(?P<version>\d+\.\d+\.\d+)-portable\.zip$")
 
 
 def release_paths(version: str):
-    zip_name = f"PCRoomManager-v{version}.zip"
+    zip_name = f"PCRoomManager-v{version}-portable.zip"
     return zip_name, DATA_DIR / zip_name, DATA_DIR / f"{zip_name}.sha256"
 
 
