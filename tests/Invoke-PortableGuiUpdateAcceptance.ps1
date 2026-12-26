@@ -116,12 +116,12 @@ try {
     Assert-That ($pyVersion -match '^Python 3\.') "Python 3 required; found: $pyVersion"
 
     $probe = [System.Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$mockPort)
-    try { $probe.Start() } catch { throw '127.0.0.1:8080 is already occupied; no existing process will be stopped.' } finally { try { $probe.Stop() } catch { Write-Verbose ("Port probe cleanup failed: " + $_.Exception.Message) } }
+    try { $probe.Start() } catch { throw ('127.0.0.1:' + $mockPort + ' is already occupied; no existing process will be stopped.') } finally { try { $probe.Stop() } catch { Write-Verbose ("Port probe cleanup failed: " + $_.Exception.Message) } }
 
     [void](New-Item -ItemType Directory -Path $workspace,$mockData,$runtimeRoot -Force)
     Write-Information -MessageData ("[INFO] Isolated workspace: $workspace") -InformationAction Continue
     $base = New-IsolatedBuild '0.0.7' (Join-Path $workspace 'build-0.0.7')
-    $update = New-IsolatedBuild '0.0.8' (Join-Path $workspace 'build-0.0.8')
+    $update = New-IsolatedBuild '0.0.11' (Join-Path $workspace 'build-0.0.11')
     $updateZipName = Split-Path -Leaf $update.Zip
     Copy-Item -LiteralPath $update.Zip -Destination (Join-Path $mockData $updateZipName)
     Copy-Item -LiteralPath ($update.Zip + '.sha256') -Destination (Join-Path $mockData ($updateZipName + '.sha256'))
@@ -145,8 +145,8 @@ try {
 
     foreach ($name in $envNames) { $oldEnvironment[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
     $env:MOCK_DATA_DIR = $mockData
-    $env:MOCK_VERSION = '0.0.8'
-    $env:MOCK_RELEASE_VERSIONS = '0.0.8'
+    $env:MOCK_VERSION = '0.0.11'
+    $env:MOCK_RELEASE_VERSIONS = '0.0.11'
     $env:MOCK_SCENARIO = 'normal'
     $env:MOCK_PORT = [string]$mockPort
     $serverProcess = Start-Process -FilePath $python.Source -ArgumentList ('"' + $serverPath + '"') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $workspace 'server.stdout.log') -RedirectStandardError (Join-Path $workspace 'server.stderr.log')
@@ -155,14 +155,14 @@ try {
         Start-Sleep -Milliseconds 500
         try {
             $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8080/healthz' -TimeoutSec 2
-            if ($health.status -eq 'ok' -and $health.scenario -eq 'normal' -and @($health.release_versions) -contains '0.0.8') { $healthy = $true; break }
+            if ($health.status -eq 'ok' -and $health.scenario -eq 'normal' -and @($health.release_versions) -contains '0.0.11') { $healthy = $true; break }
         } catch { Write-Verbose ("Transient check failed: " + $_.Exception.Message) }
         $serverProcess.Refresh()
         if ($serverProcess.HasExited) { break }
     }
     Assert-That $healthy 'Loopback mock server failed to start; inspect server.stdout.log and server.stderr.log.'
     $releases = Invoke-RestMethod -Uri $apiUrl -TimeoutSec 5
-    Assert-That (@($releases | Where-Object { $_.tag_name -ceq 'v0.0.8' }).Count -eq 1) 'Mock Releases API did not return v0.0.8.'
+    Assert-That (@($releases | Where-Object { $_.tag_name -ceq 'v0.0.11' }).Count -eq 1) 'Mock Releases API did not return v0.0.11.'
 
     $appPath = Join-Path $runtimeRoot 'プログラム\PCRoomManager.ps1'
     $initialManifest = Get-Content -LiteralPath (Join-Path $runtimeRoot 'release-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
