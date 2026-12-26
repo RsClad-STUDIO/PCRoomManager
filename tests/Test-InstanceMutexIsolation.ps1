@@ -1,6 +1,33 @@
 ﻿#requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 
+function Test-MutexCanBeAcquiredByChildProcess {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$MutexName
+    )
+
+    $workerScript = Join-Path $PSScriptRoot 'Invoke-InstanceMutexProbe.ps1'
+    $powershellPath = Join-Path $PSHOME 'powershell.exe'
+    $arguments = @(
+        '-NoProfile'
+        '-NonInteractive'
+        '-ExecutionPolicy'
+        'Bypass'
+        '-File'
+        ('"{0}"' -f $workerScript)
+        '-MutexName'
+        ('"{0}"' -f $MutexName)
+    )
+    $process = Start-Process -FilePath $powershellPath -ArgumentList $arguments -PassThru -Wait
+
+    if ($process.ExitCode -eq 0) { return $true }
+    if ($process.ExitCode -eq 2) { return $false }
+    throw "Mutex検証用子プロセスが異常終了しました。ExitCode=$($process.ExitCode)"
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $appSource = Join-Path $repoRoot 'PCRoomManager.ps1'
 . (Join-Path $PSScriptRoot 'InstanceMutex.TestHelpers.ps1')
@@ -27,46 +54,31 @@ if ($nameA -ne $nameCaseVariant) { throw '同じRuntimeパスの大文字小文�
 if ($nameA -eq $nameB) { throw '異なるRuntimeパスでMutex名が分離されていません。' }
 
 $first = $null
-$second = $null
-$other = $null
 $firstOwned = $false
-$secondOwned = $false
-$otherOwned = $false
 try {
     $firstCreated = $false
     $first = [System.Threading.Mutex]::new($true,$nameA,[ref]$firstCreated)
     if (-not $firstCreated) { throw 'テスト用Mutex名が予期せず既に存在します。' }
     $firstOwned = $true
 
-    $secondCreated = $false
-    $second = [System.Threading.Mutex]::new($false,$nameA,[ref]$secondCreated)
-    if ($second.WaitOne(0,$false)) {
-        $secondOwned = $true
-        throw '同一Runtimeの2つ目のインスタンスがMutexを取得できてしまいました。'
+    if (Test-MutexCanBeAcquiredByChildProcess -MutexName $nameA) {
+        throw '同一Runtimeの別プロセスがMutexを取得できてしまいました。'
     }
 
-    $otherCreated = $false
-    $other = [System.Threading.Mutex]::new($false,$nameB,[ref]$otherCreated)
-    if (-not $other.WaitOne(0,$false)) { throw '異なるRuntimeのMutex取得が拒否されました。' }
-    $otherOwned = $true
-    $other.ReleaseMutex()
-    $otherOwned = $false
+    if (-not (Test-MutexCanBeAcquiredByChildProcess -MutexName $nameB)) {
+        throw '異なるRuntimeのMutex取得が拒否されました。'
+    }
 
     $first.ReleaseMutex()
     $firstOwned = $false
-    if (-not $second.WaitOne(0,$false)) { throw '先行インスタンス終了後にMutexを再取得できません。' }
-    $secondOwned = $true
-    $second.ReleaseMutex()
-    $secondOwned = $false
+    if (-not (Test-MutexCanBeAcquiredByChildProcess -MutexName $nameA)) {
+        throw '先行プロセス終了後にMutexを再取得できません。'
+    }
 } finally {
-    if ($otherOwned -and $other) { try { $other.ReleaseMutex() } catch { $null = $_ } }
-    if ($secondOwned -and $second) { try { $second.ReleaseMutex() } catch { $null = $_ } }
     if ($firstOwned -and $first) { try { $first.ReleaseMutex() } catch { $null = $_ } }
-    if ($other) { $other.Dispose() }
-    if ($second) { $second.Dispose() }
     if ($first) { $first.Dispose() }
 }
 
-Write-Output '[PASS] 同一Runtimeの多重起動拒否'
+Write-Output '[PASS] 同一Runtimeの別プロセス多重起動拒否'
 Write-Output '[PASS] 異なるRuntimeの同時起動許可'
 Write-Output '[PASS] Mutex解放後の再取得'
