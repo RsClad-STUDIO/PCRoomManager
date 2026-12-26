@@ -40,7 +40,6 @@ if ($AnalyzerWorker) {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $testPaths = @(
     (Join-Path $PSScriptRoot "Test-UpdateEventIntegration.ps1"),
-    (Join-Path $PSScriptRoot "Test-InstanceMutexIsolation.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdateHandoff.ps1"),
     (Join-Path $PSScriptRoot "Test-UpdaterIntegration.ps1"),
     (Join-Path $PSScriptRoot "Test-ReleasePackage.ps1"),
@@ -50,7 +49,6 @@ $testPaths = @(
     (Join-Path $PSScriptRoot "Test-SafeUpdateStaging.ps1"),
     (Join-Path $PSScriptRoot "Test-PortableLayoutMigration.ps1"),
     (Join-Path $PSScriptRoot "Test-BootstrapSecurity.ps1"),
-    (Join-Path $PSScriptRoot "InstanceMutex.TestHelpers.ps1"),
     (Join-Path $PSScriptRoot "Test-InstanceMutexIsolation.ps1"),
     (Join-Path $PSScriptRoot "Test-LegacyUpdaterBootstrapE2E.ps1"),
     (Join-Path $PSScriptRoot "Test-DeployedPortableRuntimeE2E.ps1"),
