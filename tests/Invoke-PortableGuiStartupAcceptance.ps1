@@ -247,6 +247,17 @@ catch {
     throw
 }
 finally {
+    if ($appProcess) {
+        try {
+            $appProcess.Refresh()
+            if (-not $appProcess.HasExited) {
+                $null = $appProcess.CloseMainWindow()
+                if (-not $appProcess.WaitForExit(5000)) {
+                    Stop-Process -Id $appProcess.Id -ErrorAction Stop
+                }
+            }
+        } catch { Write-Warning ("Could not close the isolated GUI process: " + $_.Exception.Message) }
+    }
     if ($serverProcess) {
         try { $serverProcess.Refresh(); if (-not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -ErrorAction Stop } }
         catch { Write-Warning ("Could not stop the test-owned mock server: " + $_.Exception.Message) }
